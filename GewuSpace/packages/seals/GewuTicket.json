@@ -1,0 +1,27 @@
+{
+  "assets_files_sha16": "83896de516cad4d3",
+  "domain_id": "GewuTicket",
+  "file_count": 18,
+  "files": {
+    "AGENTS.md": "43ed8faa79cdc6cf",
+    "DOMAIN.md": "e233bb5165404684",
+    "blueprint.yaml": "473652fb6366daaa",
+    "gewu": "335d0eb93104b38b",
+    "hooks/check_ticket_vol.py": "2125147136bedfca",
+    "rubrics/g1-triage.md": "0237d1baa604b5bc",
+    "rubrics/g2-execution.md": "fc9d578ae904d83f",
+    "rubrics/g3-closeout.md": "c1bada1cf242af5e",
+    "schema/gates.yaml": "140c8fb36d739b8a",
+    "schema/layout.yaml": "c1a6b0adf887e104",
+    "schema/lifecycle.yaml": "73da7c75e532334e",
+    "schema/meta.yaml": "a07b7c6d1dc764e5",
+    "schema/rules.star": "dd688e10eb6f19be",
+    "schema/views.yaml": "87a3cdc800809164",
+    "skills/ticket-create/SKILL.md": "ee2f4bbc7147e502",
+    "skills/ticket-flow/SKILL.md": "3d50c78733e2dba2",
+    "skills/ticket-gate/SKILL.md": "bbd262674f118389",
+    "skills/ticket-triage/SKILL.md": "4f7aa6169bcde8f7"
+  },
+  "schema": "gewu.domain-assets-seal/v1",
+  "sealed_at": "2026-12-29T05:05:19Z"
+}

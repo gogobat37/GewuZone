@@ -1,0 +1,47 @@
+enable_carried_pass: true
+max_rounds_before_escalate: 3
+forbid_self_review: false
+allow_degraded_self_review: true
+
+gates:
+  - id: "G1"
+    name: "系统变更预审与立项作用域核验"
+    required_objects: [sys_ticket]
+    status_in:
+      sys_ticket: [open, in_progress, in_review, returned, paused, done, cancelled, archived, offline, retired]
+    asserts:
+      - expr: 'all(x.pre_review_status == "approved" for x in cards.sys_ticket if x.status not in ["cancelled", "archived"])'
+        msg: "G1 要求作用域内所有非取消/非归档 SYS 系统工单均已完成人类预审放行"
+    question_policy: "D->G2"
+    rubric: "rubrics/g1-triage.md"
+
+  - id: "G2"
+    name: "协同执行收口与无执行位核验"
+    depends_on: ["G1"]
+    required_objects: [proc_ticket]
+    status_in:
+      proc_ticket: [done, cancelled, archived, offline, retired]
+      dec_ticket: [done, cancelled, archived, offline, retired]
+      msg_ticket: [done, cancelled, archived, offline, retired]
+    enforce_upstream_freshness: true
+    question_policy: "H"
+    hooks: ["hooks/check_ticket_vol.py"]
+    rubric: "rubrics/g2-execution.md"
+
+  - id: "G3"
+    name: "成果交付签收与基线归档冻结"
+    gate_scope: "package"
+    depends_on: ["G2"]
+    required_objects: [dlv_ticket]
+    status_in:
+      dlv_ticket: [done, frozen, cancelled, archived, offline, retired]
+    asserts:
+      - expr: "len(pkg.all_members) >= 1"
+        msg: "DLV 成果交付签收包至少须纳入 1 张有效工单成员"
+      - expr: 'any(x.object_type in ["sys_ticket", "proc_ticket"] and x.status in ["done", "frozen"] for x in pkg.all_members)'
+        msg: "DLV 成果交付签收包至少须纳入 1 张已完工（status=done/frozen）的 SYS 或 PROC 执行工单"
+    enforce_upstream_freshness: true
+    question_policy: "H"
+    human_signoff_required: true
+    freeze_on_signoff: true
+    rubric: "rubrics/g3-closeout.md"

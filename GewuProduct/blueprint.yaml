@@ -1,0 +1,962 @@
+schema: "gewu.blueprint/v1"
+layout:
+  system_dir: "S10-system"
+  cold_dir: "_inactive"
+  system_subdirs: ["assets", "templates", "archives", "logs", "history", "state", "tmp"]
+  decision_archive: {subdir: "decisions", prefix: "DEC", doc_type: "decision"}
+  id_mode: "compact_hash"
+  scope_mode: "scoped_instance"
+  scope_prefix: "GewuProduct"
+  strict_root_clean: false
+  snapshot_ignore_dirs: ["archives", "assets", "tmp"]
+  scan_skip_dirs: ["G01-dropzone", "G03-slices", "G04-figures", "M01-decision", "M02-workbench", "M03-exports", "S10-system", "evidence"]
+  zones:
+    G01-dropzone:
+      kind: "staging"
+      subdirs: ["doc-prd", "doc-ref"]
+      on_ingest: "move"
+      report_in_status: true
+      empty_hint: "投递区 G01-dropzone/ 当前为空：请先向用户告知投递路径并确认是投放文档原件还是直接口述需求，严禁擅自切入多轮需求提问"
+      nonempty_hint: "python3 GewuProduct/tools/intake_dropzone.py ingest --scope {scope}"
+    M01-decision: {kind: "unmanaged", on_ingest: "keep"}
+    M02-workbench: {kind: "unmanaged", on_ingest: "keep"}
+    M03-exports: {kind: "output"}
+  init_dirs: ["G03-slices", "G04-figures"]
+  partitions:
+    prd: "G02-source"
+    ref: "G02-source"
+    strategy: "G05-strategy"
+    scenario: "G06-scenario"
+    requirement: "G07-requirement"
+    group: "G08-group"
+    theme: "G09-components"
+    component: "G09-components"
+    page: "G10-pages"
+    data_rule: "G11-data-rule"
+    prototype: "G12-prototype"
+    spec: "G13-spec"
+objects:
+  prd:
+    prefix: "PRD"
+    partition: "prd"
+    path_template: "G02-source/{id}-{slug}.md"
+    cold_path_template: "G02-source/_inactive/{id}-{slug}.md"
+    required: ["title"]
+    optional:
+      - "source_kind"
+      - "source_name"
+      - "source_sha256"
+      - "source_url"
+      - "original_path"
+      - "brief_key"
+      - "request_key"
+      - "derived_from"
+      - "superseded_by"
+      - "asset_count"
+      - "slice_count"
+      - "figure_count"
+      - "decision_tickets"
+      - "tags"
+      - "prior_active_status"
+      - "offline_note"
+    types: {asset_count: "int", slice_count: "int", figure_count: "int"}
+    subitem_index:
+      slot: "slices_dir"
+      index_file: "index.json"
+      items_key: "slices"
+      id_key: "id"
+      sha_key: "sha16"
+      text_key: "text"
+      title_key: "chapter"
+      search_zone: "slices"
+      target_stem_template: "{card_id}-{sub_id}"
+    attachments:
+      origin_file:
+        path: "S10-system/archives/{id}-original-{source_name}"
+        kind: "file"
+        format: "raw"
+        allowed_exts:
+          - ".md"
+          - ".markdown"
+          - ".txt"
+          - ".docx"
+          - ".pptx"
+          - ".xlsx"
+          - ".csv"
+          - ".pdf"
+          - ".html"
+          - ".htm"
+          - ".rtf"
+          - ".json"
+          - ".yaml"
+          - ".yml"
+          - ".xml"
+          - ".png"
+          - ".jpg"
+          - ".jpeg"
+          - ".webp"
+          - ".svg"
+          - ".gif"
+        sha_field: "source_sha256"
+        path_field: "original_path"
+        name_field: "source_name"
+        set_fields: {source_kind: "file"}
+        consume_source: true
+        ingest_attach: true
+      assets_dir:
+        path: "S10-system/assets/{id}-{slug}"
+        kind: "dir"
+        allowed_exts: [".png", ".jpg", ".jpeg", ".webp", ".svg", ".gif"]
+        sanitize: "media"
+        max_file_bytes: 2097152
+      slices_dir: {path: "G03-slices/{id}", kind: "dir", allowed_exts: [".json", ".md"], sanitize: "utf8", json_index_file: "index.json"}
+      figures_dir:
+        path: "G04-figures/{id}"
+        kind: "dir"
+        allowed_exts: [".json", ".md"]
+        sanitize: "utf8"
+        json_index_file: "index.json"
+        name_field: "asset"
+        search_zone: "figures"
+    enums: {source_kind: ["file", "url", "interactive"]}
+    allow_delete: false
+    statuses: ["active", "superseded", "offline", "retired"]
+  ref:
+    prefix: "REF"
+    role: "constraint"
+    partition: "ref"
+    path_template: "G02-source/{id}-{slug}.md"
+    cold_path_template: "G02-source/_inactive/{id}-{slug}.md"
+    required: ["title"]
+    optional:
+      - "source_kind"
+      - "constraint_type"
+      - "constraint_scope"
+      - "source_name"
+      - "source_sha256"
+      - "source_url"
+      - "original_path"
+      - "request_key"
+      - "derived_from"
+      - "superseded_by"
+      - "asset_count"
+      - "slice_count"
+      - "figure_count"
+      - "decision_tickets"
+      - "tags"
+      - "prior_active_status"
+      - "offline_note"
+    types: {asset_count: "int", slice_count: "int", figure_count: "int"}
+    subitem_index:
+      slot: "slices_dir"
+      index_file: "index.json"
+      items_key: "slices"
+      id_key: "id"
+      sha_key: "sha16"
+      text_key: "text"
+      title_key: "chapter"
+      search_zone: "slices"
+      target_stem_template: "{card_id}-{sub_id}"
+    attachments:
+      origin_file:
+        path: "S10-system/archives/{id}-original-{source_name}"
+        kind: "file"
+        format: "raw"
+        allowed_exts:
+          - ".md"
+          - ".markdown"
+          - ".txt"
+          - ".docx"
+          - ".pptx"
+          - ".xlsx"
+          - ".csv"
+          - ".pdf"
+          - ".html"
+          - ".htm"
+          - ".rtf"
+          - ".json"
+          - ".yaml"
+          - ".yml"
+          - ".xml"
+          - ".png"
+          - ".jpg"
+          - ".jpeg"
+          - ".webp"
+          - ".svg"
+          - ".gif"
+        sha_field: "source_sha256"
+        path_field: "original_path"
+        name_field: "source_name"
+        set_fields: {source_kind: "file"}
+        consume_source: true
+        ingest_attach: true
+      assets_dir:
+        path: "S10-system/assets/{id}-{slug}"
+        kind: "dir"
+        allowed_exts: [".png", ".jpg", ".jpeg", ".webp", ".svg", ".gif"]
+        sanitize: "media"
+        max_file_bytes: 2097152
+      slices_dir: {path: "G03-slices/{id}", kind: "dir", allowed_exts: [".json", ".md"], sanitize: "utf8", json_index_file: "index.json"}
+      figures_dir:
+        path: "G04-figures/{id}"
+        kind: "dir"
+        allowed_exts: [".json", ".md"]
+        sanitize: "utf8"
+        json_index_file: "index.json"
+        name_field: "asset"
+        search_zone: "figures"
+    statuses: ["active", "superseded", "offline", "retired"]
+  strategy:
+    prefix: "STG"
+    body_template: "# {title}\n\n> [!abstract] 一句话界定本策略解决的核心问题、适用范围与生效裁决结论。\n\n## 1. 背景缺口与策略结论\n\n分段说明原始信息基线、既有规范继承或差异取舍及生效策略结论（每段聚焦单一脉络，段末附切片双链）。\n\n## 2. 必守边界与坏实现防呆\n\n- 必守约束（must_hold）：逐条列出不可违背的权限、状态或业务不变量\n- 坏实现陷阱（reject_if）：逐条列出研发易犯的错误做法与拒绝口径\n- 数据规则派生：明确本批是否需独立拆出 DAT 数据与规则卡"
+    partition: "strategy"
+    upstream_types: ["prd", "ref"]
+    citation_field: "source_citations"
+    prefer_subitem_links: true
+    required: ["title", "upstream_ids"]
+    optional: ["source_citations", "strategy_kind", "route_status", "decision_tickets", "tags", "prior_active_status", "offline_note"]
+    enums:
+      strategy_kind: ["batch_strategy", "product_brief", "glossary", "card_rules", "feature_map", "route_map"]
+      route_status: ["planning", "rolling", "converging", "locked", "revising"]
+    invariants: [{expr: "not matches(card.body, dicts.methodology.placeholder_regex)", msg: "STG 策略正文禁止残留‘待补充’或未替换模板占位符"}]
+    statuses: ["pending", "in_review", "confirmed", "revising", "offline", "retired"]
+    settled_statuses: ["confirmed"]
+    transitions:
+      pending: ["in_review", "confirmed", "offline"]
+      in_review: ["confirmed", "revising", "offline"]
+      confirmed: ["revising", "offline"]
+      revising: ["in_review", "confirmed", "offline"]
+      offline: ["pending", "revising", "confirmed", "retired"]
+  scenario:
+    prefix: "SCN"
+    body_template: "# {title}\n\n> [!abstract] 一句话概括触发角色在何种业务前提下完成的操作闭环及达成结果。\n\n## 1. 角色与前置条件\n\n- 参与角色：主操作角色与协同方\n- 前置状态：进入场景前须满足的权限与数据状态\n\n## 2. 主路径与异常恢复\n\n1. 主路径步骤：按时序分步写清用户操作与系统响应（段末附切片双链）\n2. 异常与恢复：分条列出校验拦截、超时冲突或回退处理口径\n\n## 3. 可观察终态\n\n明确流程完成后的状态变更、页面反馈或下游触发动作。"
+    partition: "scenario"
+    upstream_types: ["prd", "strategy", "ref"]
+    citation_field: "source_citations"
+    prefer_subitem_links: true
+    require_mermaid: false
+    allow_mermaid_exempt: true
+    required: ["title", "upstream_ids"]
+    optional: ["source_citations", "actors", "steps", "verifies", "decision_tickets", "tags", "prior_active_status", "offline_note"]
+    invariants: [{expr: "not matches(card.body, dicts.methodology.placeholder_regex)", msg: "SCN 场景正文禁止残留‘待补充’占位文本"}]
+    statuses: ["pending", "in_review", "confirmed", "revising", "offline", "retired"]
+    settled_statuses: ["confirmed"]
+    transitions:
+      pending: ["in_review", "confirmed", "offline"]
+      in_review: ["confirmed", "revising", "offline"]
+      confirmed: ["revising", "offline"]
+      revising: ["in_review", "confirmed", "offline"]
+      offline: ["pending", "revising", "confirmed", "retired"]
+  requirement:
+    prefix: "REQ"
+    body_template: "# {title}\n\n> [!abstract] 一句话声明本需求交付的单一、可独立验收的产品能力承诺。\n\n## 1. 业务诉求与功能承诺\n\n以逻辑顺畅的短段落阐明需求背景、目标角色与核心交互或服务行为（段末附切片双链）。\n\n## 2. 业务规则与边界约束\n\n- 输入与准入校验：字段范围、角色权限与前置状态条件\n- 核心处理与流转：计算口径、状态跃迁、联动动作与幂等要求\n- 异常拒绝口径：越权、冲突或非法输入时的阻断提示与错误表现\n\n## 3. 验收判据（正反例）\n\n- 正向验收：满足前置条件执行标准操作时达成预期结果\n- 反向拦截：触发越权、超限或异常条件时系统拒绝并保持数据一致"
+    partition: "requirement"
+    upstream_types: ["prd", "strategy", "scenario", "ref"]
+    citation_field: "source_citations"
+    prefer_subitem_links: true
+    require_mermaid: false
+    allow_mermaid_exempt: true
+    required: ["title", "change_kind", "priority", "owner_group", "upstream_ids", "constraint_ids"]
+    allow_empty: ["constraint_ids"]
+    optional:
+      - "source_citations"
+      - "decision"
+      - "decision_note"
+      - "skip_refs"
+      - "related_reqs"
+      - "ticket_id"
+      - "decision_tickets"
+      - "acceptance_sha256"
+      - "tags"
+      - "prior_active_status"
+      - "offline_note"
+    attachments:
+      acceptance_receipt:
+        path: "S10-system/state/acceptance/{id}-receipt.json"
+        kind: "file"
+        format: "json"
+        allowed_exts: [".json"]
+        sha_field: "acceptance_sha256"
+        allow_on_frozen: true
+    types: {skip_refs: "list[str]"}
+    enums: {change_kind: ["new", "modify", "deprecate"], priority: ["P0", "P1", "P2"], decision: ["pending", "accepted", "deferred", "declined"]}
+    lifecycle_protection: "offline_before_delete"
+    statuses: ["pending", "in_review", "confirmed", "revising", "offline", "retired"]
+    settled_statuses: ["confirmed"]
+    transitions:
+      pending: ["in_review", "confirmed", "offline"]
+      in_review: ["confirmed", "revising", "offline"]
+      confirmed: ["revising", "offline"]
+      revising: ["in_review", "confirmed", "offline"]
+      offline: ["pending", "revising", "confirmed", "retired"]
+    transition_guards:
+      "confirmed->confirmed":
+        - expr: "len(card.acceptance_sha256) == 0 or matches(card.acceptance_sha256, \"^[0-9a-f]{16}$\")"
+          hook: "hooks/check_acceptance_receipt.py"
+          msg: "G13b 需求挂载验收回执（acceptance_receipt）前须通过服务端盲测核验并登记归属本 SPEC 且未漂移的 16 位 acceptance_sha256"
+  group:
+    prefix: "GRP"
+    body_template: "# {title}\n\n> [!abstract] 一句话定义本业务模块的职责边界、服务角色与核心能力范围。\n\n## 1. 模块职责与边界划分\n\n- 核心职责：分条说明本模块承载的业务能力闭环\n- 相邻边界：明确与上下游模块的职责切分，避免跨模块耦合\n\n## 2. 页面与数据要素协作\n\n概述模块下辖的核心页面路由、共享组件与核心数据实体关系。"
+    partition: "group"
+    upstream_types: ["scenario"]
+    required: ["title"]
+    optional: ["owner", "upstream_ids", "prototype_entry", "tags", "prior_active_status", "offline_note"]
+    lifecycle_protection: "offline_before_delete"
+    statuses: ["active", "offline", "retired"]
+  theme:
+    prefix: "THM"
+    partition: "theme"
+    upstream_types: ["strategy", "ref"]
+    artifact_paths: ["G09-components/{id}"]
+    attachments:
+      design_md: {path: "G09-components/{id}/DESIGN.md", kind: "file", format: "markdown", allowed_exts: [".md"]}
+      preview_html: {path: "G09-components/{id}/preview.html", kind: "file", format: "text", allowed_exts: [".html"]}
+      tokens_css:
+        path: "G09-components/{id}/tokens.css"
+        kind: "file"
+        format: "text"
+        allowed_exts: [".css"]
+        path_field: "tokens_file"
+        sha_field: "tokens_sha256"
+      tokens_json: {path: "G09-components/{id}/tokens.json", kind: "file", format: "json", allowed_exts: [".json"]}
+    required: ["title", "style_family"]
+    optional:
+      - "design_source"
+      - "tokens_file"
+      - "tokens_sha256"
+      - "components_css"
+      - "preview_file"
+      - "upstream_ids"
+      - "constraint_ids"
+      - "tags"
+      - "prior_active_status"
+      - "offline_note"
+    enums:
+      style_family:
+        - "wireframe_standard"
+        - "enterprise_light"
+        - "enterprise_dark"
+        - "compact_minimal"
+        - "flat_vector_clean"
+        - "avant_garde_light"
+        - "avant_garde_dark"
+        - "enterprise_clean"
+        - "gov_standard"
+        - "modern_minimal"
+        - "dark_ops"
+        - "custom_brand"
+    statuses: ["candidate", "active", "archived", "offline", "retired"]
+    settled_statuses: ["active"]
+    transitions:
+      candidate: ["active", "archived", "offline"]
+      active: ["archived", "offline"]
+      archived: ["candidate", "offline"]
+      offline: ["candidate", "active", "retired"]
+  component:
+    prefix: "CMP"
+    partition: "component"
+    upstream_types: ["theme", "strategy", "requirement", "ref"]
+    required: ["title", "component_kind"]
+    optional: ["upstream_ids", "constraint_ids", "tags", "prior_active_status", "offline_note"]
+    enums:
+      component_kind:
+        - "toolbar"
+        - "data_table"
+        - "form_overlay"
+        - "confirm_dialog"
+        - "status_feedback"
+        - "filter_tabs"
+        - "button"
+        - "field"
+        - "filter"
+        - "pagination"
+        - "text"
+        - "widget"
+    lifecycle_protection: "offline_before_delete"
+    statuses: ["pending", "in_review", "confirmed", "revising", "frozen", "offline", "retired"]
+    settled_statuses: ["confirmed", "frozen"]
+    transitions:
+      pending: ["in_review", "confirmed", "offline"]
+      in_review: ["confirmed", "revising", "offline"]
+      confirmed: ["revising", "offline"]
+      revising: ["in_review", "confirmed", "offline"]
+      offline: ["pending", "revising", "confirmed", "retired"]
+  page:
+    prefix: "PG"
+    partition: "page"
+    upstream_types: ["requirement", "scenario", "group", "component", "data_rule", "ref"]
+    unique_anchors: true
+    body_template: "# {title}\n\n## 1. 页面布局、首屏状态与交互规则\n\n撰写核心锚点（anchors）、空态/加载态/校验失败保留输入态与业务溯源双链。\n\n## 2. 工程非功能边界核对表（不适用项须写 N/A：原因）\n\n| 工程维度 | 生效契约与判定口径 |\n| :--- | :--- |\n| 权限与数据隔离 | 页面准入角色（roles）、按钮动作级权限点、行级租户/组织过滤 |\n| 并发、幂等与容错 | 防重复提交控制、失败重试提示与降级兜底 |\n| 性能与埋点可观测 | 首屏/查询响应目标、关键交互埋点事件名与属性 |"
+    required: ["title", "owner_group", "upstream_ids", "anchors"]
+    optional:
+      - "surface_kind"
+      - "route_path"
+      - "roles"
+      - "uses_components"
+      - "uses_data"
+      - "template_ref"
+      - "variant"
+      - "slots"
+      - "layout_exceptions"
+      - "decision_tickets"
+      - "constraint_ids"
+      - "tags"
+      - "prior_active_status"
+      - "offline_note"
+    enums: {surface_kind: ["page", "screen", "window", "endpoint", "command", "agent_surface"]}
+    lifecycle_protection: "offline_before_delete"
+    statuses: ["pending", "in_review", "confirmed", "revising", "frozen", "offline", "retired"]
+    settled_statuses: ["confirmed", "frozen"]
+    transitions:
+      pending: ["in_review", "confirmed", "offline"]
+      in_review: ["confirmed", "revising", "offline"]
+      confirmed: ["revising", "offline"]
+      revising: ["in_review", "confirmed", "offline"]
+      offline: ["pending", "revising", "confirmed", "retired"]
+  data_rule:
+    prefix: "DAT"
+    partition: "data_rule"
+    upstream_types: ["requirement", "scenario", "ref"]
+    artifact_paths: ["S10-system/fixtures/{id}"]
+    body_template: "# {title}\n\n> [!abstract] 一句话说明本数据实体或规则契约的核心职责、读写边界与一致性目标。\n\n## 1. 数据结构、状态守卫与接口契约\n\n分表或分条清晰声明核心字段（字段名、类型、必填/唯一性、业务口径）、状态守卫及入参/出参结构（段末附溯源双链）。\n\n## 2. 工程非功能边界（幂等、迁移与错误码，不适用写 N/A：原因）\n\n- 权限与行级隔离：鉴权边界与多租户过滤条件\n- 并发、幂等与事务：防重键（Idempotency Key）、乐观锁/状态条件更新与补偿策略\n- 存量迁移与回滚：历史数据兼容迁移脚本要求及开关回滚预案\n\n## 3. 正向与拒绝反例核对表\n\n| 用例编号 | 输入与前置条件 | 预期响应或错误码（含拒绝反例） |\n| :--- | :--- |\n| C-01 | 标准合法输入 | 处理成功并返回标准结构 |\n| C-02 | 越权、非法参数或状态冲突 | 拒绝执行并返回明确错误码 |"
+    attachments:
+      contract_schema: {path: "S10-system/fixtures/{id}/schema.json", kind: "file", format: "json", allowed_exts: [".json"], sha_field: "contract_schema_sha256"}
+      dev_fixture: {path: "S10-system/fixtures/{id}/development.json", kind: "file", format: "json", allowed_exts: [".json"], sha_field: "fixture_revision"}
+      acc_fixture: {path: "S10-system/fixtures/{id}/acceptance.json", kind: "file", format: "json", allowed_exts: [".json"], hidden_from_export: true}
+    required: ["title", "upstream_ids"]
+    optional:
+      - "data_kind"
+      - "owner_group"
+      - "fixture_revision"
+      - "contract_schema_sha256"
+      - "derived_from"
+      - "decision_tickets"
+      - "constraint_ids"
+      - "tags"
+      - "prior_active_status"
+      - "offline_note"
+    enums: {data_kind: ["entity", "rule", "contract", "state_machine", "metric"]}
+    lifecycle_protection: "offline_before_delete"
+    statuses: ["pending", "in_review", "confirmed", "revising", "frozen", "offline", "retired"]
+    settled_statuses: ["confirmed", "frozen"]
+    transitions:
+      pending: ["in_review", "confirmed", "offline"]
+      in_review: ["confirmed", "revising", "offline"]
+      confirmed: ["revising", "offline"]
+      revising: ["in_review", "confirmed", "offline"]
+      offline: ["pending", "revising", "confirmed", "retired"]
+  prototype:
+    prefix: "PT"
+    body_template: "# {title}\n\n> [!abstract] 一句话说明本交互原型覆盖的规格包、生效视觉主题与双视口实测闭环。\n\n## 1. 页面锚点与视觉基线\n\n- 规格与主题基线：说明绑定的 SPEC、生效 THM 主题及 1440x900 / 1280x600 双视口布局策略\n- 路由与锚点清单：分条列出已覆盖的页面视图与核心交互锚点\n\n## 2. 多态交互剧本实测说明\n\n按理想主路径、空态/加载态、校验失败保留输入态及二次确认弹窗分条说明交互表现。"
+    partition: "prototype"
+    upstream_types: ["spec", "page", "theme"]
+    artifact_paths: ["{entry_html}", "{entry_html_dir}/scenarios.json"]
+    attachments:
+      entry_html: {path: "G12-prototype/{id}/prototype.html", kind: "file", format: "text", allowed_exts: [".html"], sha_field: "latest_revision"}
+      scenarios: {path: "G12-prototype/{id}/scenarios.json", kind: "file", format: "json", allowed_exts: [".json"]}
+    required: ["title", "upstream_ids"]
+    optional: ["owner_group", "entry_html", "latest_revision", "current_promoted", "derived_from", "tags", "prior_active_status", "offline_note"]
+    permanent_retirement: true
+    statuses: ["pending", "in_review", "confirmed", "revising", "frozen", "offline", "retired"]
+    settled_statuses: ["confirmed", "frozen"]
+    transitions:
+      pending: ["in_review", "confirmed", "offline"]
+      in_review: ["confirmed", "revising", "offline"]
+      confirmed: ["revising", "offline"]
+      revising: ["in_review", "confirmed", "offline"]
+      offline: ["pending", "revising", "confirmed", "retired"]
+  spec:
+    prefix: "SPEC"
+    role: "package"
+    partition: "spec"
+    body_template: "# {title}\n\n> [!abstract] 一句话界定本交付包的核心业务闭环、交付模式与上线边界。\n\n## 1. 交付范围与不做边界\n\n- 本批交付闭环：按业务主线分条写清本期交付能力（严禁手写将来时态或动态成员列表）\n- 明确不做边界：分条写清本期排除或延后的相邻能力与边界前提\n\n## 2. 工程非功能与上线交接核对单（不适用项须写 N/A：原因）\n\n| 核对维度 | 规格口径与上线预案 |\n| :--- | :--- |\n| 权限与数据隔离 | 页面/接口准入角色、动作级权限点与多租户数据隔离 |\n| 并发、幂等与事务 | 核心写操作幂等键、并发冲突控制与超时补偿 |\n| 性能、埋点与可观测 | 核心查询/接口响应目标、数据量级预估与关键业务埋点 |\n| 灰度开关、迁移与回滚 | Feature Flag 控制粒度、存量数据迁移要求与一键回滚预案 |"
+    package_policy:
+      member_fields: ["member_ids", "requirement_ids"]
+      freeze_rules: [{types: ["page", "data_rule", "prototype", "theme", "component"], lock: true}]
+    required: ["title", "owner_group", "delivery_mode", "delivery_reason", "member_ids"]
+    optional:
+      - "archetype"
+      - "requirement_ids"
+      - "theme_id"
+      - "direct_challenge_by"
+      - "direct_challenge_status"
+      - "direct_challenge_sha256"
+      - "direct_challenge_rounds"
+      - "direct_challenge_note"
+      - "no_dat_reason"
+      - "blueprint_approved_by"
+      - "feature_paths_sha256"
+      - "prototype_revision"
+      - "baseline_pack"
+      - "design_commit"
+      - "dev_tasks"
+      - "change_ticket"
+      - "decision_tickets"
+      - "tags"
+      - "prior_active_status"
+      - "offline_note"
+    enums:
+      delivery_mode: ["prototype", "direct"]
+      archetype: ["web_app", "mobile_app", "desktop_app", "api_service", "cli_sdk", "data_pipeline", "ai_agent"]
+      direct_challenge_status: ["pending", "pass", "revise", "escalate"]
+    invariants:
+      - {expr: "not matches(card.body, dicts.methodology.placeholder_regex) and len(card.body) >= 20", msg: "SPEC 规格包正文禁止空壳或残留‘待补充’占位文本"}
+      - {expr: "card.delivery_mode in dicts.methodology.delivery_modes", msg: "交付模式须在 dicts.methodology.delivery_modes 受控词表内"}
+      - expr: "card.delivery_mode != \"direct\" or matches(card.delivery_reason, dicts.methodology.direct_reason_regex)"
+        msg: "选择免画原型（direct）时，delivery_reason 须写明‘画不出来：原因’、‘用户明确不用画：原话’或‘形态契约直交：说明’"
+    permanent_retirement: true
+    statuses:
+      - "framing"
+      - "blueprint_approved"
+      - "drafting"
+      - "verifying"
+      - "in_review"
+      - "revising"
+      - "approved"
+      - "frozen"
+      - "handed_off"
+      - "offline"
+      - "retired"
+    settled_statuses: ["blueprint_approved", "approved", "frozen", "handed_off"]
+    transition_guards:
+      "*->handed_off":
+        - expr: "old.status in [\"frozen\", \"handed_off\"] and len(card.dev_tasks) >= 1"
+          msg: "SPEC 进入 handed_off 已交接态前须已完成 G13 冻结并在 dev_tasks 登记关联协同工单（如 DLV-xxxx）"
+review_policy: {enable_carried_pass: true, max_rounds_before_escalate: 3, forbid_self_review: true, require_verdict_note: true, require_reviewer_ref: true}
+gates:
+  - {id: "G01", name: "投递区受理清空（G01-dropzone 入库后清空）", question_policy: "D->G07"}
+  - {id: "G02", name: "需求与参考入库（G02-source 原件归档）", depends_on: ["G01"], required_objects: ["prd"], question_policy: "D->G07"}
+  - {id: "G03", name: "语义切片核验（G03-slices 结构完整性）", depends_on: ["G02"], required_objects: ["prd"], question_policy: "D->G07"}
+  - {id: "G04", name: "配图读图核验（G04-figures 1:1 读图覆盖）", depends_on: ["G03"], question_policy: "D->G07"}
+  - id: "G05"
+    name: "设计策略定稿（G05-strategy 风险与路线图）"
+    depends_on: ["G04"]
+    required_objects: ["strategy"]
+    status_in: {strategy: ["confirmed", "in_review", "offline", "retired"]}
+    question_policy: "D->G07"
+    asserts: [{expr: "all(s.route_status != \"locked\" or not matches(s.body, dicts.methodology.route_open_regex) for s in cards.strategy)", msg: "G05 路线图（route_map）置为 locked 前，所有 Batch 批次须全部标记为 done"}]
+    rubric: "rubrics/g3-strategy.md"
+  - {id: "G06", name: "业务场景定稿（G06-scenario 场景还原与确认）", depends_on: ["G05"], required_objects: ["scenario"], status_in: {scenario: ["confirmed", "in_review", "offline", "retired"]}, question_policy: "D->G07", rubric: "rubrics/g4-scenarios.md"}
+  - {id: "G07", name: "需求规格定稿（G07-requirement 覆盖率与消疑）", depends_on: ["G06"], required_objects: ["requirement"], status_in: {requirement: ["confirmed", "in_review", "offline", "retired"]}, covered_by: [{every: "scenario[status=confirmed]", by: "requirement[status=confirmed|in_review]"}], question_policy: "H", human_signoff_required: true, rubric: "rubrics/g5-requirements.md"}
+  - {id: "G08", name: "业务模块划分（G08-group 模块边界）", depends_on: ["G07"], required_objects: ["group"], status_in: {group: ["active", "offline", "retired"]}, question_policy: "H"}
+  - {id: "G09", name: "主题与公共组件（G09-components 视觉与组件）", depends_on: ["G08"], target_types: ["theme", "component"], status_in: {theme: ["active", "candidate", "archived", "offline", "retired"], component: ["confirmed", "in_review", "frozen", "offline", "retired"]}, enforce_upstream_freshness: true, question_policy: "H"}
+  - {id: "G10", name: "页面主规格建模（G10-pages 唯一锚点与交互）", depends_on: ["G09"], target_types: ["page"], status_in: {page: ["confirmed", "in_review", "frozen", "offline", "retired"]}, enforce_upstream_freshness: true, question_policy: "H"}
+  - {id: "G11", name: "数据规则与契约（G11-data-rule Schema 与反例）", depends_on: ["G10"], target_types: ["data_rule"], status_in: {data_rule: ["confirmed", "in_review", "frozen", "offline", "retired"]}, enforce_upstream_freshness: true, question_policy: "H"}
+  - id: "G12"
+    name: "交互原型实测（G12-prototype 或直交挑战）"
+    gate_scope: "package"
+    depends_on: ["G11"]
+    required_objects: ["spec"]
+    target_types: ["spec", "requirement", "group", "theme", "page", "data_rule", "prototype", "component"]
+    inherit_pass_from: ["G07"]
+    enforce_upstream_freshness: true
+    question_policy: "H"
+    rubric: "rubrics/g6-framing.md"
+    conditional_checks:
+      - {when: "pkg.delivery_mode == \"prototype\"", required_objects: ["page", "prototype"], hooks: ["hooks/check_proto_dom.py"], rubric: "rubrics/g7-prototype-verify.md"}
+      - {when: "pkg.delivery_mode == \"direct\"", required_objects: ["data_rule"], rubric: "rubrics/g7-direct-challenge.md"}
+  - id: "G13"
+    name: "交付规格包签批（G13-spec 冻结与研发交接）"
+    gate_scope: "package"
+    depends_on: ["G12"]
+    required_objects: ["spec"]
+    inherit_pass_from: ["G07", "G12"]
+    enforce_upstream_freshness: true
+    question_policy: "H"
+    human_signoff_required: true
+    freeze_on_signoff: true
+    hooks: ["hooks/check_acceptance_receipt.py"]
+    rubric: "rubrics/g8-freeze-handoff.md"
+dicts:
+  methodology:
+    delivery_modes: ["prototype", "direct"]
+    archetypes: ["web_app", "mobile_app", "desktop_app", "api_service", "cli_sdk", "data_pipeline", "ai_agent"]
+    style_families:
+      - "wireframe_standard"
+      - "enterprise_light"
+      - "enterprise_dark"
+      - "avant_garde_light"
+      - "avant_garde_dark"
+      - "enterprise_clean"
+      - "gov_standard"
+      - "modern_minimal"
+      - "dark_ops"
+    component_kinds:
+      - "toolbar"
+      - "data_table"
+      - "form_overlay"
+      - "confirm_dialog"
+      - "status_feedback"
+      - "filter_tabs"
+      - "button"
+      - "field"
+      - "filter"
+      - "pagination"
+      - "text"
+      - "widget"
+    surface_kinds: ["page", "screen", "window", "endpoint", "command", "agent_surface"]
+    data_kinds: ["entity", "rule", "contract", "state_machine", "metric"]
+    constraint_types: ["regulation", "architecture", "api_spec", "design_guideline", "legacy_manual"]
+    constraint_scopes: ["product", "group", "requirement"]
+    wireframe_templates: ["list@1", "detail@1", "edit@1"]
+    tier2_no_table_kinds: ["product_brief", "glossary", "card_rules"]
+    accepted_req_statuses: ["confirmed"]
+    ticket_categories: ["SYS", "MSG", "DEC", "PROC", "DLV"]
+    placeholder_regex: "(待补充|\\{\\{(id|title)\\}\\})"
+    route_open_regex: "(pending|in_progress|needs_rework)"
+    neg_regex: "(拒绝|异常|报错|越界|失败|reject|error|invalid)"
+    direct_reason_regex: "^(画不出来|用户明确不用画|形态契约直交)：.{6,}"
+starlark: |-
+  """GewuProduct starlark_lite 业务规则集（零副作用、微内核进程内 AST 纯函数求值）。"""
+
+  SKIP_REF_RE = r"^REF-(?:[0-9]{4,}|[0-9a-f]{6,12})\s*[:：]\s*\S.{2,}"
+  TITLE_SEQ_PREFIX_RE = r"^[0-9]{2,}-\S"
+  TITLE_SEQ_EXTRACT_RE = r"^([0-9]{2,})-"
+  HEX_COLOR_RE = r"#[0-9A-Fa-f]{6}"
+  ORIGIN_SIDECAR_RE = r"^origin_file=[0-9a-f]{16}$"
+  ASSETS_SIDECAR_RE = r"^assets_dir=[0-9a-f]{16}$"
+  SLICES_SIDECAR_RE = r"^slices_dir=[0-9a-f]{16}$"
+  FIGURES_SIDECAR_RE = r"^figures_dir=[0-9a-f]{16}$"
+  HEX16_RE = r"^[0-9a-f]{16}$"
+  HOST_ABS_PATH_RE = r"(?<![A-Za-z0-9_.-])(?:/(?:Users|Volumes|private/var/folders)/|[A-Za-z]:\\Users\\)"
+  RAW_LOCAL_IMG_RE = r"!\[[^\]]*\]\(\s*(?!https?://|(?:\.\./)*(?:S10|90)-system/assets/|(?:\./)?S10-system/assets/)[^)\s]+\.(?i:png|jpe?g|webp|svg|gif|bmp)\b"
+  SOURCE_ASSET_IMG_RE = r"!\[[^\]]*\]\(\s*(?:\.\./)*(?:S10-system/assets/[^/\s)\x27\"]+/|S10-system/assets/)[^)\s]+\.(?i:png|jpe?g|webp|svg|gif|bmp)\b"
+  BODY_ASSET_IMG_RE = r"!\[[^\]]*\]\(\s*(?:\./)?S10-system/assets/([^)\s\"']+)"
+  EPISTEMIC_NOISE_RE = r"(?:\[(?:推断|待定|待确认)(?:\s*[:：][^\]]*)?\]|【(?:推断|待定|待确认)(?:\s*[:：][^】]*)?】)"
+  NEG_CASE_KINDS = ("negative", "reject", "error")
+  GENERIC_CHALLENGERS = ("", "Agent", "agent")
+  RAW_INTAKE_TYPES = ("prd", "ref")
+  MODELING_SETTLED_TYPES = ("component", "page", "data_rule", "prototype")
+  FINGERPRINT_IGNORE_FIELDS = {"requirement": ("ticket_id",)}
+
+
+  def unique_nonempty(items):
+      out = []
+      for raw in items:
+          s = strip(raw)
+          if len(s) >= 1 and (s not in out):
+              out = out + [s]
+      return out
+
+
+  def has_design_md_body(body, tables):
+      return matches(body, HEX_COLOR_RE) and len(tables) >= 1
+
+
+  def check_source_body_g02(card, dicts):
+      check(len(strip(card.body)) >= 1, "G02 来源卡片正文不能为空：" + card.id, blame=[card.id])
+      check(not matches(card.body, dicts.methodology.placeholder_regex), "G02 来源卡片正文禁止残留‘待补充’占位文本：" + card.id, blame=[card.id])
+      check(not matches(card.body, HOST_ABS_PATH_RE), "G02 来源卡片正文禁止泄露宿主机绝对物理路径：" + card.id, blame=[card.id])
+      check(not matches(card.body, RAW_LOCAL_IMG_RE), "G02 来源卡片正文存在未入库至 S10-system/assets/ 的本地图片引用：" + card.id, blame=[card.id])
+      kind = strip(card.source_kind)
+      sname = strip(card.source_name)
+      ssha = lower(strip(card.source_sha256))
+      has_origin = any(matches(s, ORIGIN_SIDECAR_RE) for s in card.sidecar_shas)
+      if kind == "file" or len(sname) >= 1:
+          check(has_origin, "G02 文件来源卡片（" + card.id + "）缺少 S10-system/archives/ 原件归档（origin_file）", blame=[card.id])
+      if kind == "url":
+          check(len(strip(card.source_url)) >= 1, "G02 网页来源卡片（" + card.id + "）须填写 source_url", blame=[card.id])
+      if kind == "interactive":
+          check(len(strip(card.request_key)) >= 1, "G02 对话简报卡片（" + card.id + "）须填写稳定幂等键 request_key", blame=[card.id])
+      if has_origin and len(ssha) >= 1:
+          check(("origin_file=" + ssha) in card.sidecar_shas, "G02 来源卡片（" + card.id + "）的 source_sha256 与伴生原件 origin_file 实测哈希不一致", blame=[card.id])
+
+  def check_source_figures_g04(card):
+      acnt = int(get_field(card, "asset_count", 0))
+      body_assets = unique_nonempty(re_findall(BODY_ASSET_IMG_RE, card.body))
+      has_assets = (acnt >= 1) or any(matches(s, ASSETS_SIDECAR_RE) for s in card.sidecar_shas) or matches(card.body, SOURCE_ASSET_IMG_RE)
+      if has_assets:
+          has_figs = any(matches(s, FIGURES_SIDECAR_RE) for s in card.sidecar_shas)
+          fig_idx = card.attachments.figures_dir
+          fig_list = list(fig_idx.figures) if (has_figs and fig_idx) else []
+          fig_assets = unique_nonempty([get_field(f, "asset", "") for f in fig_list])
+          req_cnt = max(acnt, max(len(body_assets), 1))
+          all_body_cov = all(ba in fig_assets for ba in body_assets)
+          cnt_ok = len(fig_list) == len(fig_assets) and len(fig_assets) >= req_cnt and (acnt < 1 or len(fig_assets) == acnt)
+          check(has_figs and fig_idx and cnt_ok and all_body_cov, "G04 来源卡片（" + card.id + "）包含提取图片（S10-system/assets/），须对全部配图 1:1 完成读图并经 intake_dropzone.py figures 挂载 G04-figures/ 图解卡片", blame=[card.id])
+
+
+  def check_title_seq_prefix(old, card, op):
+      if op.is_new or (old == None) or (strip(card.title) != strip(old.title)):
+          check(matches(strip(card.title), TITLE_SEQ_PREFIX_RE), "卡片 " + card.id + " 的标题（title）须带 2 位及以上数字序号前缀（格式：'01-标题'，使文件名自动落盘为 '<ID>-01-<标题>.md'）；当前 title='" + strip(card.title) + "'", blame=[card.id])
+
+
+  def check_unique_title_seq(items, label):
+      seen = {}
+      for c in items:
+          m = re_findall(TITLE_SEQ_EXTRACT_RE, c.title)
+          if m:
+              seq_key = str(int(m[0]))
+              prev = get_field(seen, seq_key, "")
+              if prev:
+                  fail(label + " 存在重复标题序号前缀 '" + m[0] + "-'（" + prev + " 与 " + c.id + "），请按同类型递增编号调整 title", blame=[c.id])
+              seen = merge(seen, {seq_key: c.id})
+
+
+  def build_sid_map(cards):
+      m = {}
+      for c in list(cards.prd) + list(cards.ref):
+          if c.attachments.slices_dir:
+              m = merge(m, {c.id: True})
+      return m
+
+
+  def build_live_tokens(up_cards):
+      live = {}
+      for u in up_cards:
+          uid = u.id
+          live = merge(live, {uid: uid + "@" + lower(get_field(u, "body_sha256", ""))})
+          sdir = u.attachments.slices_dir
+          if sdir:
+              pfx = uid + "-"
+              for s in sdir.slices:
+                  k = uid + "#" + replace(s.id, pfx, "", 1)
+                  live = merge(live, {k: k + "@" + lower(s.sha16)})
+      return live
+
+
+  def check_wikilinks_no_raw_source(c, sid_map):
+      for wt in c.wikilink_targets:
+          if wt in sid_map:
+              fail("卡片 " + c.id + " 正文双链 [[" + wt + "]] 禁止回链完整来源原件，请改用切片双链 [[" + wt + "-Sxxxx]] 或目录 [[" + wt + "-TOC]]", blame=[c.id])
+          if not matches(wt, r"-(?:TOC|S\d{4,})$"):
+              pts = split(wt, "-")
+              if len(pts) >= 3:
+                  cs = pts[0] + "-" + pts[1]
+                  if cs in sid_map:
+                      fail("卡片 " + c.id + " 正文双链 [[" + wt + "]] 禁止回链完整来源原件，请改用切片双链 [[" + cs + "-Sxxxx]] 或目录 [[" + cs + "-TOC]]", blame=[c.id])
+
+
+  def check_layer_all(items, live, sid_map, label):
+      has_s = len(sid_map) > 0
+      seen = {}
+      for c in items:
+          snaps = get_field(c, "upstream_snapshots", [])
+          for raw in get_field(c, "upstream_ids", []) + get_field(c, "constraint_ids", []) + get_field(c, "source_citations", []):
+              if not raw:
+                  continue
+              if "#" in raw:
+                  key = split(raw, ":")[0]
+                  exp = get_field(live, key, "")
+                  if exp:
+                      if exp not in snaps:
+                          fail(label + " 存在待复核卡片 " + c.id + "（上游切片 " + key + " 已变更，请评估修订或执行 put --id " + c.id + " --touch-fresh）", blame=[c.id])
+                  else:
+                      uid = split(key, "#")[0]
+                      if uid not in live:
+                          fail(label + " 卡片 " + c.id + " 引用上游 " + uid + " 已缺失或下线，请先解除引用或修正后重试", blame=[c.id])
+                      if uid in sid_map:
+                          fail(label + " 卡片 " + c.id + " 引用已切片来源 " + uid + " 的切片 " + key + " 非法或已消失，请精确指向有效切片（" + uid + "#Sxxxx）", blame=[c.id])
+              else:
+                  if raw in sid_map:
+                      fail(label + " 卡片 " + c.id + " 引用已切片来源 " + raw + " 时须精确到切片锚点（" + raw + "#Sxxxx），禁止回指完整原件", blame=[c.id])
+                  exp = get_field(live, raw, "")
+                  if not exp:
+                      fail(label + " 卡片 " + c.id + " 引用上游 " + raw + " 已缺失或下线，请先解除引用或修正后重试", blame=[c.id])
+                  if exp not in snaps:
+                      fail(label + " 存在待复核卡片 " + c.id + "（上游 " + raw + " 正文已变更，请评估修订或执行 put --id " + c.id + " --touch-fresh）", blame=[c.id])
+          if has_s:
+              check_wikilinks_no_raw_source(c, sid_map)
+          m = re_findall(TITLE_SEQ_EXTRACT_RE, c.title)
+          if m:
+              sk = str(int(m[0]))
+              prev = get_field(seen, sk, "")
+              if prev:
+                  fail(label + " 存在重复标题序号前缀 '" + m[0] + "-'（" + prev + " 与 " + c.id + "），请按同类型递增编号调整 title", blame=[c.id])
+              seen = merge(seen, {sk: c.id})
+
+
+  def gate_g01(cards):
+      check(len(cards.prd) + len(cards.ref) >= 1, "G01 尚未受理入库任何需求或参考文档（PRD/REF）：请先将原件放入 G01-dropzone/ 入库，或通过对话写入首份 PRD 后再推进 G01")
+
+  def gate_g02(cards, dicts):
+      for prd in cards.prd:
+          check_source_body_g02(prd, dicts)
+      for ref in cards.ref:
+          check_source_body_g02(ref, dicts)
+      check_unique_title_seq(cards.prd, "G02 PRD 需求原件")
+      check_unique_title_seq(cards.ref, "G02 REF 参考规范")
+
+
+  def check_source_slices_g03(card):
+      has_sl = any(matches(s, SLICES_SIDECAR_RE) for s in card.sidecar_shas)
+      idx = card.attachments.slices_dir
+      check(has_sl and idx, "G03 来源卡片（" + card.id + "）缺少伴生语义切片目录 G03-slices/（slices_dir），请先执行 intake_dropzone.py ingest 或 slice_build.py build --render-md 并经 --attach slices_dir=... 入账", blame=[card.id])
+      check(strip(idx.source_id) == card.id, "G03 来源卡片（" + card.id + "）的 slices_dir/index.json 中 source_id 与卡号不一致", blame=[card.id])
+      check(lower(strip(idx.edition_sha16)) == lower(strip(card.body_sha256)), "G03 来源卡片（" + card.id + "）正文已变更，G03-slices/index.json 已过期，请重新构建并挂载 slices_dir", blame=[card.id])
+      sl_list = list(idx.slices)
+      scnt = get_field(idx, "slice_count", 0)
+      tlines = get_field(idx, "total_lines", 0)
+      clines = get_field(idx, "covered_lines", 0)
+      check(len(sl_list) >= 1 and scnt == len(sl_list), "G03 来源卡片（" + card.id + "）的 G03-slices/index.json 切片数组为空或与 slice_count 不一致", blame=[card.id])
+      check((not bool(get_field(idx, "truncated", False))) and tlines >= 1 and clines == tlines, "G03 来源卡片（" + card.id + "）的 G03-slices/index.json 存在截断或未覆盖全部原文行号", blame=[card.id])
+      check(all(len(strip(s.id)) >= 1 and get_field(s, "chars", 0) >= 1 and matches(lower(strip(s.sha16)), HEX16_RE) for s in sl_list), "G03 来源卡片（" + card.id + "）存在空切片或缺少 16 位 sha16 指纹的切片条目", blame=[card.id])
+
+
+  def gate_g03(cards):
+      for prd in cards.prd:
+          check_source_slices_g03(prd)
+      for ref in cards.ref:
+          check_source_slices_g03(ref)
+
+
+  def gate_g04(cards):
+      for prd in cards.prd:
+          check_source_figures_g04(prd)
+      for ref in cards.ref:
+          check_source_figures_g04(ref)
+
+
+  def check_slice_only_refs(card, sid_map):
+      if len(sid_map) == 0:
+          return
+      for r in get_field(card, "upstream_ids", []) + get_field(card, "constraint_ids", []) + get_field(card, "source_citations", []):
+          if r:
+              base_r = split(r, "#")[0]
+              if base_r in sid_map:
+                  if (r == base_r) or (not matches(r, "^" + base_r + r"#S\d{4,}")):
+                      fail("卡片 " + card.id + " 引用已切片来源 " + base_r + " 时须精确到切片锚点（" + base_r + "#Sxxxx），禁止回指完整原件或非切片锚点：" + r, blame=[card.id])
+      check_wikilinks_no_raw_source(card, sid_map)
+
+
+  def check_settled_edit_guard(old, card, op, locked_statuses, review_st, label):
+      if (not op.is_new) and (not op.admin_override) and (old != None):
+          if (old.status in locked_statuses) or (card.status in locked_statuses):
+              same_text = (strip(card.body) == strip(old.body)) and (strip(card.title) == strip(old.title))
+              check(same_text, label + "（" + card.id + "）在 '" + old.status + " -> " + card.status + "' 定案保护下禁止直接改写正文或标题；修改前须先单独置 status=revising 进入返修态，修订后置 " + review_st + " 经独立盲审通过，最后单独置为 confirmed", blame=[card.id])
+
+
+  def before_put(old, card, actor, op, dicts):
+      check_title_seq_prefix(old, card, op)
+
+  def before_put_strategy(old, card, actor, op, dicts):
+      check_settled_edit_guard(old, card, op, ("confirmed",), "in_review", "STG 策略卡")
+      check_title_seq_prefix(old, card, op)
+
+  def before_put_scenario(old, card, actor, op, dicts):
+      check_settled_edit_guard(old, card, op, ("confirmed",), "in_review", "SCN 场景卡")
+      check_title_seq_prefix(old, card, op)
+
+  def before_put_requirement(old, card, actor, op, dicts):
+      check_settled_edit_guard(old, card, op, dicts.methodology.accepted_req_statuses, "in_review", "REQ 需求卡")
+      check_title_seq_prefix(old, card, op)
+
+  def before_put_component(old, card, actor, op, dicts):
+      check_settled_edit_guard(old, card, op, ("confirmed",), "in_review", "CMP 组件卡")
+      check_title_seq_prefix(old, card, op)
+
+  def before_put_page(old, card, actor, op, dicts):
+      check_settled_edit_guard(old, card, op, ("confirmed",), "in_review", "PG 页面卡")
+      check_title_seq_prefix(old, card, op)
+
+  def before_put_data_rule(old, card, actor, op, dicts):
+      check_settled_edit_guard(old, card, op, ("confirmed",), "in_review", "DAT 数据规则卡")
+      check_title_seq_prefix(old, card, op)
+
+  def before_put_prototype(old, card, actor, op, dicts):
+      check_settled_edit_guard(old, card, op, ("confirmed",), "in_review", "PT 原型卡")
+      check_title_seq_prefix(old, card, op)
+
+  def gate_g05(cards):
+      sid_map = build_sid_map(cards)
+      check_layer_all(cards.strategy, build_live_tokens(cards.prd + cards.ref), sid_map, "G05 STG 策略卡")
+
+  def gate_g06(cards):
+      for stg in cards.strategy:
+          if stg.status != "confirmed":
+              fail("G06 推进前上游策略卡（" + stg.id + "）须在 G05 盲审通过后置为 status=confirmed 定案（当前为 " + stg.status + "）", blame=[stg.id])
+      sid_map = build_sid_map(cards)
+      check_layer_all(cards.scenario, build_live_tokens(cards.prd + cards.ref + cards.strategy), sid_map, "G06 SCN 场景卡")
+
+  def invariant_requirement(card, dicts):
+      check(not matches(card.body, dicts.methodology.placeholder_regex), "REQ 需求正文禁止残留‘待补充’占位文本")
+      for item in card.skip_refs:
+          check(matches(item, SKIP_REF_RE), "REQ.skip_refs 每项须按 'REF-xxxx: 具体不适用原因' 格式显式说明")
+      asha = strip(get_field(card, "acceptance_sha256", ""))
+      if len(asha) >= 1:
+          check(card.status in ("confirmed", "offline", "retired"), "REQ 仅允许在 status=confirmed 定案态下挂载或保留 G13b 验收回执（当前为 " + card.status + "）")
+
+  def guard_requirement_to_confirmed(old, card):
+      new_asha = strip(get_field(card, "acceptance_sha256", ""))
+      if len(new_asha) >= 1:
+          old_st = strip(get_field(old, "status", ""))
+          old_asha = strip(get_field(old, "acceptance_sha256", ""))
+          check(old_st != "pending" and new_asha == old_asha, "G13b 验收回执（acceptance_receipt）须在 REQ 已处于 confirmed 定案态并完成 G13 冻结后单独通过 --attach 挂载")
+
+  def invariant_theme(card, dicts):
+      check(not matches(card.body, dicts.methodology.placeholder_regex), "THM 主题正文禁止残留‘待补充’占位文本")
+      ok = len(card.sidecar_shas) >= 1 or has_design_md_body(card.body, card.tables)
+      check(ok, "THM 主题卡须按 9 节 DESIGN.md 规范在正文声明语义色值（#RRGGBB）与字阶排版表，或通过 --attach design_md=... 挂载外部 DESIGN.md 原件")
+
+  def invariant_data_rule(card, dicts):
+      check(not matches(card.body, dicts.methodology.placeholder_regex), "DAT 数据与规则正文禁止残留‘待补充’占位文本")
+      has_tbl_neg = len(card.tables) >= 1 and any(matches(row, dicts.methodology.neg_regex) for row in card.tables[-1])
+      check(has_tbl_neg, "DAT 数据与规则卡的正文表格须至少包含 1 条拒绝或异常反例用例")
+      dev_fx = card.attachments.dev_fixture
+      if dev_fx:
+          check(len(dev_fx.cases) >= 1, "DAT 挂载的开发样例集（dev_fixture）cases 数组不能为空")
+      acc_fx = card.attachments.acc_fixture
+      if acc_fx:
+          check(len(acc_fx.cases) >= 1, "DAT 挂载的隐藏验收集（acc_fixture）cases 数组不能为空")
+          check(any(c.kind in NEG_CASE_KINDS for c in acc_fx.cases), "DAT 挂载的隐藏验收集（acc_fixture）须至少包含 1 条 negative/reject 反例")
+
+  def ref_declared_on_req(ref_id, req):
+      pat = r"(?m)^" + ref_id + r"\b"
+      return matches(req.constraint_ids, pat) or matches(req.skip_refs, pat)
+
+  def gate_g07(cards):
+      for scn in cards.scenario:
+          if scn.status != "confirmed":
+              fail("G07 推进前上游场景卡（" + scn.id + "）须在 G06 盲审通过后置为 status=confirmed 定案（当前为 " + scn.status + "）", blame=[scn.id])
+      sid_map = build_sid_map(cards)
+      check_layer_all(cards.requirement, build_live_tokens(cards.prd + cards.ref + cards.strategy + cards.scenario), sid_map, "G07 REQ 需求卡")
+      for ref in cards.ref:
+          if not any(ref_declared_on_req(ref.id, req) for req in cards.requirement):
+              fail("G07 活跃参考约束（" + ref.id + "）须挂载于 REQ.constraint_ids 或在 REQ.skip_refs 显式说明不适用理由", blame=[ref.id])
+
+  def gate_g08(cards):
+      check_unique_title_seq(cards.group, "G08 GRP 业务模块")
+
+  def gate_g09(cards):
+      check_unique_title_seq(cards.theme, "G09 THM 设计主题")
+      check_unique_title_seq(cards.component, "G09 CMP 公共组件")
+
+  def gate_g10(cards):
+      check_unique_title_seq(cards.page, "G10 PG 页面规格")
+
+  def gate_g11(cards):
+      check_unique_title_seq(cards.data_rule, "G11 DAT 数据规则")
+
+
+  def gate_g12(cards, pkg, dicts):
+      sid_map = build_sid_map(cards)
+      check_slice_only_refs(pkg, sid_map)
+      for m in pkg.members:
+          check_slice_only_refs(m, sid_map)
+      check_unique_title_seq(cards.spec, "G12 SPEC 规格包")
+      check_unique_title_seq(cards.prototype, "G12 PT 交互原型")
+      reqs = list(pkg.by_type.requirement)
+      check(len(reqs) >= 1, "G12 纳入 SPEC 的需求列表不可为空", blame=[pkg.id])
+      for req in reqs:
+          if req.status not in dicts.methodology.accepted_req_statuses:
+              fail("G12 纳入 SPEC 的需求须在 G07 盲审通过后置为 status=confirmed 定案（当前为 " + req.status + "）：" + req.id, blame=[req.id])
+          if strip(get_field(req, "decision", "")) in ("deferred", "declined"):
+              fail("G12 纳入 SPEC 的需求禁止处于暂缓（decision=deferred）或不做（decision=declined）分诊结论：" + req.id, blame=[req.id])
+          covered = any(matches(m.id, "^(PG|DAT|CMP)") and (req.id in m.upstream_card_ids) for m in pkg.members)
+          check(covered, "G12 当前 SPEC 每条需求（REQ）均须至少有 1 张包内实质规格卡（PG 页面、DAT 数据规则或 CMP 公共组件）承接", blame=[req.id])
+      for m in pkg.members:
+          if m.object_type == "data_rule":
+              check(len(m.upstream_ids) + len(m.constraint_ids) > 0, "G12 包内每张数据规则卡（DAT）均须锚定有效上游需求或参考约束", blame=[m.id])
+      if pkg.delivery_mode == "direct":
+          check(pkg.direct_challenge_by not in GENERIC_CHALLENGERS and pkg.direct_challenge_by != pkg.created_by, "G12 免画原型（direct）的 SPEC 须由独立于创建人的具名挑战人填写 direct_challenge_by", blame=[pkg.id])
+          check(pkg.direct_challenge_status == "pass", "G12 免画原型（direct）的 SPEC 须通过独立直交挑战并置 direct_challenge_status=pass", blame=[pkg.id])
+          check(pkg.direct_challenge_sha256 == pkg.body_sha256, "G12 免画原型（direct）的 SPEC 须将 direct_challenge_sha256 绑定至当前 SPEC 的 body_sha256", blame=[pkg.id])
+
+
+  def gate_g13(cards, pkg):
+      check(not matches(pkg.body, EPISTEMIC_NOISE_RE), "G13 冻结前认识论去噪拦截：规格包 " + pkg.id + " 正文仍残留未清零的 [推断]/[待定]/[待确认] 标签", blame=[pkg.id])
+      for m in pkg.all_members:
+          if m.object_type in MODELING_SETTLED_TYPES:
+              check(m.status in ("confirmed", "frozen"), "G13 冻结前包内规格/原型卡（" + m.id + "）须置为 status=confirmed 定案（当前为 " + m.status + "）", blame=[m.id])
+          if m.object_type not in RAW_INTAKE_TYPES:
+              check(not matches(m.body, EPISTEMIC_NOISE_RE), "G13 冻结前认识论去噪拦截：包内卡片 " + m.id + " 正文仍残留未清零的 [推断]/[待定]/[待确认] 标签", blame=[m.id])

@@ -1,0 +1,24 @@
+# gewu-compiled-from: blueprint.yaml | bp_sha16=4a886f96cc5cf017 | content_sha16=4fd9a7d5993c4dba
+default_authority: "interactive"
+enable_carried_pass: true
+max_rounds_before_escalate: 3
+forbid_self_review: false
+require_verdict_note: true
+gates:
+  - id: "G01"
+    name: "审计采集与报告归档（G01 轻门）"
+    required_objects: ["report"]
+    status_in: {report: ["open", "remediating", "verified", "closed"]}
+    question_policy: "D->G02"
+    asserts: [{rule: "gate_g01"}]
+  - id: "G02"
+    name: "高危整改复核与结项冻结（G02 签批）"
+    depends_on: ["G01"]
+    required_objects: ["report"]
+    target_types: ["report", "finding"]
+    status_in: {report: ["verified", "closed"], finding: ["fixed", "waived"]}
+    question_policy: "H"
+    human_signoff_required: true
+    freeze_on_signoff: true
+    rubric: "rubrics/g02-audit-close.md"
+    asserts: [{rule: "gate_g02"}]

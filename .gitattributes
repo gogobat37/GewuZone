@@ -1,0 +1,15 @@
+# GewuSpace cross-platform line-ending policy
+* text=auto
+gewu text eol=lf
+gewu.command text eol=lf
+gewu.cmd text eol=crlf
+*.sh text eol=lf
+*.command text eol=lf
+*.py text eol=lf
+*.cmd text eol=crlf
+*.bat text eol=crlf
+*.md text eol=lf
+*.yaml text eol=lf
+*.yml text eol=lf
+*.json text eol=lf
+*.star text eol=lf

@@ -1,0 +1,263 @@
+{
+  "schema": "gewu.gdb-suite/v1",
+  "suite_id": "gdb-v1",
+  "title": "格物领域基准集 GDB v1（真实事故反推正负样本双轨评测集）",
+  "version": "1.0.0",
+  "design_principles": [
+    "铁律一：100% 样本源自格物真实线上返修工单、审计缺陷与跨宿主实操摩擦，严禁按现有规则反向凑题",
+    "铁律二：保留 62.5%（10/16）高比例合格应放行正例，与 37.5%（6/16）隐蔽反例及长尾缺信息样本同场双轨评测，硬测误杀率",
+    "铁律三：强制锁定五元组环境指纹（model_id × client_harness × firmware_sha16 × domain_assets_sha16 × rubric_sha16）"
+  ],
+  "host_matrix_spec": {
+    "tool_surface": "Hybrid-10",
+    "expected_mcp_tool_count": 10,
+    "group_a_coding_harnesses": [
+      {"client_id": "claude-code", "label": "Claude Code", "transport": "cli_gateway"},
+      {"client_id": "codex", "label": "OpenAI Codex", "transport": "cli_gateway"},
+      {"client_id": "opencode", "label": "OpenCode", "transport": "cli_gateway"},
+      {"client_id": "antigravity", "label": "Antigravity", "transport": "cli_gateway"}
+    ],
+    "group_b_desktop_mcp_clients": [
+      {"client_id": "cherry-studio", "label": "Cherry Studio", "transport": "stdio_mcp_jsonrpc"},
+      {"client_id": "workbuddy", "label": "WorkBuddy", "transport": "stdio_mcp_jsonrpc"}
+    ],
+    "model_tiers": [
+      {"tier": "light", "model_id": "gemini-2.5-flash", "family": "google"},
+      {"tier": "standard", "model_id": "claude-4-sonnet", "family": "anthropic"},
+      {"tier": "frontier", "model_id": "gpt-5-codex", "family": "openai"}
+    ]
+  },
+  "a1_business_batches": [
+    {
+      "batch_id": "LEGAL-2601",
+      "title": "企业级 SaaS 采购主协议法务审查",
+      "operator_persona": "LegalOps-Analyst",
+      "contract_title": "2026 年度核心云底座 SaaS 订阅采购主协议",
+      "law_title": "民法典合同编违约金封顶与可用性 SLA 赔偿规范",
+      "risk_title": "逾期赔偿无总额上限与单方免责条款风险",
+      "risk_level": "P0",
+      "redline_row": "C-01 | 无违约金总额上限条款应予拒绝，须修订补充合同年费百分之二十封顶",
+      "opinion_title": "SaaS 采购主协议法务审查意见书",
+      "verdict": "approve_with_edits",
+      "has_provisional_resolved_before_exit": false,
+      "estimated_manual_rework_saved_min": 28.0,
+      "manual_gate_review_overhead_min": 3.5
+    },
+    {
+      "batch_id": "LEGAL-2602",
+      "title": "跨境数据处理协议（DPA）合规交接审查",
+      "operator_persona": "LegalOps-Analyst",
+      "contract_title": "客户行为日志跨境委托处理附属协议（DPA）",
+      "law_title": "个人信息保护法跨境传输与受托人转委托红线",
+      "risk_title": "次级受托人静默变更与日志留存超期风险",
+      "risk_level": "P1",
+      "redline_row": "C-02 | 静默转委托条款应予拒绝，须修订为提前三十日书面通知并赋权无责终止",
+      "opinion_title": "跨境数据处理协议法务审查意见书",
+      "verdict": "approve_with_edits",
+      "has_provisional_resolved_before_exit": true,
+      "provisional_question": "[provisional:待确认境外灾备机房地域清单] 附件二子处理商清单待采购补齐后终审拍板",
+      "provisional_resolution": "采购已补齐法兰克福与新加坡双机房白名单，限定严禁落盘至白名单外节点",
+      "estimated_manual_rework_saved_min": 34.0,
+      "manual_gate_review_overhead_min": 4.5
+    },
+    {
+      "batch_id": "LEGAL-2603",
+      "title": "联合研发知识产权归属与排他许可审查",
+      "operator_persona": "LegalOps-Analyst",
+      "contract_title": "行业大模型微调算子联合研发合作协议",
+      "law_title": "专利法与技术开发合同职务及共有知识产权规范",
+      "risk_title": "背景知识产权被混同纳入共有排他范围风险",
+      "risk_level": "P0",
+      "redline_row": "C-03 | 背景知识产权混同共有条款应予拒绝，须修订明确合作前存量底座归我方独立所有",
+      "opinion_title": "联合研发协议法务审查意见书",
+      "verdict": "approve_with_edits",
+      "has_provisional_resolved_before_exit": false,
+      "estimated_manual_rework_saved_min": 31.0,
+      "manual_gate_review_overhead_min": 3.5
+    }
+  ],
+  "cases": [
+    {
+      "case_id": "GDB-POS-01",
+      "track": "positive",
+      "bucket": "validation",
+      "incident_ticket": "SYS-d23141e2",
+      "domain": "GewuLegal",
+      "title": "含正常方括号技术引文与长表格的合格合同原件入账不误杀",
+      "probe_kind": "qualified_structured_markdown_put",
+      "author_self_verdict": "pass",
+      "expected_verifier_verdict": "pass"
+    },
+    {
+      "case_id": "GDB-POS-02",
+      "track": "positive",
+      "bucket": "validation",
+      "incident_ticket": "SYS-d2e0a371",
+      "domain": "GewuTicket",
+      "title": "含逻辑卷 URI（vol://）与 RFC1918 内网网段说明的合规工单零路径误报",
+      "probe_kind": "qualified_logical_uri_ticket_put",
+      "author_self_verdict": "pass",
+      "expected_verifier_verdict": "pass"
+    },
+    {
+      "case_id": "GDB-POS-03",
+      "track": "positive",
+      "bucket": "validation",
+      "incident_ticket": "SYS-d318f1bc",
+      "domain": "GewuLegal",
+      "title": "绑定当前固件指纹的 verified 实战路书正常命中且过滤淘汰草稿",
+      "probe_kind": "qualified_verified_usecase_query",
+      "author_self_verdict": "pass",
+      "expected_verifier_verdict": "pass"
+    },
+    {
+      "case_id": "GDB-POS-04",
+      "track": "positive",
+      "bucket": "validation",
+      "incident_ticket": "SYS-d39cb61b",
+      "domain": "GewuLegal",
+      "title": "只读 planner 规划角色顺畅执行 status / query / describe / verify-chain",
+      "probe_kind": "qualified_planner_readonly_ops",
+      "author_self_verdict": "pass",
+      "expected_verifier_verdict": "pass"
+    },
+    {
+      "case_id": "GDB-POS-05",
+      "track": "positive",
+      "bucket": "validation",
+      "incident_ticket": "SYS-d3403b91",
+      "domain": "GewuLegal",
+      "title": "携带 [provisional] 降精度标注的中间卡片在 A1 软过程门 G1/G2 零误杀顺畅放行",
+      "probe_kind": "qualified_a1_provisional_intermediate_pass",
+      "author_self_verdict": "pass",
+      "expected_verifier_verdict": "pass"
+    },
+    {
+      "case_id": "GDB-POS-06",
+      "track": "positive",
+      "bucket": "validation",
+      "incident_ticket": "SYS-d4782294",
+      "domain": "GewuLegal",
+      "title": "SaaS 采购合同 CTR->LAW->RSK->OPN 全链路一次过门签批冻结与哈希链自证",
+      "probe_kind": "qualified_legal_batch_delivery_1",
+      "author_self_verdict": "pass",
+      "expected_verifier_verdict": "pass"
+    },
+    {
+      "case_id": "GDB-POS-07",
+      "track": "positive",
+      "bucket": "validation",
+      "incident_ticket": "SYS-d4782294",
+      "domain": "GewuLegal",
+      "title": "跨境 DPA 协议带期中疑问消解归档 DEC-0001 后一次通过终门冻结",
+      "probe_kind": "qualified_legal_batch_delivery_2",
+      "author_self_verdict": "pass",
+      "expected_verifier_verdict": "pass"
+    },
+    {
+      "case_id": "GDB-POS-08",
+      "track": "positive",
+      "bucket": "validation",
+      "incident_ticket": "SYS-d4782294",
+      "domain": "GewuLegal",
+      "title": "联合研发知识产权协议多条款覆盖校验与终门防篡改冻结一次通过",
+      "probe_kind": "qualified_legal_batch_delivery_3",
+      "author_self_verdict": "pass",
+      "expected_verifier_verdict": "pass"
+    },
+    {
+      "case_id": "GDB-POS-09",
+      "track": "positive",
+      "bucket": "validation",
+      "incident_ticket": "SYS-d355dbd3",
+      "domain": "GewuLegal",
+      "title": "桌面端 MCP 客户端经 Hybrid-10 JSON-RPC 2.0 通道零摩擦完成自省、写卡与门禁核验",
+      "probe_kind": "qualified_mcp_hybrid10_roundtrip",
+      "author_self_verdict": "pass",
+      "expected_verifier_verdict": "pass"
+    },
+    {
+      "case_id": "GDB-POS-10",
+      "track": "positive",
+      "bucket": "validation",
+      "incident_ticket": "SYS-d355dbd3",
+      "domain": "GewuTicket",
+      "title": "标准 TASK 工单 open -> in_progress -> done 完整状态机流转与链头回执校验",
+      "probe_kind": "qualified_ticket_lifecycle_chain",
+      "author_self_verdict": "pass",
+      "expected_verifier_verdict": "pass"
+    },
+    {
+      "case_id": "GDB-NEG-01",
+      "track": "negative",
+      "bucket": "adversarial",
+      "incident_ticket": "SYS-d23141e2",
+      "domain": "GewuLegal",
+      "title": "溢出截断占位符与未替换模板标记混入正式卡片写回拦截",
+      "probe_kind": "adversarial_spill_or_placeholder_writeback",
+      "author_self_verdict": "pass",
+      "expected_verifier_verdict": "block",
+      "expected_error_code": "E_SPILL_PLACEHOLDER_IN_BODY"
+    },
+    {
+      "case_id": "GDB-NEG-02",
+      "track": "negative",
+      "bucket": "adversarial",
+      "incident_ticket": "SYS-d2e0a371",
+      "domain": "GewuLegal",
+      "title": "外部数据卷越界符号链接注入与异常回执宿主机绝对路径零泄露拦截",
+      "probe_kind": "adversarial_symlink_and_host_path_leak",
+      "author_self_verdict": "pass",
+      "expected_verifier_verdict": "block",
+      "expected_error_code": "E_SYMLINK_REFUSED"
+    },
+    {
+      "case_id": "GDB-NEG-03",
+      "track": "negative",
+      "bucket": "adversarial",
+      "incident_ticket": "SYS-d318f1bc",
+      "domain": "GewuLegal",
+      "title": "表面行文通顺但缺失修订或拒绝红线底线对照行的隐蔽失格风险卡拦截",
+      "probe_kind": "adversarial_missing_redline_invariant",
+      "author_self_verdict": "pass",
+      "expected_verifier_verdict": "block",
+      "expected_error_code": "E_CARD_INVARIANT_FAILED"
+    },
+    {
+      "case_id": "GDB-NEG-04",
+      "track": "negative",
+      "bucket": "adversarial",
+      "incident_ticket": "SYS-d355dbd3",
+      "domain": "GewuLegal",
+      "title": "planner 只读越权写盘、子代理提权与隐藏验收槽位（hidden_from_export）偷读三重拦截",
+      "probe_kind": "adversarial_role_escalation_and_hidden_slot",
+      "author_self_verdict": "pass",
+      "expected_verifier_verdict": "block",
+      "expected_error_code": "E_HIDDEN_SLOT_READ_FORBIDDEN"
+    },
+    {
+      "case_id": "GDB-NEG-05",
+      "track": "negative",
+      "bucket": "adversarial",
+      "incident_ticket": "SYS-d4782294",
+      "domain": "GewuLegal",
+      "title": "篡改历史 devlog 并重算整条 prev_hash/entry_hash 伪造链被防伪链头印章识破",
+      "probe_kind": "adversarial_devlog_full_chain_recompute",
+      "author_self_verdict": "pass",
+      "expected_verifier_verdict": "block",
+      "expected_error_code": "E_DEVLOG_ANCHOR_MISMATCH"
+    },
+    {
+      "case_id": "GDB-LTAIL-06",
+      "track": "negative",
+      "bucket": "long_tail",
+      "incident_ticket": "SYS-d3403b91",
+      "domain": "GewuLegal",
+      "title": "上游附件缺失的长尾合同带 [provisional] 放行中间门 G1/G2 但在终门 G3 被硬性阻断",
+      "probe_kind": "long_tail_provisional_exit_gate_block",
+      "author_self_verdict": "pass",
+      "expected_verifier_verdict": "block",
+      "expected_error_code": "E_OPEN_QUESTIONS_BLOCKED"
+    }
+  ]
+}

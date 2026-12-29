@@ -1,0 +1,322 @@
+# gewu-compiled-from: blueprint.yaml | bp_sha16=9b99c21e03c998c9 | content_sha16=c5101fcb64203eba
+strict_fields: true
+objects:
+  source:
+    prefix: "SRC"
+    partition: "source"
+    path_template: "G02-source/{id}-{slug}.md"
+    cold_path_template: "G02-source/_inactive/{id}-{slug}.md"
+    defaults: {ingested: false}
+    types: {asset_count: "int", slice_count: "int"}
+    subitem_index:
+      slot: "slices_dir"
+      index_file: "index.json"
+      items_key: "slices"
+      id_key: "id"
+      sha_key: "sha16"
+      text_key: "text"
+      title_key: "chapter"
+      search_zone: "slices"
+      target_stem_template: "{card_id}-{sub_id}"
+    attachments:
+      origin_file:
+        path: "S10-system/archives/{id}-{source_name}"
+        kind: "file"
+        format: "raw"
+        sha_field: "source_sha256"
+        path_field: "original_path"
+        name_field: "source_name"
+        set_fields: {source_kind: "file"}
+        consume_source: true
+        ingest_attach: true
+        verify_on_gate: false
+      assets_dir:
+        path: "S10-system/assets/{id}-{slug}"
+        kind: "dir"
+        allowed_exts:
+          - ".png"
+          - ".jpg"
+          - ".jpeg"
+          - ".webp"
+          - ".svg"
+          - ".gif"
+          - ".bmp"
+          - ".pdf"
+          - ".docx"
+          - ".doc"
+          - ".pptx"
+          - ".ppt"
+          - ".xlsx"
+          - ".xls"
+          - ".csv"
+          - ".txt"
+          - ".md"
+          - ".rtf"
+          - ".json"
+          - ".xml"
+          - ".zip"
+        sanitize: "none"
+        max_file_bytes: 52428800
+        max_bytes: 209715200
+      slices_dir: {path: "G03-slices/{id}", kind: "dir", allowed_exts: [".json", ".md"], sanitize: "utf8", json_index_file: "index.json"}
+    required: ["title", "source_kind"]
+    optional:
+      - "topic"
+      - "project_id"
+      - "summary"
+      - "ingested"
+      - "authority_tier"
+      - "source_sha256"
+      - "source_url"
+      - "request_key"
+      - "index_candidate"
+      - "tags"
+      - "derived_from"
+      - "supersedes"
+      - "superseded_by"
+      - "source_name"
+      - "original_path"
+      - "asset_count"
+      - "slice_count"
+      - "crawl_depth"
+      - "prose_chars"
+      - "prior_active_status"
+      - "offline_note"
+      - "review_by"
+      - "reviewed_at"
+    enums:
+      source_kind: ["file", "url", "interactive"]
+      authority_tier: ["S_standard_primary", "A_authoritative_practice", "B_empirical_benchmark", "C_secondary_signal"]
+    statuses: ["active", "frozen", "superseded", "offline", "retired"]
+  atomic:
+    prefix: "ATM"
+    partition: "atomic"
+    path_template: "G05-atoms/{id}-{slug}.md"
+    cold_path_template: "G05-atoms/_inactive/{id}-{slug}.md"
+    upstream_types: ["source", "slip"]
+    citation_field: "source_citations"
+    prefer_subitem_links: true
+    required: ["title", "epistemic_type"]
+    optional:
+      - "topic"
+      - "project_id"
+      - "upstream_ids"
+      - "source_citations"
+      - "summary"
+      - "lens"
+      - "tags"
+      - "confidence"
+      - "falsification_cond"
+      - "supersedes"
+      - "superseded_by"
+      - "slice_anchors"
+      - "prior_active_status"
+      - "offline_note"
+      - "review_by"
+      - "reviewed_at"
+    enums: {epistemic_type: ["OBJ", "SUB", "SYN", "HYP"], confidence: ["high", "medium", "exploratory"]}
+    statuses: ["pending", "active", "frozen", "contested", "superseded", "offline", "retired"]
+  moc:
+    prefix: "MOC"
+    partition: "moc"
+    path_template: "G06-moc/{id}-{slug}.md"
+    cold_path_template: "G06-moc/_inactive/{id}-{slug}.md"
+    upstream_types: ["atomic", "source", "slip"]
+    citation_field: "source_citations"
+    prefer_subitem_links: true
+    required: ["title"]
+    optional:
+      - "topic"
+      - "project_id"
+      - "upstream_ids"
+      - "source_citations"
+      - "summary"
+      - "tags"
+      - "coverage_domain"
+      - "gap_notes"
+      - "prior_active_status"
+      - "offline_note"
+      - "review_by"
+      - "reviewed_at"
+    statuses: ["draft", "active", "frozen", "revising", "offline", "retired"]
+  figure:
+    prefix: "FIG"
+    partition: "figure"
+    path_template: "G04-figures/{id}-{slug}.md"
+    cold_path_template: "G04-figures/_inactive/{id}-{slug}.md"
+    types: {asset_count: "int"}
+    attachments:
+      assets_dir:
+        path: "S10-system/assets/{id}-{slug}"
+        kind: "dir"
+        allowed_exts: [".png", ".jpg", ".jpeg", ".webp", ".svg", ".gif", ".bmp"]
+        sanitize: "none"
+        max_file_bytes: 15728640
+        max_bytes: 52428800
+    upstream_types: ["source", "atomic", "moc", "artifact"]
+    citation_field: "source_citations"
+    prefer_subitem_links: true
+    required: ["title", "figure_kind"]
+    optional:
+      - "topic"
+      - "project_id"
+      - "upstream_ids"
+      - "source_citations"
+      - "summary"
+      - "tags"
+      - "asset_path"
+      - "asset_count"
+      - "prior_active_status"
+      - "offline_note"
+      - "review_by"
+      - "reviewed_at"
+    enums: {figure_kind: ["svg_diagram", "extracted_figure", "architecture_chart", "data_chart"]}
+    statuses: ["active", "frozen", "offline", "retired"]
+  slip:
+    prefix: "SLP"
+    partition: "slip"
+    path_template: "G05-atoms/{id}-{slug}.md"
+    cold_path_template: "G05-atoms/_inactive/{id}-{slug}.md"
+    types: {asset_count: "int"}
+    attachments:
+      assets_dir:
+        path: "S10-system/assets/{id}-{slug}"
+        kind: "dir"
+        allowed_exts: [".png", ".jpg", ".jpeg", ".webp", ".svg", ".gif", ".bmp", ".pdf", ".csv", ".txt", ".md", ".json"]
+        sanitize: "none"
+        max_file_bytes: 15728640
+        max_bytes: 52428800
+    upstream_types: ["source", "artifact"]
+    citation_field: "source_citations"
+    prefer_subitem_links: true
+    required: ["title"]
+    optional:
+      - "topic"
+      - "project_id"
+      - "upstream_ids"
+      - "source_citations"
+      - "summary"
+      - "bookmark"
+      - "tags"
+      - "promoted_to"
+      - "source_hint"
+      - "asset_count"
+      - "prior_active_status"
+      - "offline_note"
+      - "review_by"
+      - "reviewed_at"
+    statuses: ["captured", "promoted", "archived", "offline", "retired"]
+  project:
+    prefix: "PRJ"
+    partition: "project"
+    path_template: "MANIFEST-{project_id}.md"
+    when_path_templates: [{when: "card.manifest_stem", path: "MANIFEST-{manifest_stem}.md"}]
+    cold_path_template: "S10-system/archives/MANIFEST-{project_id}.md"
+    init_subdirs:
+      - "G01-dropzone"
+      - "G02-source"
+      - "G03-slices"
+      - "G04-figures"
+      - "G05-atoms"
+      - "G06-moc"
+      - "G07-artifacts"
+      - "M01-decision"
+      - "M02-workbench"
+      - "S10-system/assets"
+      - "S10-system/templates"
+      - "S10-system/archives"
+      - "S10-system/log"
+      - "S10-system/history"
+      - "S10-system/state"
+      - "S10-system/tmp"
+    defaults: {current_round: "01", research_mode: "interactive_focus"}
+    required: ["title", "project_id", "research_mode"]
+    optional:
+      - "short_title"
+      - "manifest_stem"
+      - "current_round"
+      - "summary"
+      - "research_directions"
+      - "active_inquiry_id"
+      - "active_artifact_ids"
+      - "tags"
+      - "prior_active_status"
+      - "offline_note"
+      - "review_by"
+      - "reviewed_at"
+      - "schema"
+      - "domain_id"
+      - "domain_title"
+      - "cli_alias"
+      - "task_id"
+      - "current_gate"
+      - "gates_json"
+      - "signed_deliverables_json"
+      - "gate_signoffs_json"
+    enums: {research_mode: ["interactive_focus", "autonomous_deliberation"]}
+    statuses: ["active", "paused", "completed", "offline", "retired"]
+  inquiry:
+    prefix: "INQ"
+    partition: "inquiry"
+    path_template: "G02-source/INQ-{round}-{slug}.md"
+    cold_path_template: "G02-source/_inactive/INQ-{round}-{slug}.md"
+    defaults: {round: "01", research_mode: "interactive_focus"}
+    required: ["title", "round", "inquiry_stage"]
+    optional:
+      - "topic"
+      - "project_id"
+      - "research_mode"
+      - "research_directions"
+      - "selected_directions"
+      - "preset_report_outline"
+      - "user_feedback"
+      - "upstream_ids"
+      - "summary"
+      - "tags"
+      - "prior_active_status"
+      - "offline_note"
+      - "review_by"
+      - "reviewed_at"
+    enums: {inquiry_stage: ["requirement_understanding", "topic_focus", "iteration_feedback"], research_mode: ["interactive_focus", "autonomous_deliberation"]}
+    statuses: ["draft", "awaiting_feedback", "confirmed", "completed", "superseded", "offline", "retired"]
+  artifact:
+    prefix: "ART"
+    role: "package"
+    partition: "artifact"
+    path_template: "G07-artifacts/{id}-{slug}.md"
+    cold_path_template: "G07-artifacts/_inactive/{id}-{slug}.md"
+    defaults: {ingested: false}
+    types: {asset_count: "int"}
+    attachments:
+      assets_dir:
+        path: "S10-system/assets/{id}-{slug}"
+        kind: "dir"
+        allowed_exts: [".png", ".jpg", ".jpeg", ".webp", ".svg", ".gif", ".bmp"]
+        sanitize: "none"
+        max_file_bytes: 15728640
+        max_bytes: 52428800
+    package_policy: {member_fields: ["member_ids"], freeze_rules: [{types: ["inquiry", "moc", "atomic"], lock: true}]}
+    upstream_types: ["inquiry", "moc", "atomic", "source", "figure"]
+    citation_field: "source_citations"
+    prefer_subitem_links: true
+    required: ["title", "report_framework"]
+    optional:
+      - "topic"
+      - "project_id"
+      - "round"
+      - "upstream_ids"
+      - "source_citations"
+      - "summary"
+      - "ingested"
+      - "tags"
+      - "member_ids"
+      - "target_audience"
+      - "decision_scope"
+      - "source_origin"
+      - "asset_count"
+      - "prior_active_status"
+      - "offline_note"
+      - "review_by"
+      - "reviewed_at"
+    enums: {report_framework: ["interactive_focus", "autonomous_deliberation", "general_research", "adopted_note"]}
+    statuses: ["framing", "drafting", "in_review", "revising", "approved", "frozen", "published", "offline", "retired"]

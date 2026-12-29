@@ -1,0 +1,8 @@
+pack_id: "fmt-convert"
+version: "1.0.0"
+io_mode: "workbench_transform"
+python_packages: ["pymupdf>=1.24.0"]
+entrypoints:
+  convert: "scripts/fmt_convert.py"
+  pdf: "scripts/fmt_pdf.py"
+  draft_pack: "scripts/draft_pack.py"

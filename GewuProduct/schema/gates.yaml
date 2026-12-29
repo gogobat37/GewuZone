@@ -1,0 +1,105 @@
+# gewu-compiled-from: blueprint.yaml | bp_sha16=75db9bebed93f8b4 | content_sha16=6b79445c46f20b14
+enable_carried_pass: true
+max_rounds_before_escalate: 3
+forbid_self_review: true
+require_verdict_note: true
+require_reviewer_ref: true
+gates:
+  - id: "G01"
+    name: "投递区受理清空（G01-dropzone 入库后清空）"
+    question_policy: "D->G07"
+  - id: "G02"
+    name: "需求与参考入库（G02-source 原件归档）"
+    depends_on: ["G01"]
+    required_objects: ["prd"]
+    question_policy: "D->G07"
+  - id: "G03"
+    name: "语义切片核验（G03-slices 结构完整性）"
+    depends_on: ["G02"]
+    required_objects: ["prd"]
+    question_policy: "D->G07"
+  - id: "G04"
+    name: "配图读图核验（G04-figures 1:1 读图覆盖）"
+    depends_on: ["G03"]
+    question_policy: "D->G07"
+  - id: "G05"
+    name: "设计策略定稿（G05-strategy 风险与路线图）"
+    depends_on: ["G04"]
+    required_objects: ["strategy"]
+    status_in: {strategy: ["confirmed", "in_review", "offline", "retired"]}
+    question_policy: "D->G07"
+    asserts:
+      - expr: "all(s.route_status != \"locked\" or not matches(s.body, dicts.methodology.route_open_regex) for s in cards.strategy)"
+        msg: "G05 路线图（route_map）置为 locked 前，所有 Batch 批次须全部标记为 done"
+    rubric: "rubrics/g3-strategy.md"
+  - id: "G06"
+    name: "业务场景定稿（G06-scenario 场景还原与确认）"
+    depends_on: ["G05"]
+    required_objects: ["scenario"]
+    status_in: {scenario: ["confirmed", "in_review", "offline", "retired"]}
+    question_policy: "D->G07"
+    rubric: "rubrics/g4-scenarios.md"
+  - id: "G07"
+    name: "需求规格定稿（G07-requirement 覆盖率与消疑）"
+    depends_on: ["G06"]
+    required_objects: ["requirement"]
+    status_in: {requirement: ["confirmed", "in_review", "offline", "retired"]}
+    covered_by: [{every: "scenario[status=confirmed]", by: "requirement[status=confirmed|in_review]"}]
+    question_policy: "H"
+    human_signoff_required: true
+    rubric: "rubrics/g5-requirements.md"
+  - id: "G08"
+    name: "业务模块划分（G08-group 模块边界）"
+    depends_on: ["G07"]
+    required_objects: ["group"]
+    status_in: {group: ["active", "offline", "retired"]}
+    question_policy: "H"
+  - id: "G09"
+    name: "主题与公共组件（G09-components 视觉与组件）"
+    depends_on: ["G08"]
+    target_types: ["theme", "component"]
+    status_in: {theme: ["active", "candidate", "archived", "offline", "retired"], component: ["confirmed", "in_review", "frozen", "offline", "retired"]}
+    enforce_upstream_freshness: true
+    question_policy: "H"
+  - id: "G10"
+    name: "页面主规格建模（G10-pages 唯一锚点与交互）"
+    depends_on: ["G09"]
+    target_types: ["page"]
+    status_in: {page: ["confirmed", "in_review", "frozen", "offline", "retired"]}
+    enforce_upstream_freshness: true
+    question_policy: "H"
+  - id: "G11"
+    name: "数据规则与契约（G11-data-rule Schema 与反例）"
+    depends_on: ["G10"]
+    target_types: ["data_rule"]
+    status_in: {data_rule: ["confirmed", "in_review", "frozen", "offline", "retired"]}
+    enforce_upstream_freshness: true
+    question_policy: "H"
+  - id: "G12"
+    name: "交互原型实测（G12-prototype 或直交挑战）"
+    gate_scope: "package"
+    depends_on: ["G11"]
+    required_objects: ["spec"]
+    target_types: ["spec", "requirement", "group", "theme", "page", "data_rule", "prototype", "component"]
+    inherit_pass_from: ["G07"]
+    enforce_upstream_freshness: true
+    question_policy: "H"
+    rubric: "rubrics/g6-framing.md"
+    conditional_checks:
+      - when: "pkg.delivery_mode == \"prototype\""
+        required_objects: ["page", "prototype"]
+        hooks: ["hooks/check_proto_dom.py"]
+        rubric: "rubrics/g7-prototype-verify.md"
+      - {when: "pkg.delivery_mode == \"direct\"", required_objects: ["data_rule"], rubric: "rubrics/g7-direct-challenge.md"}
+  - id: "G13"
+    name: "交付规格包签批（G13-spec 冻结与研发交接）"
+    gate_scope: "package"
+    depends_on: ["G12"]
+    required_objects: ["spec"]
+    inherit_pass_from: ["G07", "G12"]
+    enforce_upstream_freshness: true
+    question_policy: "H"
+    human_signoff_required: true
+    freeze_on_signoff: true
+    hooks: ["hooks/check_acceptance_receipt.py"]
+    rubric: "rubrics/g8-freeze-handoff.md"

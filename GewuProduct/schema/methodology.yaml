@@ -1,0 +1,26 @@
+# gewu-compiled-from: blueprint.yaml | bp_sha16=75db9bebed93f8b4 | content_sha16=8cadc47f6186c6f1
+delivery_modes: ["prototype", "direct"]
+archetypes: ["web_app", "mobile_app", "desktop_app", "api_service", "cli_sdk", "data_pipeline", "ai_agent"]
+style_families:
+  - "wireframe_standard"
+  - "enterprise_light"
+  - "enterprise_dark"
+  - "avant_garde_light"
+  - "avant_garde_dark"
+  - "enterprise_clean"
+  - "gov_standard"
+  - "modern_minimal"
+  - "dark_ops"
+component_kinds: ["toolbar", "data_table", "form_overlay", "confirm_dialog", "status_feedback", "filter_tabs", "button", "field", "filter", "pagination", "text", "widget"]
+surface_kinds: ["page", "screen", "window", "endpoint", "command", "agent_surface"]
+data_kinds: ["entity", "rule", "contract", "state_machine", "metric"]
+constraint_types: ["regulation", "architecture", "api_spec", "design_guideline", "legacy_manual"]
+constraint_scopes: ["product", "group", "requirement"]
+wireframe_templates: ["list@1", "detail@1", "edit@1"]
+tier2_no_table_kinds: ["product_brief", "glossary", "card_rules"]
+accepted_req_statuses: ["confirmed"]
+ticket_categories: ["SYS", "MSG", "DEC", "PROC", "DLV"]
+placeholder_regex: "(待补充|\\{\\{(id|title)\\}\\})"
+route_open_regex: "(pending|in_progress|needs_rework)"
+neg_regex: "(拒绝|异常|报错|越界|失败|reject|error|invalid)"
+direct_reason_regex: "^(画不出来|用户明确不用画|形态契约直交)：.{6,}"

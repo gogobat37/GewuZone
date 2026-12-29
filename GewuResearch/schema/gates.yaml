@@ -1,0 +1,73 @@
+# gewu-compiled-from: blueprint.yaml | bp_sha16=9b99c21e03c998c9 | content_sha16=6b025eb214da653b
+enable_carried_pass: true
+max_rounds_before_escalate: 3
+forbid_self_review: false
+allow_degraded_self_review: true
+require_verdict_note: true
+require_reviewer_ref: true
+gates:
+  - id: "G01"
+    name: "投递区清空（G01-dropzone 入库后清空）"
+    question_policy: "D->G07"
+  - id: "G02"
+    name: "源文档转义入库（G02-source 与 archives 归档）"
+    depends_on: ["G01"]
+    required_objects: ["source"]
+    status_in: {source: ["active", "frozen", "superseded", "offline", "retired"]}
+    question_policy: "D->G07"
+    hooks: ["hooks/check_card_style.py"]
+  - id: "G03"
+    name: "语义切片全覆盖（G03-slices 行覆盖与指纹锁）"
+    depends_on: ["G02"]
+    required_objects: ["source"]
+    status_in: {source: ["active", "frozen", "superseded", "offline", "retired"]}
+    question_policy: "D->G07"
+  - id: "G04"
+    name: "读图与配图归档（G04-figures 与 assets 双链核验）"
+    depends_on: ["G03"]
+    question_policy: "D->G07"
+    hooks: ["hooks/check_card_style.py"]
+  - id: "G05"
+    name: "认识论原子蒸馏（G05-atoms 四分法与切片溯源）"
+    depends_on: ["G04"]
+    required_objects: ["atomic"]
+    status_in: {atomic: ["active", "frozen", "superseded", "offline", "retired"]}
+    enforce_upstream_freshness: true
+    question_policy: "D->G07"
+    hooks: ["hooks/check_card_style.py"]
+    rubric: "rubrics/g2-epistemic-atomics.md"
+  - id: "G06"
+    name: "概念地图织网（G06-moc 双链织网与闭环评估）"
+    depends_on: ["G05"]
+    required_objects: ["moc"]
+    status_in: {moc: ["active", "frozen", "offline", "retired"]}
+    enforce_upstream_freshness: true
+    question_policy: "D->G07"
+    hooks: ["hooks/check_card_style.py"]
+    rubric: "rubrics/g3-moc-weave.md"
+  - id: "G07"
+    name: "成果物盲审定稿（G07-artifacts 按包条件盲审与消疑）"
+    depends_on: ["G06"]
+    gate_scope: "package"
+    required_objects: ["artifact"]
+    target_types: ["artifact", "inquiry", "moc", "atomic"]
+    inherit_pass_from: ["G05", "G06"]
+    status_in: {artifact: ["in_review", "approved", "frozen", "published", "offline", "retired"]}
+    enforce_upstream_freshness: true
+    question_policy: "H"
+    human_signoff_required: false
+    freeze_on_signoff: false
+    hooks: ["hooks/check_card_style.py", "hooks/check_report_citations.py"]
+    conditional_checks:
+      - when: "pkg.report_framework == \"interactive_focus\""
+        asserts: [{rule: "require_pkg_evidence_table", msg: "互动快速聚焦研报须包含至少 1 张证据对比或核查表"}]
+        rubric: "rubrics/g4-interactive-focus.md"
+      - when: "pkg.report_framework == \"autonomous_deliberation\""
+        required_objects: ["atomic", "moc"]
+        asserts: [{rule: "require_pkg_evidence_table", msg: "自主论证研报须在完成原子化与 MOC 织网后成文，且包含至少 1 张证据对比或反证边界核查表"}]
+        rubric: "rubrics/g4-autonomous-deliberation.md"
+      - when: "pkg.report_framework == \"general_research\""
+        required_objects: ["moc"]
+        asserts: [{rule: "require_pkg_evidence_table", msg: "通用深研交付物须包含至少 1 张证据对比或反证边界核查表"}]
+        rubric: "rubrics/g4-general-research.md"
+      - {when: "pkg.report_framework == \"adopted_note\"", rubric: "rubrics/g4-adopted-note.md"}

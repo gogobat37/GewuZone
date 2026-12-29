@@ -1,0 +1,62 @@
+strict_fields: true
+
+objects:
+  contract_doc:
+    prefix: "CTR"
+    partition: "contract_doc"
+    statuses: [active, offline, retired]
+    allow_delete: false
+    required: [title]
+    optional: [source_file, source_sha256, counterparty, tags, prior_active_status, offline_note]
+
+  legal_rule:
+    prefix: "LAW"
+    role: "constraint"
+    partition: "legal_rule"
+    statuses: [active, offline, retired]
+    required: [title]
+    optional: [jurisdiction, citation, tags, prior_active_status, offline_note]
+
+  risk_clause:
+    prefix: "RSK"
+    partition: "risk_clause"
+    statuses: [open, confirmed, mitigated, declined, offline, retired]
+    upstream_types: [contract_doc, legal_rule]
+    lifecycle_protection: "offline_before_delete"
+    require_mermaid: true
+    required: [title, change_kind, risk_level, upstream_ids, constraint_ids]
+    allow_empty: [constraint_ids]
+    optional: [clause_ref, owner, tags, prior_active_status, offline_note]
+    enums:
+      change_kind: [new, modify, deprecate]
+      risk_level: [P0, P1, P2]
+    transitions:
+      open: [confirmed, mitigated, declined, offline]
+      confirmed: [open, mitigated, declined, offline]
+      mitigated: [open, confirmed, offline]
+      declined: [open, offline]
+      offline: [open, confirmed, retired]
+    invariants:
+      - expr: 'len(card.tables) >= 1 and any(matches(r, "(修订|拒绝)") for r in card.tables[-1])'
+        msg: "风险条款卡正文表格须包含至少 1 条修订或拒绝底线对照项"
+
+  review_opinion:
+    prefix: "OPN"
+    role: "package"
+    partition: "review_opinion"
+    statuses: [draft, approved, frozen, offline, retired]
+    permanent_retirement: true
+    package_policy:
+      member_fields: [member_ids]
+      freeze_rules:
+        - types: [risk_clause]
+          lock: true
+    required: [title, verdict, member_ids]
+    optional: [counsel, tags, prior_active_status, offline_note]
+    enums:
+      verdict: [approve_as_is, approve_with_edits, reject]
+    transitions:
+      draft: [approved, offline]
+      approved: [draft, frozen, offline]
+      frozen: [draft]
+      offline: [draft, retired]

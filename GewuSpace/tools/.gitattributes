@@ -1,0 +1,16 @@
+init_mac.sh text eol=lf
+init_linux.sh text eol=lf
+_common.py text eol=lf
+_init_core.py text eol=lf
+agent_identity.py text eol=lf
+workspace_tools.py text eol=lf
+gewu_pkg text eol=lf
+gewu_pkg.command text eol=lf
+set_volumes text eol=lf
+set_volumes.command text eol=lf
+gewu_space.py text eol=lf
+gewu_space.command text eol=lf
+init_win.cmd text eol=crlf
+gewu_pkg.cmd text eol=crlf
+set_volumes.cmd text eol=crlf
+gewu_space.cmd text eol=crlf

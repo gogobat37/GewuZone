@@ -1,0 +1,5 @@
+# G07 门禁审阅标准单：需求采纳评审、不可逆脑补盲审拦截、覆盖率与全产品消疑
+
+1. **上游场景定案、双覆盖与段末行定位**：上游活跃 `SCN` 均已置为 `status=confirmed`，活跃 `REQ` 已从 `pending`/`revising` 置为 `in_review` 提审（盲审通过后无损置 `confirmed` 定案，排期取舍记入 `REQ.decision: accepted|deferred|declined`）；微内核 `covered_by` 核验所有 `confirmed` `SCN` 均已被有效 `REQ` 覆盖，且 `packs/source-slice/scripts/slice_query.py coverage` 核验来源切片引文与场景无信息缺口或跨卡矛盾；每张 `REQ` 聚焦单一可独立验收承诺，按 `> [!abstract]` 核心承诺、业务诉求短段落、分条业务规则及正反例验收判据结构化撰写，文字逻辑顺畅易读（拒绝分号长段堆砌），段末/条末附切片双链 `[[PRD-xxxx-S0001]]`（严禁读或链原文档 `.md`；支持多 Subagent `record-review --partial` 并行复核）。
+2. **三层认知权限审计**（零容忍不可逆脑补）：逐条比对 `REQ` 承诺与所引切片及已归档 `DEC-*.md` 裁决——凡涉及安全权限、角色隔离、计费账务精度、超时阈值、状态机不变量或外部接口兼容契约等**硬约束层不可逆规则**，若在所引切片与裁决记录中无明确依据且主 Agent 私自写成既定事实，一律判 `revise` 退回 `revising` 挂疑；仅非阻塞的可逆体验建议允许在草稿期显式标注 `[推断：依据与默认假设]`。
+3. **活跃 REF 约束全继承与全产品疑问清零**：全部活跃 `REF` 已在 `REQ.constraint_ids` 显式挂载并落实到验收正反例（不适用项已在 `REQ.skip_refs` 按 `REF-xxxx: 具体原因` 声明）；从 `G01` 至 `G07` 累积的全部 `open_questions` 已 100% 经 `put --resolve-question` 消解归档至 `S10-system/decisions/DEC-*.md`，盲审通过置 `confirmed` 后获真实人类 `human-signoff`。

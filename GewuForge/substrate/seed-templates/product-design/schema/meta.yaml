@@ -1,0 +1,185 @@
+strict_fields: true
+
+objects:
+  prd:
+    prefix: "PRD"
+    partition: "prd"
+    path_template: "{partition}/{id}-{slug}/{id}-{slug}.md"
+    cold_path_template: "{partition}/_inactive/{id}-{slug}/{id}-{slug}.md"
+    init_subdirs: ["10-origin", "20-assets", "30-slices", "40-figures"]
+    statuses: [active, offline, retired]
+    allow_delete: false
+    required: [title]
+    optional: [source_file, source_name, source_sha256, original_path, request_key, tags, prior_active_status, offline_note]
+    subitem_index:
+      slot: "slices_dir"
+      index_file: "index.json"
+      items_key: "slices"
+      id_key: "id"
+      sha_key: "sha16"
+      text_key: "text"
+      target_stem_template: "{card_id}-{sub_id}"
+    attachments:
+      origin_file:
+        path: "{card_dir}/10-origin/{id}-original-{source_name}"
+        kind: "file"
+        format: "raw"
+        sha_field: "source_sha256"
+        path_field: "original_path"
+        name_field: "source_name"
+        consume_source: true
+        ingest_attach: true
+      slices_dir:
+        path: "{card_dir}/30-slices"
+        kind: "dir"
+        allowed_exts: [".json", ".md"]
+        sanitize: "utf8"
+        json_index_file: "index.json"
+
+  ref:
+    prefix: "REF"
+    role: "constraint"
+    partition: "ref"
+    path_template: "{partition}/{id}-{slug}/{id}-{slug}.md"
+    cold_path_template: "{partition}/_inactive/{id}-{slug}/{id}-{slug}.md"
+    init_subdirs: ["10-origin", "20-assets", "30-slices", "40-figures"]
+    statuses: [active, offline, retired]
+    required: [title]
+    optional: [source_file, source_name, source_sha256, original_path, request_key, tags, prior_active_status, offline_note]
+    subitem_index:
+      slot: "slices_dir"
+      index_file: "index.json"
+      items_key: "slices"
+      id_key: "id"
+      sha_key: "sha16"
+      text_key: "text"
+      target_stem_template: "{card_id}-{sub_id}"
+    attachments:
+      origin_file:
+        path: "{card_dir}/10-origin/{id}-original-{source_name}"
+        kind: "file"
+        format: "raw"
+        sha_field: "source_sha256"
+        path_field: "original_path"
+        name_field: "source_name"
+        consume_source: true
+        ingest_attach: true
+      slices_dir:
+        path: "{card_dir}/30-slices"
+        kind: "dir"
+        allowed_exts: [".json", ".md"]
+        sanitize: "utf8"
+        json_index_file: "index.json"
+
+  scenario:
+    prefix: "SCN"
+    partition: "scenario"
+    statuses: [pending, confirmed, offline, retired]
+    upstream_types: [prd, ref]
+    citation_field: "source_citations"
+    prefer_subitem_links: true
+    require_mermaid: true
+    required: [title, upstream_ids]
+    optional: [source_citations, actors, tags, prior_active_status, offline_note]
+    transitions:
+      pending: [confirmed, offline]
+      confirmed: [pending, offline]
+      offline: [pending, confirmed, retired]
+
+  requirement:
+    prefix: "REQ"
+    partition: "requirement"
+    statuses: [open, evaluating, deferred, accepted, designed, completed, declined, offline, retired]
+    upstream_types: [prd, scenario, ref]
+    citation_field: "source_citations"
+    prefer_subitem_links: true
+    lifecycle_protection: "offline_before_delete"
+    require_mermaid: true
+    required: [title, change_kind, priority, owner_group, upstream_ids, constraint_ids]
+    allow_empty: [constraint_ids]
+    optional: [source_citations, acceptance_sha256, tags, prior_active_status, offline_note]
+    attachments:
+      acceptance_receipt:
+        path: "90-system/state/acceptance/{id}-receipt.json"
+        kind: "file"
+        format: "json"
+        allowed_exts: [".json"]
+        sha_field: "acceptance_sha256"
+        allow_on_frozen: true
+    enums:
+      change_kind: [new, modify, deprecate]
+      priority: [P0, P1, P2]
+
+  page:
+    prefix: "PG"
+    partition: "page"
+    statuses: [draft, in_review, approved, frozen, offline, retired]
+    upstream_types: [requirement, scenario, ref]
+    unique_anchors: true
+    required: [title, owner_group, upstream_ids, anchors]
+    optional: [route_path, tags, prior_active_status, offline_note]
+
+  data_rule:
+    prefix: "DAT"
+    partition: "data_rule"
+    statuses: [draft, in_review, approved, frozen, offline, retired]
+    upstream_types: [requirement, scenario, ref]
+    attachments:
+      dev_fixture:
+        path: "90-system/fixtures/{id}/development.json"
+        kind: "file"
+        format: "json"
+        allowed_exts: [".json"]
+        sha_field: "fixture_revision"
+      acc_fixture:
+        path: "90-system/fixtures/{id}/acceptance.json"
+        kind: "file"
+        format: "json"
+        allowed_exts: [".json"]
+        hidden_from_export: true
+    required: [title, upstream_ids]
+    optional: [owner_group, fixture_revision, tags, prior_active_status, offline_note]
+
+  prototype:
+    prefix: "PT"
+    partition: "prototype"
+    statuses: [draft, in_review, active, frozen, offline, retired]
+    permanent_retirement: true
+    upstream_types: [spec, page]
+    attachments:
+      entry_html:
+        path: "40-prototypes/{id}/prototype.html"
+        kind: "file"
+        format: "text"
+        allowed_exts: [".html"]
+        sha_field: "latest_revision"
+      scenarios:
+        path: "40-prototypes/{id}/scenarios.json"
+        kind: "file"
+        format: "json"
+        allowed_exts: [".json"]
+    required: [title, upstream_ids]
+    optional: [entry_html, latest_revision, tags, prior_active_status, offline_note]
+
+  spec:
+    prefix: "SPEC"
+    role: "package"
+    partition: "spec"
+    statuses: [draft, in_review, approved, frozen, offline, retired]
+    permanent_retirement: true
+    package_policy:
+      member_fields: [member_ids, requirement_ids]
+      freeze_rules:
+        - types: [page, data_rule, prototype]
+          lock: true
+        - types: [requirement]
+          transition_to: "designed"
+    required: [title, owner_group, delivery_mode, delivery_reason, member_ids]
+    optional: [requirement_ids, tags, prior_active_status, offline_note]
+    enums:
+      delivery_mode: [prototype, direct]
+    invariants:
+      - expr: 'card.delivery_mode in dicts.methodology.delivery_modes'
+        msg: "交付模式须在 dicts.methodology.delivery_modes 受控词表内"
+      - expr: 'card.delivery_mode != "direct" or matches(card.delivery_reason, dicts.methodology.direct_reason_regex)'
+        msg: "选择免画原型（direct）时，delivery_reason 须写明‘画不出来：原因’或‘用户明确不用画：原话’"

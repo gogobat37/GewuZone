@@ -1,0 +1,40 @@
+enable_carried_pass: true
+max_rounds_before_escalate: 3
+forbid_self_review: false
+allow_degraded_self_review: true
+
+gates:
+  - id: "G1"
+    name: "来源原件入库与配图图解核验"
+    required_objects: [source_doc]
+    question_policy: "D->G2"
+    rubric: "rubrics/g1-intake.md"
+
+  - id: "G2"
+    name: "核心分析事项确认与疑问清零"
+    depends_on: ["G1"]
+    required_objects: [finding]
+    status_in:
+      finding: [confirmed, declined, offline, retired]
+    covered_by:
+      - every: "source_doc"
+        by: "finding[status=confirmed]"
+    enforce_upstream_freshness: true
+    question_policy: "H"
+    rubric: "rubrics/g2-analysis.md"
+
+  - id: "G3"
+    name: "交付结论签批与基线冻结"
+    gate_scope: "package"
+    depends_on: ["G2"]
+    required_objects: [deliverable]
+    enforce_upstream_freshness: true
+    question_policy: "H"
+    asserts:
+      - expr: "len(pkg.all_members) >= 1"
+        msg: "当前交付包（DLV）至少须纳入 1 张活跃成员卡片"
+      - expr: 'any(m.object_type == "finding" and m.status == "confirmed" for m in pkg.all_members)'
+        msg: "当前交付包（DLV）至少须包含 1 张已确认（status=confirmed）的分析事项（FND），禁止仅以来源或策略卡替代过门"
+    human_signoff_required: true
+    freeze_on_signoff: true
+    rubric: "rubrics/g3-freeze.md"

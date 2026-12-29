@@ -1,0 +1,127 @@
+strict_fields: true
+
+objects:
+  sys_ticket:
+    prefix: "SYS"
+    partition: "sys_ticket"
+    path_template: "{partition}/{status_bucket}/{id}-{slug}.md"
+    status_buckets:
+      paused: "paused"
+      archived: "archive"
+      done: "closed"
+      cancelled: "closed"
+      offline: "closed"
+      retired: "closed"
+      _default: "active"
+    statuses: [open, in_progress, in_review, returned, paused, done, cancelled, archived, offline, retired]
+    required: [title, created_by, pre_review_status, write_scope]
+    optional: [category, request_key, to_agent, picked_by, picked_at, handoff_from, created_at, updated_by, need_human, escalate_human, review_gate, review_status, review_mandate, creator_approved, signed_body_sha256, post_review_policy, post_review_status, prior_post_review_status, return_count, return_to, return_reason, returned_by, returned_at, pause_reason, resume_when, paused_by, paused_at, start_commit, finish_commit, verify_receipt, dev_scope_sha256, human_levels, closed_at, archived, archived_at, final_status, cancelled_from, prior_active_status, offline_note, tags]
+    transient_fields: [complete_l1, require_post_review, takeover, cancel_reason, handoff_note, force]
+    fingerprint_ignore_fields: [picked_at, closed_at, archived_at]
+    idempotency_ignore_fields: [category]
+    enums:
+      pre_review_status: [pending, approved, not_required, rejected]
+      post_review_status: [not_required, pending_review, approved, changes_requested]
+    invariants:
+      - expr: 'card.status not in ["in_progress", "done"] or (card.pre_review_status == "approved" and len(card.write_scope) > 0)'
+        msg: "SYS 系统变更单进入施工或结单前须通过人类预审（pre_review_status=approved）并声明非空 write_scope"
+
+  msg_ticket:
+    prefix: "MSG"
+    partition: "msg_ticket"
+    path_template: "{partition}/{status_bucket}/{id}-{slug}.md"
+    status_buckets:
+      paused: "paused"
+      archived: "archive"
+      done: "closed"
+      cancelled: "closed"
+      offline: "closed"
+      retired: "closed"
+      _default: "active"
+    statuses: [open, in_progress, in_review, returned, paused, done, cancelled, archived, offline, retired]
+    required: [title, created_by]
+    optional: [category, request_key, to_agent, picked_by, picked_at, handoff_from, created_at, updated_by, need_human, escalate_human, review_gate, review_status, review_mandate, creator_approved, signed_body_sha256, post_review_policy, post_review_status, prior_post_review_status, return_count, return_to, return_reason, returned_by, returned_at, pause_reason, resume_when, paused_by, paused_at, closed_at, archived, archived_at, final_status, cancelled_from, prior_active_status, offline_note, tags]
+    transient_fields: [complete_l1, require_post_review, takeover, cancel_reason, handoff_note, force]
+    fingerprint_ignore_fields: [picked_at, closed_at, archived_at]
+    idempotency_ignore_fields: [category]
+    enums:
+      pre_review_status: [not_required, approved, pending, rejected]
+      post_review_status: [not_required, pending_review, approved, changes_requested]
+
+  dec_ticket:
+    prefix: "DEC"
+    partition: "dec_ticket"
+    path_template: "{partition}/{status_bucket}/{id}-{slug}.md"
+    status_buckets:
+      paused: "paused"
+      archived: "archive"
+      done: "closed"
+      cancelled: "closed"
+      offline: "closed"
+      retired: "closed"
+      _default: "active"
+    statuses: [open, in_progress, in_review, returned, paused, done, cancelled, archived, offline, retired]
+    required: [title, created_by]
+    optional: [category, request_key, to_agent, picked_by, picked_at, handoff_from, created_at, updated_by, need_human, escalate_human, review_gate, review_status, review_mandate, creator_approved, signed_body_sha256, post_review_policy, post_review_status, prior_post_review_status, return_count, return_to, return_reason, returned_by, returned_at, pause_reason, resume_when, paused_by, paused_at, closed_at, archived, archived_at, final_status, cancelled_from, prior_active_status, offline_note, tags]
+    transient_fields: [complete_l1, require_post_review, takeover, cancel_reason, handoff_note, force]
+    fingerprint_ignore_fields: [picked_at, closed_at, archived_at]
+    idempotency_ignore_fields: [category]
+    enums:
+      pre_review_status: [not_required, approved, pending, rejected]
+      post_review_status: [not_required, pending_review, approved, changes_requested]
+
+  proc_ticket:
+    prefix: "PROC"
+    partition: "proc_ticket"
+    path_template: "{partition}/{status_bucket}/{id}-{slug}.md"
+    status_buckets:
+      paused: "paused"
+      archived: "archive"
+      done: "closed"
+      cancelled: "closed"
+      offline: "closed"
+      retired: "closed"
+      _default: "active"
+    statuses: [open, in_progress, in_review, returned, paused, done, cancelled, archived, offline, retired]
+    upstream_types: [sys_ticket, dec_ticket, msg_ticket, proc_ticket]
+    required: [title, created_by]
+    optional: [category, request_key, to_agent, picked_by, picked_at, handoff_from, created_at, updated_by, need_human, escalate_human, review_gate, review_status, review_mandate, creator_approved, signed_body_sha256, post_review_policy, post_review_status, prior_post_review_status, return_count, return_to, return_reason, returned_by, returned_at, pause_reason, resume_when, paused_by, paused_at, closed_at, archived, archived_at, final_status, cancelled_from, prior_active_status, offline_note, tags]
+    transient_fields: [complete_l1, require_post_review, takeover, cancel_reason, handoff_note, force]
+    fingerprint_ignore_fields: [picked_at, closed_at, archived_at]
+    idempotency_ignore_fields: [category]
+    enums:
+      pre_review_status: [not_required, approved, pending, rejected]
+      post_review_status: [not_required, pending_review, approved, changes_requested]
+
+  dlv_ticket:
+    prefix: "DLV"
+    role: "package"
+    partition: "dlv_ticket"
+    path_template: "{partition}/{status_bucket}/{id}-{slug}.md"
+    status_buckets:
+      paused: "paused"
+      archived: "archive"
+      done: "closed"
+      frozen: "closed"
+      cancelled: "closed"
+      offline: "closed"
+      retired: "closed"
+      _default: "active"
+    statuses: [open, in_progress, in_review, returned, paused, done, frozen, cancelled, archived, offline, retired]
+    permanent_retirement: true
+    package_policy:
+      member_fields: [member_ids]
+      freeze_rules:
+        - types: [sys_ticket, dec_ticket, proc_ticket]
+          lock: true
+    required: [title, created_by, member_ids]
+    optional: [category, request_key, to_agent, picked_by, picked_at, handoff_from, created_at, updated_by, need_human, escalate_human, review_gate, review_status, review_mandate, creator_approved, signed_body_sha256, post_review_policy, post_review_status, prior_post_review_status, return_count, return_to, return_reason, returned_by, returned_at, pause_reason, resume_when, paused_by, paused_at, closed_at, archived, archived_at, final_status, cancelled_from, prior_active_status, offline_note, tags]
+    transient_fields: [complete_l1, require_post_review, takeover, cancel_reason, handoff_note, force]
+    fingerprint_ignore_fields: [picked_at, closed_at, archived_at]
+    idempotency_ignore_fields: [category]
+    enums:
+      pre_review_status: [not_required, approved, pending, rejected]
+      post_review_status: [not_required, pending_review, approved, changes_requested]
+    invariants:
+      - expr: 'len(card.tables) >= 1'
+        msg: "DLV 成果交付包正文须包含至少 1 张交付验收明细表"

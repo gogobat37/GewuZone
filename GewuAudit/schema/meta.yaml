@@ -1,0 +1,26 @@
+# gewu-compiled-from: blueprint.yaml | bp_sha16=4a886f96cc5cf017 | content_sha16=ab7672805a9956cd
+strict_fields: true
+objects:
+  finding:
+    prefix: "FND"
+    partition: "finding"
+    statuses: ["open", "ticketed", "fixed", "waived"]
+    required: ["severity", "category", "code", "target_domain"]
+    optional: ["target_path", "remediation", "ticket_id", "audit_profile"]
+    enums: {severity: ["P0", "P1", "P2", "INFO"]}
+    defaults: {severity: "P1", category: "space_compliance", code: "AUD_CUSTOM", target_domain: "GewuSpace"}
+  report:
+    prefix: "RPT"
+    partition: "report"
+    role: "package"
+    statuses: ["open", "remediating", "verified", "closed"]
+    required: ["audit_profile", "target_scope", "risk_level"]
+    optional: ["score", "p0_count", "p1_count", "p2_count", "report_json_sha16", "remediation_sha16"]
+    upstream_types: ["finding"]
+    package_policy: {member_fields: ["member_ids"], freeze_rules: [{types: ["finding"], lock: true}]}
+    enums: {risk_level: ["clean", "medium", "high", "critical"]}
+    types: {score: "int", p0_count: "int", p1_count: "int", p2_count: "int"}
+    defaults: {audit_profile: "space-compliance", target_scope: "all", risk_level: "clean", score: 100, p0_count: 0, p1_count: 0, p2_count: 0}
+    attachments:
+      report_json: {path: "G02-reports/audit-report.json", kind: "file", format: "json", allowed_exts: [".json"], sha_field: "report_json_sha16"}
+      remediation_md: {path: "G02-reports/remediation.md", kind: "file", format: "markdown", allowed_exts: [".md"], sha_field: "remediation_sha16"}

@@ -1,0 +1,25 @@
+# gewu-compiled-from: blueprint.yaml | bp_sha16=921639b82769f992 | content_sha16=ec4b14c3724bdfea
+system_dir: "S10-system"
+cold_dir: "_inactive"
+system_subdirs: ["assets", "decisions", "history/retired", "logs", "state", "tmp"]
+snapshot_ignore_dirs: ["archives", "tmp"]
+decision_archive: {subdir: "decisions", prefix: "DEC", doc_type: "decision"}
+id_mode: "compact_hash"
+scope_mode: "scoped_instance"
+scope_id_mode: "yymm_time_hash"
+scope_prefix: "DOM"
+default_scope_status: "exploring"
+strict_root_clean: false
+scan_skip_dirs: ["domain_pkg", "trial_data", "M01-decision", "M02-workbench", "S10-system"]
+scope_protection: {lock_files_glob: ["G04-releases/*/RELEASE-MANIFEST.json", "G04-releases/*/SPACE-RELEASE-MANIFEST.json"], lock_target_on_files: true}
+zones:
+  00-index: {kind: "projection"}
+  M01-decision: {kind: "unmanaged", on_ingest: "keep"}
+  M02-workbench: {kind: "unmanaged", on_ingest: "keep"}
+  60-exports: {kind: "output"}
+partitions:
+  discussion: "G01-discussion"
+  mof: "G02-mof"
+  sandbox: "G03-sandbox"
+  releases: "G04-releases"
+  publish: "G05-publish"

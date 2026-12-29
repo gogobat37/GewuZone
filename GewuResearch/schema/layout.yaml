@@ -1,0 +1,30 @@
+# gewu-compiled-from: blueprint.yaml | bp_sha16=9b99c21e03c998c9 | content_sha16=5838712d1ee19094
+system_dir: "S10-system"
+cold_dir: "_inactive"
+system_subdirs: ["assets", "templates", "archives", "logs", "history", "state", "tmp"]
+decision_archive: {subdir: "decisions", prefix: "DEC", doc_type: "decision"}
+id_mode: "compact_hash"
+scope_mode: "scoped_instance"
+scope_prefix: "GewuResearch"
+strict_root_clean: false
+snapshot_ignore_dirs: ["archives", "assets", "tmp"]
+scan_skip_dirs: ["G01-dropzone", "G03-slices", "M01-decision", "M02-workbench", "S10-system"]
+zones:
+  G01-dropzone:
+    kind: "staging"
+    on_ingest: "move"
+    report_in_status: true
+    empty_hint: "投递区 G01-dropzone/ 当前为空：可请用户上传源文档、粘贴网页链接，或直接对话立项检索"
+    nonempty_hint: "投递区 G01-dropzone/ 存在待入库源文档，请经 fmt-convert 转译并 put --attach origin_file=... 入账至 G02-source/（入账后自动清空）"
+  M01-decision: {kind: "unmanaged", on_ingest: "keep"}
+  M02-workbench: {kind: "unmanaged", on_ingest: "move"}
+init_dirs: ["G03-slices"]
+partitions:
+  project: "G02-source"
+  inquiry: "G02-source"
+  source: "G02-source"
+  figure: "G04-figures"
+  atomic: "G05-atoms"
+  slip: "G05-atoms"
+  moc: "G06-moc"
+  artifact: "G07-artifacts"

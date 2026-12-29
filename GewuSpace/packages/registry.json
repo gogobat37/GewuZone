@@ -1,0 +1,80 @@
+{
+  "domains": {
+    "GewuAudit": {
+      "archived_zip": "GewuSpace/packages/archive/GewuAudit-v15.zip",
+      "assets_files_sha16": "a5ebc911223f81fa",
+      "assets_sealed_at": "2026-12-29T05:05:19Z",
+      "cli_alias": "audit",
+      "domain_id": "GewuAudit",
+      "env_sync": "no-isolated-venv",
+      "firmware_files_sha16": "cb339501b40dec2e",
+      "online_at": "2026-12-27T04:06:16Z",
+      "pack_sha256_16": "a431b97869a31434",
+      "sealed_release": true,
+      "status": "active",
+      "substrate_version": "3.0.0",
+      "version": "v15"
+    },
+    "GewuForge": {
+      "archived_zip": "GewuSpace/packages/archive/GewuForge-v58.zip",
+      "assets_files_sha16": "91d8f9c042e5a25e",
+      "assets_sealed_at": "2026-12-29T21:33:24Z",
+      "cli_alias": "forge",
+      "domain_id": "GewuForge",
+      "env_sync": "no-isolated-venv",
+      "firmware_files_sha16": "cb339501b40dec2e",
+      "online_at": "2026-12-27T04:06:17Z",
+      "pack_sha256_16": "46265dbf3ba74b06",
+      "sealed_release": true,
+      "status": "active",
+      "substrate_version": "3.0.0",
+      "version": "v58"
+    },
+    "GewuProduct": {
+      "archived_zip": "GewuSpace/packages/archive/GewuProduct-v10.zip",
+      "assets_files_sha16": "f85c67de25f2bb96",
+      "assets_sealed_at": "2026-12-29T05:05:19Z",
+      "cli_alias": "product",
+      "domain_id": "GewuProduct",
+      "env_sync": "no-isolated-venv",
+      "firmware_files_sha16": "cb339501b40dec2e",
+      "online_at": "2026-12-27T04:06:17Z",
+      "pack_sha256_16": "ab46920db2437096",
+      "sealed_release": true,
+      "status": "active",
+      "substrate_version": "3.0.0",
+      "version": "v10"
+    },
+    "GewuResearch": {
+      "archived_zip": "GewuSpace/packages/archive/GewuResearch-v1.zip",
+      "assets_files_sha16": "fbb85379c451bd7b",
+      "assets_sealed_at": "2026-12-29T21:29:19Z",
+      "cli_alias": "research",
+      "domain_id": "GewuResearch",
+      "env_sync": "no-isolated-venv",
+      "firmware_files_sha16": "cb339501b40dec2e",
+      "online_at": "2026-12-29T21:29:19Z",
+      "pack_sha256_16": "2af9f36f6c81a3c2",
+      "sealed_release": true,
+      "status": "active",
+      "substrate_version": "3.0.0",
+      "version": "v1"
+    },
+    "GewuTicket": {
+      "archived_zip": "GewuSpace/packages/archive/GewuTicket-v14.zip",
+      "assets_files_sha16": "83896de516cad4d3",
+      "assets_sealed_at": "2026-12-29T05:05:19Z",
+      "cli_alias": "ticket",
+      "domain_id": "GewuTicket",
+      "env_sync": "no-isolated-venv",
+      "firmware_files_sha16": "cb339501b40dec2e",
+      "online_at": "2026-12-27T04:06:17Z",
+      "pack_sha256_16": "f6210de6ddcfb042",
+      "sealed_release": true,
+      "status": "active",
+      "substrate_version": "3.0.0",
+      "version": "v14"
+    }
+  },
+  "schema": "gewu.pkg-registry/v2"
+}

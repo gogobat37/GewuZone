@@ -1,0 +1,35 @@
+id_mode: "compact_hash"
+scope_mode: "scoped_instance"
+scope_prefix: "{{SCOPE_PREFIX}}"
+default_scope: "{{SCOPE_PREFIX}}-0001"
+strict_root_clean: true
+require_expected_sha_on_question: true
+system_dir: "90-system"
+cold_dir: "_inactive"
+system_subdirs: ["assets", "decisions", "history/retired", "logs", "state", "tmp"]
+snapshot_ignore_dirs: ["archives", "tmp"]
+decision_archive: {subdir: "decisions", prefix: "RSLV", doc_type: "question_resolution"}
+root_files: ["INDEX.md"]
+
+archive_policy:
+  archive_after_days: 7
+  purge_after_days: 30
+  source_bucket: "closed"
+  target_bucket: "archive"
+  receipts_key: "items"
+  legacy_receipts_key: "tickets"
+  hold_field_values:
+    post_review_status: ["pending_review", "changes_requested"]
+
+zones:
+  00-index:
+    kind: "projection"
+  60-exports:
+    kind: "output"
+
+partitions:
+  sys_ticket: "SYS"
+  msg_ticket: "MSG"
+  dec_ticket: "DEC"
+  proc_ticket: "PROC"
+  dlv_ticket: "DLV"

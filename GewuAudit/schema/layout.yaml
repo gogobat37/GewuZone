@@ -1,0 +1,21 @@
+# gewu-compiled-from: blueprint.yaml | bp_sha16=4a886f96cc5cf017 | content_sha16=25b9039c2f7cfbed
+system_dir: "S10-system"
+cold_dir: "_inactive"
+system_subdirs: ["assets", "decisions", "history/retired", "logs", "state", "tmp"]
+snapshot_ignore_dirs: ["archives", "tmp"]
+decision_archive: {subdir: "decisions", prefix: "DEC", doc_type: "decision"}
+id_mode: "compact_hash"
+scope_mode: "scoped_instance"
+scope_id_mode: "yymm_time_hash"
+scope_prefix: "AUD"
+strict_root_clean: false
+scan_skip_dirs: ["M01-decision", "M02-workbench", "S10-system"]
+scope_protection: {protected_positive_int_fields: ["unresolved_p0"]}
+zones:
+  00-index: {kind: "projection"}
+  M01-decision: {kind: "unmanaged", on_ingest: "keep"}
+  M02-workbench: {kind: "unmanaged", on_ingest: "keep"}
+  60-exports: {kind: "output"}
+partitions:
+  finding: "G01-findings"
+  report: "G02-reports"

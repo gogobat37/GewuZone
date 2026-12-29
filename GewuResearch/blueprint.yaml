@@ -1,0 +1,515 @@
+schema: "gewu.blueprint/v1"
+layout:
+  system_dir: "S10-system"
+  cold_dir: "_inactive"
+  system_subdirs: ["assets", "templates", "archives", "logs", "history", "state", "tmp"]
+  decision_archive: {subdir: "decisions", prefix: "DEC", doc_type: "decision"}
+  id_mode: "compact_hash"
+  scope_mode: "scoped_instance"
+  scope_prefix: "GewuResearch"
+  strict_root_clean: false
+  snapshot_ignore_dirs: ["archives", "assets", "tmp"]
+  scan_skip_dirs: ["G01-dropzone", "G03-slices", "M01-decision", "M02-workbench", "S10-system"]
+  zones:
+    G01-dropzone: {kind: "staging", on_ingest: "move", report_in_status: true, empty_hint: "投递区 G01-dropzone/ 当前为空：可请用户上传源文档、粘贴网页链接，或直接对话立项检索", nonempty_hint: "投递区 G01-dropzone/ 存在待入库源文档，请经 fmt-convert 转译并 put --attach origin_file=... 入账至 G02-source/（入账后自动清空）"}
+    M01-decision: {kind: "unmanaged", on_ingest: "keep"}
+    M02-workbench: {kind: "unmanaged", on_ingest: "move"}
+  init_dirs: ["G03-slices"]
+  partitions:
+    project: "G02-source"
+    inquiry: "G02-source"
+    source: "G02-source"
+    figure: "G04-figures"
+    atomic: "G05-atoms"
+    slip: "G05-atoms"
+    moc: "G06-moc"
+    artifact: "G07-artifacts"
+objects:
+  source:
+    prefix: "SRC"
+    partition: "source"
+    path_template: "G02-source/{id}-{slug}.md"
+    cold_path_template: "G02-source/_inactive/{id}-{slug}.md"
+    defaults: {ingested: false}
+    types: {asset_count: "int", slice_count: "int"}
+    subitem_index: {slot: "slices_dir", index_file: "index.json", items_key: "slices", id_key: "id", sha_key: "sha16", text_key: "text", title_key: "chapter", search_zone: "slices", target_stem_template: "{card_id}-{sub_id}"}
+    attachments:
+      origin_file: {path: "S10-system/archives/{id}-{source_name}", kind: "file", format: "raw", sha_field: "source_sha256", path_field: "original_path", name_field: "source_name", set_fields: {source_kind: "file"}, consume_source: true, ingest_attach: true, verify_on_gate: false}
+      assets_dir: {path: "S10-system/assets/{id}-{slug}", kind: "dir", allowed_exts: [".png", ".jpg", ".jpeg", ".webp", ".svg", ".gif", ".bmp", ".pdf", ".docx", ".doc", ".pptx", ".ppt", ".xlsx", ".xls", ".csv", ".txt", ".md", ".rtf", ".json", ".xml", ".zip"], sanitize: "none", max_file_bytes: 52428800, max_bytes: 209715200}
+      slices_dir: {path: "G03-slices/{id}", kind: "dir", allowed_exts: [".json", ".md"], sanitize: "utf8", json_index_file: "index.json"}
+    required: ["title", "source_kind"]
+    optional: ["topic", "project_id", "summary", "ingested", "authority_tier", "source_sha256", "source_url", "request_key", "index_candidate", "tags", "derived_from", "supersedes", "superseded_by", "source_name", "original_path", "asset_count", "slice_count", "crawl_depth", "prose_chars", "prior_active_status", "offline_note", "review_by", "reviewed_at"]
+    enums: {source_kind: ["file", "url", "interactive"], authority_tier: ["S_standard_primary", "A_authoritative_practice", "B_empirical_benchmark", "C_secondary_signal"]}
+    allow_delete: false
+    statuses: ["active", "frozen", "superseded", "offline", "retired"]
+  atomic:
+    prefix: "ATM"
+    partition: "atomic"
+    path_template: "G05-atoms/{id}-{slug}.md"
+    cold_path_template: "G05-atoms/_inactive/{id}-{slug}.md"
+    upstream_types: ["source", "slip"]
+    citation_field: "source_citations"
+    prefer_subitem_links: true
+    required: ["title", "epistemic_type"]
+    optional: ["topic", "project_id", "upstream_ids", "source_citations", "summary", "lens", "tags", "confidence", "falsification_cond", "supersedes", "superseded_by", "slice_anchors", "prior_active_status", "offline_note", "review_by", "reviewed_at"]
+    enums: {epistemic_type: ["OBJ", "SUB", "SYN", "HYP"], confidence: ["high", "medium", "exploratory"]}
+    invariants:
+      - {expr: "not matches(card.body, dicts.methodology.placeholder_regex)", msg: "ATM 原子卡正文禁止残留待补充或 TODO 占位符"}
+      - {expr: "not card.lens or card.lens in dicts.methodology.atomic_lenses", msg: "ATM 思维透镜 lens 须在 dicts.methodology.atomic_lenses 词表内"}
+    lifecycle_protection: "offline_before_delete"
+    statuses: ["pending", "active", "frozen", "contested", "superseded", "offline", "retired"]
+  moc:
+    prefix: "MOC"
+    partition: "moc"
+    path_template: "G06-moc/{id}-{slug}.md"
+    cold_path_template: "G06-moc/_inactive/{id}-{slug}.md"
+    upstream_types: ["atomic", "source", "slip"]
+    citation_field: "source_citations"
+    prefer_subitem_links: true
+    required: ["title"]
+    optional: ["topic", "project_id", "upstream_ids", "source_citations", "summary", "tags", "coverage_domain", "gap_notes", "prior_active_status", "offline_note", "review_by", "reviewed_at"]
+    invariants: [{expr: "not matches(card.body, dicts.methodology.placeholder_regex)", msg: "MOC 主题地图正文禁止残留待补充或 TODO 占位符"}]
+    lifecycle_protection: "offline_before_delete"
+    statuses: ["draft", "active", "frozen", "revising", "offline", "retired"]
+  figure:
+    prefix: "FIG"
+    partition: "figure"
+    path_template: "G04-figures/{id}-{slug}.md"
+    cold_path_template: "G04-figures/_inactive/{id}-{slug}.md"
+    types: {asset_count: "int"}
+    attachments:
+      assets_dir: {path: "S10-system/assets/{id}-{slug}", kind: "dir", allowed_exts: [".png", ".jpg", ".jpeg", ".webp", ".svg", ".gif", ".bmp"], sanitize: "none", max_file_bytes: 15728640, max_bytes: 52428800}
+    upstream_types: ["source", "atomic", "moc", "artifact"]
+    citation_field: "source_citations"
+    prefer_subitem_links: true
+    required: ["title", "figure_kind"]
+    optional: ["topic", "project_id", "upstream_ids", "source_citations", "summary", "tags", "asset_path", "asset_count", "prior_active_status", "offline_note", "review_by", "reviewed_at"]
+    enums: {figure_kind: ["svg_diagram", "extracted_figure", "architecture_chart", "data_chart"]}
+    invariants: [{expr: "not matches(card.body, dicts.methodology.placeholder_regex)", msg: "FIG 图解卡正文禁止残留待补充或 TODO 占位符"}]
+    statuses: ["active", "frozen", "offline", "retired"]
+  slip:
+    prefix: "SLP"
+    partition: "slip"
+    path_template: "G05-atoms/{id}-{slug}.md"
+    cold_path_template: "G05-atoms/_inactive/{id}-{slug}.md"
+    types: {asset_count: "int"}
+    attachments:
+      assets_dir: {path: "S10-system/assets/{id}-{slug}", kind: "dir", allowed_exts: [".png", ".jpg", ".jpeg", ".webp", ".svg", ".gif", ".bmp", ".pdf", ".csv", ".txt", ".md", ".json"], sanitize: "none", max_file_bytes: 15728640, max_bytes: 52428800}
+    upstream_types: ["source", "artifact"]
+    citation_field: "source_citations"
+    prefer_subitem_links: true
+    required: ["title"]
+    optional: ["topic", "project_id", "upstream_ids", "source_citations", "summary", "bookmark", "tags", "promoted_to", "source_hint", "asset_count", "prior_active_status", "offline_note", "review_by", "reviewed_at"]
+    invariants: [{expr: "not matches(card.body, dicts.methodology.placeholder_regex)", msg: "SLP 书签解答卡片正文禁止残留待补充或 TODO 占位符"}]
+    statuses: ["captured", "promoted", "archived", "offline", "retired"]
+  project:
+    prefix: "PRJ"
+    partition: "project"
+    path_template: "MANIFEST-{project_id}.md"
+    when_path_templates:
+      - {when: "card.manifest_stem", path: "MANIFEST-{manifest_stem}.md"}
+    cold_path_template: "S10-system/archives/MANIFEST-{project_id}.md"
+    init_subdirs: ["G01-dropzone", "G02-source", "G03-slices", "G04-figures", "G05-atoms", "G06-moc", "G07-artifacts", "M01-decision", "M02-workbench", "S10-system/assets", "S10-system/templates", "S10-system/archives", "S10-system/log", "S10-system/history", "S10-system/state", "S10-system/tmp"]
+    defaults: {current_round: "01", research_mode: "interactive_focus"}
+    required: ["title", "project_id", "research_mode"]
+    optional: ["short_title", "manifest_stem", "current_round", "summary", "research_directions", "active_inquiry_id", "active_artifact_ids", "tags", "prior_active_status", "offline_note", "review_by", "reviewed_at", "schema", "domain_id", "domain_title", "cli_alias", "task_id", "current_gate", "gates_json", "signed_deliverables_json", "gate_signoffs_json"]
+    enums: {research_mode: ["interactive_focus", "autonomous_deliberation"]}
+    invariants: [{expr: "not matches(card.body, dicts.methodology.placeholder_regex)", msg: "PRJ 课题清单正文禁止残留待补充或 TODO 占位符"}]
+    allow_delete: false
+    statuses: ["active", "paused", "completed", "offline", "retired"]
+  inquiry:
+    prefix: "INQ"
+    partition: "inquiry"
+    path_template: "G02-source/INQ-{round}-{slug}.md"
+    cold_path_template: "G02-source/_inactive/INQ-{round}-{slug}.md"
+    defaults: {round: "01", research_mode: "interactive_focus"}
+    required: ["title", "round", "inquiry_stage"]
+    optional: ["topic", "project_id", "research_mode", "research_directions", "selected_directions", "preset_report_outline", "user_feedback", "upstream_ids", "summary", "tags", "prior_active_status", "offline_note", "review_by", "reviewed_at"]
+    enums:
+      inquiry_stage: ["requirement_understanding", "topic_focus", "iteration_feedback"]
+      research_mode: ["interactive_focus", "autonomous_deliberation"]
+    invariants: [{expr: "not matches(card.body, dicts.methodology.placeholder_regex)", msg: "INQ 问询卡正文禁止残留待补充或 TODO 占位符"}]
+    statuses: ["draft", "awaiting_feedback", "confirmed", "completed", "superseded", "offline", "retired"]
+  artifact:
+    prefix: "ART"
+    role: "package"
+    partition: "artifact"
+    path_template: "G07-artifacts/{id}-{slug}.md"
+    cold_path_template: "G07-artifacts/_inactive/{id}-{slug}.md"
+    defaults: {ingested: false}
+    types: {asset_count: "int"}
+    attachments:
+      assets_dir: {path: "S10-system/assets/{id}-{slug}", kind: "dir", allowed_exts: [".png", ".jpg", ".jpeg", ".webp", ".svg", ".gif", ".bmp"], sanitize: "none", max_file_bytes: 15728640, max_bytes: 52428800}
+    package_policy: {member_fields: ["member_ids"], freeze_rules: [{types: ["inquiry", "moc", "atomic"], lock: true}]}
+    upstream_types: ["inquiry", "moc", "atomic", "source", "figure"]
+    citation_field: "source_citations"
+    prefer_subitem_links: true
+    required: ["title", "report_framework"]
+    optional: ["topic", "project_id", "round", "upstream_ids", "source_citations", "summary", "ingested", "tags", "member_ids", "target_audience", "decision_scope", "source_origin", "asset_count", "prior_active_status", "offline_note", "review_by", "reviewed_at"]
+    enums: {report_framework: ["interactive_focus", "autonomous_deliberation", "general_research", "adopted_note"]}
+    permanent_retirement: true
+    statuses: ["framing", "drafting", "in_review", "revising", "approved", "frozen", "published", "offline", "retired"]
+review_policy: {enable_carried_pass: true, max_rounds_before_escalate: 3, forbid_self_review: false, allow_degraded_self_review: true, require_verdict_note: true, require_reviewer_ref: true}
+gates:
+  - {id: "G01", name: "投递区清空（G01-dropzone 入库后清空）", question_policy: "D->G07"}
+  - {id: "G02", name: "源文档转义入库（G02-source 与 archives 归档）", depends_on: ["G01"], required_objects: ["source"], status_in: {source: ["active", "frozen", "superseded", "offline", "retired"]}, question_policy: "D->G07", hooks: ["hooks/check_card_style.py"]}
+  - {id: "G03", name: "语义切片全覆盖（G03-slices 行覆盖与指纹锁）", depends_on: ["G02"], required_objects: ["source"], status_in: {source: ["active", "frozen", "superseded", "offline", "retired"]}, question_policy: "D->G07"}
+  - {id: "G04", name: "读图与配图归档（G04-figures 与 assets 双链核验）", depends_on: ["G03"], question_policy: "D->G07", hooks: ["hooks/check_card_style.py"]}
+  - {id: "G05", name: "认识论原子蒸馏（G05-atoms 四分法与切片溯源）", depends_on: ["G04"], required_objects: ["atomic"], status_in: {atomic: ["active", "frozen", "superseded", "offline", "retired"]}, enforce_upstream_freshness: true, question_policy: "D->G07", hooks: ["hooks/check_card_style.py"], rubric: "rubrics/g2-epistemic-atomics.md"}
+  - {id: "G06", name: "概念地图织网（G06-moc 双链织网与闭环评估）", depends_on: ["G05"], required_objects: ["moc"], status_in: {moc: ["active", "frozen", "offline", "retired"]}, enforce_upstream_freshness: true, question_policy: "D->G07", hooks: ["hooks/check_card_style.py"], rubric: "rubrics/g3-moc-weave.md"}
+  - id: "G07"
+    name: "成果物盲审定稿（G07-artifacts 按包条件盲审与消疑）"
+    depends_on: ["G06"]
+    gate_scope: "package"
+    required_objects: ["artifact"]
+    target_types: ["artifact", "inquiry", "moc", "atomic"]
+    inherit_pass_from: ["G05", "G06"]
+    status_in: {artifact: ["in_review", "approved", "frozen", "published", "offline", "retired"]}
+    enforce_upstream_freshness: true
+    question_policy: "H"
+    human_signoff_required: false
+    freeze_on_signoff: false
+    hooks: ["hooks/check_card_style.py", "hooks/check_report_citations.py"]
+    conditional_checks:
+      - {when: "pkg.report_framework == \"interactive_focus\"", asserts: [{rule: "require_pkg_evidence_table", msg: "互动快速聚焦研报须包含至少 1 张证据对比或核查表"}], rubric: "rubrics/g4-interactive-focus.md"}
+      - {when: "pkg.report_framework == \"autonomous_deliberation\"", required_objects: ["atomic", "moc"], asserts: [{rule: "require_pkg_evidence_table", msg: "自主论证研报须在完成原子化与 MOC 织网后成文，且包含至少 1 张证据对比或反证边界核查表"}], rubric: "rubrics/g4-autonomous-deliberation.md"}
+      - {when: "pkg.report_framework == \"general_research\"", required_objects: ["moc"], asserts: [{rule: "require_pkg_evidence_table", msg: "通用深研交付物须包含至少 1 张证据对比或反证边界核查表"}], rubric: "rubrics/g4-general-research.md"}
+      - {when: "pkg.report_framework == \"adopted_note\"", rubric: "rubrics/g4-adopted-note.md"}
+dicts:
+  methodology:
+    research_modes: ["interactive_focus", "autonomous_deliberation"]
+    inquiry_methods: ["storm_perspectives", "ach_hypotheses", "mece_issue_tree", "prisma_systematic"]
+    authority_tiers: ["S_standard_primary", "A_authoritative_practice", "B_empirical_benchmark", "C_secondary_signal"]
+    epistemic_types: ["OBJ", "SUB", "SYN", "HYP"]
+    atomic_lenses: ["first_principles_cost", "evolutionary_pathway", "system_thinking", "modularity_decoupling", "failure_mode_risk", "trade_off_matrix", "feynman_technique", "mece_structuring", "causality_linkage", "cognitive_load", "deliberate_practice", "inversion_thinking", "zpd_scaffolding", "self_determination", "emotional_container", "natural_consequences", "fogg_behavior", "spatial_ergonomics", "circadian_energy", "via_negativa", "economic_moat", "second_order_thinking", "flywheel_effect", "opportunity_cost", "swot_posture", "stoic_dichotomy", "hegelian_dialectic", "entropy_dissipative", "first_principles", "second_order_effects", "inversion_premortem", "feedback_loops", "bottleneck_constraint", "leverage_point", "mece_decomposition", "occams_razor", "falsifiability", "bayesian_updating", "base_rate_prior", "survivorship_bias", "confounding_variable", "counterfactual", "pareto_frontier", "asymmetric_payoff", "margin_of_safety", "sunk_cost_guard", "incentive_alignment", "comparative_advantage", "network_effect", "switching_cost_moat", "single_source_of_truth", "separation_of_concerns", "fault_domain_isolation", "idempotency_compensation", "graceful_degradation"]
+    report_frameworks: ["interactive_focus", "autonomous_deliberation", "general_research", "adopted_note"]
+    placeholder_regex: "(?:\\bTBD\\b|\\bTODO\\b|待补充|Lorem ipsum)"
+    ceremony_ban_regex: "(?:架构委员会审批|EAC会签|SAG评审单|十八张矩阵总表)"
+starlark: |-
+  """GewuResearch starlark_lite 规则集（G01-dropzone..G07-artifacts / M01-decision / M02-workbench / S10-system）。"""
+
+  COLD_TUP = ("superseded", "offline", "retired")
+  IMG_EXT = r"(?i:png|jpe?g|webp|svg|gif|bmp|avif)"
+  LEAK_LNK_RE = r"(?<!`)(?:!\[|(?<!!)\[)[^\]]*\]\(\s*<?(?:file://)?(?:/(?:Users|Volumes|private/var/folders|home|root)/[^\s)\"'>`]+|[A-Za-z]:[\\/][^\s)\"'>`]+)>?\s*\)"
+  RAW_IMG_RE = r"(?<!`)!\[[^\]]*\]\(\s*(?!https?://|data:|(?:\.\./)*S10-system/assets/)[^)\s`]+\.(?i:png|jpe?g|webp|svg|gif|bmp)\b[^)`]*\)"
+  MD_SRC_IMG_RE = r"(?<!`)!\[[^\]]*\]\(\s*(?:\./)?(?:\.\./)*S10-system/assets/[^)\s\"']+\." + IMG_EXT + r"(?:\s+(?:\"[^\"]*\"|'[^']*'))?\s*\)"
+  DVJS_FENCE_RE = r"(?im)^ {0,3}(?:`{3,}|~{3,})\s*dataviewjs\b"
+  LEG_AST_RE = r"(?<!`)\]\(\s*(?:\./)?(?:\.\./)*(?:20-assets|90-system/assets)/[^)\s\"'`]+"
+  DOC_AST_RE = r"(?:\]\(\s*(?:\.\./)*|!\[\[)S10-system/assets/[^/\s)\"'\]]+/"
+  G1_BAD_RE = r"(?<!`)(?:!\[[^\]]*\]\(\s*(?!https?://|data:|(?:\.\./)*S10-system/assets/)[^)\s`]+\.(?i:png|jpe?g|webp|svg|gif|bmp)\b|\]\(\s*(?:<?(?:file://|/(?:Users|Volumes|private/var/folders|home|root)/|[A-Za-z]:[\\/])|(?:\./)?(?:\.\./)*(?:20-assets|90-system/assets)/))"
+  AST_SC_RE = r"(?m)^assets_dir=[0-9a-f]{16}$"
+  SLC_SC_RE = r"(?m)^slices_dir=[0-9a-f]{16}$"
+  BARE_SRC_REF_RE = r"(?m)^SRC-(?:[0-9]{4,}|[0-9a-f]{6,12})(?:#(?!S\d{4,}).*)?$"
+  BARE_SRC_WL_RE = r"(?m)^SRC-(?:[0-9]{4,}|[0-9a-f]{6,12})(?:-(?!TOC$|S\d{4,}$).*)?$"
+  FENCE_RE = r"(?m)^( {0,3}(?:`{3,}[^`\n]*|~{3,}[^\n]*))$"
+  ICODE_RE = r"(`{3}[^`\n]+`{3}|`{2}[^`\n]+`{2}|`[^`\n]+`)"
+  MMD_HDR_RE = r"^(?:flowchart(?:\s+(?:TB|TD|BT|RL|LR))?|graph(?:\s+(?:TB|TD|BT|RL|LR))?|sequenceDiagram|stateDiagram-v2|stateDiagram|architecture-beta|C4Context|C4Container|C4Component|C4Dynamic|C4Deployment|erDiagram|classDiagram)(?:\s|$)"
+  MMD_TAG_RE = r"<(/?)([A-Za-z][A-Za-z0-9-]*(?:\s[^>]*)?)>"
+  FLOW_PAR_RE = r"[A-Za-z0-9_]\[[^\]\"\n]*\([^\]\"\n]*\]"
+  FAST_SRC_RE = r"(?m)(?:^ {4,}(?:`{3,}|~{3,})|\[\[|\{\{|<!--\s*gewu:auto:|!\[[^\]]*\]\(|\]\(\s*<?(?:file://|/(?:Users|Volumes|private/var/folders|home|root)/|[A-Za-z]:[\\/])|(?<![A-Za-z0-9_.-])/(?:Users|Volumes|private/var/folders)/|(?<![A-Za-z0-9_])[A-Za-z]:[\\/](?i:Users)[\\/]|^ {0,3}(?:`{3,}|~{3,})\s*(?i:mermaid|dataviewjs)\b)"
+  HIT_RE = r"(?:\[\[|\{\{|<!--\s*gewu:auto:|!\[|\]\(\s*<?(?:file://|/|[A-Za-z]:))"
+
+  def slugify(t):
+      c = strip(re_sub(r"-{2,}", "-", re_sub(r"\s+", "-", re_sub(r'[\\/:*?"<>|#^\[\]\x00-\x1f]+', "-", strip(str(t))))), "-.")
+      if len(c) > 36:
+          c = rstrip(re_sub(r"(?s)^(.{36}).*$", r"\1", c), "-.")
+      return c if c else "untitled"
+
+  def norm_card_assets(card, op, base_up, wiki_img=False):
+      b = card.body
+      if (not matches(b, "S10-system/assets/")) and (not matches(b, "90-system/assets/")) and (not matches(b, "20-assets/")):
+          return b
+      up = base_up + ("../" if (card.status in COLD_TUP) else "")
+      doc_d = card.id + "-" + slugify(card.title)
+      cid_q = re_sub(r"([.^$*+?{}\[\]\\|()])", r"\\\1", card.id)
+      if wiki_img:
+          cid_pat = (cid_q + r"(?:-[^/\s)\"']+)?") if op.is_new else cid_q
+          cid_wpat = (cid_q + r"(?:-[^/\]|#\n]+)?") if op.is_new else cid_q
+          b = re_sub(r"`?!\[[^\]]*\]\(\s*(?:\./)?(?:\.\./)*(?:(?:S10|90)-system/assets/" + cid_pat + r"|20-assets/" + cid_q + r")/([^)\s\"']+\." + IMG_EXT + r")(?:\s+(?:\"[^\"]*\"|'[^']*'))?\s*\)`?", r"![[S10-system/assets/" + doc_d + r"/\1]]", b)
+          b = re_sub(r"`?!\[[^\]]*\]\(\s*(?:\./)?(?:\.\./)*(?:S10|90)-system/assets/([^/\s)\"']+)/([^)\s\"']+\." + IMG_EXT + r")(?:\s+(?:\"[^\"]*\"|'[^']*'))?\s*\)`?", r"![[S10-system/assets/\1/\2]]", b)
+          b = re_sub(r"!\[\[(?:\./)?(?:\.\./)*(?:(?:S10|90)-system/assets/" + cid_wpat + r"|20-assets/" + cid_q + r")/([^\]|#\n]+\." + IMG_EXT + r")(?:\|[^\]\n]*)?\]\]", r"![[S10-system/assets/" + doc_d + r"/\1]]", b)
+          b = re_sub(r"!\[\[(?:\./)?(?:\.\./)*(?:S10|90)-system/assets/([^/\]|#\n]+)/([^\]|#\n]+\." + IMG_EXT + r")(?:\|[^\]\n]*)?\]\]", r"![[S10-system/assets/\1/\2]]", b)
+      if op.is_new:
+          return re_sub(r"(\]\(\s*)(?:\./)?(?:\.\./)*(?:(?:S10|90)-system/assets/" + cid_q + r"(?:-[^/\s)\"']+)?|20-assets/" + cid_q + r")/", r"\g<1>" + up + "S10-system/assets/" + doc_d + "/", b)
+      b = re_sub(r"(\]\(\s*)(?:\./)?(?:\.\./)*(?:(?:S10|90)-system/assets/" + cid_q + r"|20-assets/" + cid_q + r")/", r"\g<1>" + up + "S10-system/assets/" + doc_d + "/", b)
+      return re_sub(r"(\]\(\s*)(?:\.\./)*(?:S10|90)-system/assets/", r"\g<1>" + up + "S10-system/assets/", b)
+
+  def clean_span(tok):
+      if not matches(tok, HIT_RE):
+          return tok
+      if matches(tok, r"\|") and matches(tok, r"\[\[[^\[\]\n]*\|"):
+          rows = []
+          for ln in split(tok, "\n"):
+              if starts_with(lstrip(ln), "|") and matches(ln, r"\[\["):
+                  ln = re_sub(r"!\[\[([^\[\]\n|\\]+)\|([^\[\]\n]+)\]\]", r"![[\1\\|\2]]", ln)
+                  ln = re_sub(r"(?<!!)\[\[([^\[\]\n|\\]+)\|([^\[\]\n]+)\]\]", r"[[\1\\|\2]]", ln)
+              rows = rows + [ln]
+          tok = join("\n", rows)
+      tok = re_sub(r"<!--\s*gewu:auto:(start|end)\s*-->", r"`<!-- gewu:auto:\1 -->`", tok)
+      tok = re_sub(r"\{\{(?!id\}\}|title\}\})([^{}\n]+)\}\}", r"`{{\1}}`", tok)
+      tok = re_sub(r"!\[\[(?!S10-system/assets/[^\]\n]+\." + IMG_EXT + r"(?:\|[^\]\n]*)?\]\])([^\[\]\n]+)\]\]", r"`![[\1]]`", tok)
+      tok = re_sub(r"(?<!!)\[\[([^\[\]\n]+)\]\]", r"`` [[\1]] ``", tok)
+      tok = re_sub(RAW_IMG_RE, r"`\g<0>`", tok)
+      return re_sub(LEAK_LNK_RE, r"`\g<0>`", tok)
+
+  def clean_prose(chunk):
+      if not matches(chunk, HIT_RE): return chunk
+      out, in_c = [], False
+      for pt in split(re_sub(ICODE_RE, "\u001e\\1\u001e", replace(chunk, "\u001e", "")), "\u001e"):
+          if in_c:
+              if starts_with(pt, "`") and (not starts_with(pt, "``")) and matches(pt, r"\[\[[^`\[\]\n]+\]\]"):
+                  pt = re_sub(r"^`(.*)`$", r"`` \1 ``", pt)
+              out = out + [pt]
+          else: out = out + [clean_span(pt)]
+          in_c = not in_c
+      return join("", out)
+
+  def fmt_mmd(oh, omk, mb, cl):
+      imk = replace(oh, lstrip(oh), omk, 1)
+      cb = re_sub(MMD_TAG_RE, r"‹\1\2›", re_sub(r"(?i)<br\s*/?>", " / ", mb))
+      fs = ""
+      for rl in lines(cb):
+          s = strip(rl)
+          if s and not starts_with(s, "%%"):
+              fs = s
+              break
+      if (not fs) or (not matches(fs, MMD_HDR_RE)) or ((starts_with(lower(fs), "flowchart") or starts_with(lower(fs), "graph")) and matches(cb, FLOW_PAR_RE)):
+          return imk + "text\n" + mb + cl
+      return oh + "\n" + cb + cl
+
+  def xform_src(body, prose_only):
+      segs = split(re_sub(FENCE_RE, "\u001f\\1", replace(body, "\u001f", "")), "\u001f")
+      if len(segs) == 1: return body if prose_only else clean_prose(body)
+      out, first, omk, oh, is_m, is_dv, cbuf = [], True, "", "", False, False, []
+      for seg in segs:
+          if first:
+              first, out = False, out + [seg if prose_only else clean_prose(seg)]
+              continue
+          hdr, nl = split(seg, "\n")[0], matches(seg, "\n")
+          aft, st = (replace(seg, hdr + "\n", "", 1) if nl else ""), lstrip(hdr)
+          if omk == "":
+              omk = re_findall(r"^(?:`{3,}|~{3,})", st)[0]
+              inf = lower(strip(replace(st, omk, "", 1)))
+              oh, is_m, is_dv, cbuf = hdr, (inf == "mermaid" or starts_with(inf, "mermaid ")), (inf == "dataviewjs" or starts_with(inf, "dataviewjs ")), [aft]
+          else:
+              sc = strip(hdr)
+              if starts_with(sc, omk[0]) and len(sc) >= len(omk) and (not strip(replace(sc, omk[0], ""))):
+                  cb = join("", cbuf)
+                  if not prose_only: out = out + [fmt_mmd(oh, omk, cb, hdr) if is_m else ((replace(oh, lstrip(oh), omk, 1) + "text\n" + cb + hdr) if is_dv else (oh + "\n" + cb + hdr))]
+                  if nl: out = out + [("\n" + aft) if prose_only else ("\n" + clean_prose(aft))]
+                  omk, oh, is_m, is_dv, cbuf = "", "", False, False, []
+              else: cbuf = cbuf + [hdr + ("\n" + aft if nl else "")]
+      if omk != "" and (not prose_only):
+          cb, ca = join("", cbuf), "\n" + replace(oh, lstrip(oh), omk, 1)
+          out = out + [fmt_mmd(oh, omk, cb, ca) if is_m else ((replace(oh, lstrip(oh), omk, 1) + "text\n" + cb + ca) if is_dv else (oh + "\n" + cb + ca))]
+      return join("", out)
+
+  PRJ_DV_SEC = (
+      "```dataviewjs\n"
+      + "const base = dv.current().file.folder;\n"
+      + "const pages = dv.pages('\"' + base + '\"').where(p => !p.file.path.includes(\"/_inactive/\") && !p.file.path.includes(\"/G03-slices/\") && !p.file.path.includes(\"/G01-dropzone/\") && !p.file.path.includes(\"/S10-system/\") && p.status !== \"retired\").array();\n"
+      + "const inDir = (p, sub) => p.file.folder === base + \"/\" + sub || p.file.folder.startsWith(base + \"/\" + sub + \"/\");\n"
+      + "const docLink = p => p.title ? dv.fileLink(p.file.path, false, String(p.title)) : p.file.link;\n"
+      + "const fmtDate = p => {\n"
+      + "  const d = p.updated_at ? (typeof p.updated_at.toFormat === \"function\" ? p.updated_at : dv.date(String(p.updated_at))) : null;\n"
+      + "  return d ? d.toFormat(\"yyyy-MM-dd\") : p.file.mtime.toFormat(\"yyyy-MM-dd\");\n"
+      + "};\n"
+      + "const byRound = (a, b) => String(a.round ?? \"\").localeCompare(String(b.round ?? \"\")) || a.file.name.localeCompare(b.file.name);\n"
+      + "const byName = (a, b) => a.file.name.localeCompare(b.file.name);\n"
+      + "const secs = [\n"
+      + "  [\"G02-source（来源与问询）\", \"G02-source\", [\"编号\", \"文档\", \"类型\", \"状态\", \"审批/已读\", \"更新时间\"], p => [p.id ?? \"\", docLink(p), p.object_type ?? \"\", p.status ?? \"\", p.review_by ?? \"\", fmtDate(p)], byName],\n"
+      + "  [\"G04-figures（图解卡）\", \"G04-figures\", [\"编号\", \"文档\", \"图解类型\", \"状态\", \"更新时间\"], p => [p.id ?? \"\", docLink(p), p.figure_kind ?? \"\", p.status ?? \"\", fmtDate(p)], byName],\n"
+      + "  [\"G05-atoms（原子与书签）\", \"G05-atoms\", [\"编号\", \"文档\", \"认识论\", \"状态\", \"审批/已读\", \"更新时间\"], p => [p.id ?? \"\", docLink(p), p.epistemic_type ?? \"\", p.status ?? \"\", p.review_by ?? \"\", fmtDate(p)], byName],\n"
+      + "  [\"G06-moc（概念地图）\", \"G06-moc\", [\"编号\", \"文档\", \"覆盖领域\", \"状态\", \"审批/已读\", \"更新时间\"], p => [p.id ?? \"\", docLink(p), p.coverage_domain ?? \"\", p.status ?? \"\", p.review_by ?? \"\", fmtDate(p)], byName],\n"
+      + "  [\"G07-artifacts（成果物）\", \"G07-artifacts\", [\"编号\", \"文档\", \"框架\", \"状态\", \"审批/已读\", \"更新时间\"], p => [p.id ?? \"\", docLink(p), p.report_framework ?? \"\", p.status ?? \"\", p.review_by ?? \"\", fmtDate(p)], byRound],\n"
+      + "  [\"M01-decision（冲突裁决）\", \"M01-decision\", [\"文档\", \"状态\", \"更新时间\"], p => [docLink(p), p.status ?? \"\", fmtDate(p)], byName],\n"
+      + "  [\"M02-workbench（人类工作台）\", \"M02-workbench\", [\"文档\", \"子目录\", \"修改时间\"], p => [docLink(p), p.file.folder === base + \"/M02-workbench\" ? \"-\" : p.file.folder.slice((base + \"/M02-workbench/\").length), p.file.mtime.toFormat(\"yyyy-MM-dd HH:mm\")], (a, b) => a.file.path.localeCompare(b.file.path)],\n"
+      + "];\n"
+      + "for (const [title, sub, cols, rowFn, cmp] of secs) {\n"
+      + "  const rows = pages.filter(p => inDir(p, sub)).sort(cmp);\n"
+      + "  if (!rows.length) continue;\n"
+      + "  dv.header(3, title);\n"
+      + "  dv.table(cols, rows.map(rowFn));\n"
+      + "}\n"
+      + "```"
+  )
+
+  def has_prj_dv(body):
+      if not matches(body, r"(?m)^```dataviewjs\b"):
+          return False
+      first = True
+      for blk in split(body, "```dataviewjs"):
+          if first:
+              first = False
+              continue
+          code = split(blk, "```")[0]
+          if matches(code, "G02-source") and matches(code, "G07-artifacts"):
+              return True
+      return False
+
+  def before_put_project(old, card, actor, op, dicts):
+      b = rstrip(card.body)
+      if has_prj_dv(b):
+          return {}
+      b = rstrip(re_sub(r"(?s)\n*##\s+(?:\d+\.\s+)?课题文档索引\b.*$", "", b))
+      nums = re_findall(r"(?m)^##\s+(\d+)\.\s+", b)
+      hdr = "## " + str(len(nums) + 1) + ". 课题文档索引" if len(nums) > 0 else "## 课题文档索引"
+      return {"body": ((b + "\n\n") if b else "") + hdr + "\n\n" + PRJ_DV_SEC + "\n"}
+
+  def before_put_source(old, card, actor, op, dicts):
+      nb = norm_card_assets(card, op, "../", True)
+      if op.is_new and len(nb) <= 260000 and matches(nb, FAST_SRC_RE):
+          nb = xform_src(re_sub(r"(?m)^ {4,}((?:`{3,}|~{3,})[^\n]*)$", r"   \1", nb), False)
+          nb = re_sub(r"(?<![A-Za-z0-9_.-])/(Users|Volumes|private/var/folders)/", r"/‹\1›/", nb)
+          nb = re_sub(r"(?<![A-Za-z0-9_])([A-Za-z]:[\\/])(?i:Users)([\\/])", r"\1‹Users›\2", nb)
+      return {"body": nb} if nb != card.body else {}
+
+  def before_put_figure(old, card, actor, op, dicts):
+      nb = norm_card_assets(card, op, "../")
+      ap = strip(str(card.asset_path or ""))
+      patch = {"body": nb} if nb != card.body else {}
+      if ap and (not starts_with(ap, "S10-system/assets/")):
+          fn = split(replace(ap, "\\", "/"), "/")[-1]
+          patch = merge(patch, {"set": {"asset_path": "S10-system/assets/" + card.id + "-" + slugify(card.title) + "/" + fn}})
+      return patch
+
+  def before_put_slip(old, card, actor, op, dicts):
+      nb = norm_card_assets(card, op, "../")
+      return {"body": nb} if nb != card.body else {}
+
+  def before_put_artifact(old, card, actor, op, dicts):
+      nb = norm_card_assets(card, op, "../")
+      return {"body": nb} if nb != card.body else {}
+
+  def chk_pure_assets(card, label, wiki_img=False):
+      b = card.body
+      if wiki_img:
+          check(not matches(b, DVJS_FENCE_RE), label + " 来源卡正文禁止可执行 dataviewjs 围栏（须降级为 text）：" + card.id)
+      if matches(b, G1_BAD_RE) or (wiki_img and matches(b, MD_SRC_IMG_RE)):
+          pr = b if len(b) > 260000 else xform_src(b, True)
+          check(not matches(pr, LEAK_LNK_RE), label + " 正文禁止未脱敏宿主机文件链接：" + card.id)
+          check(not matches(pr, LEG_AST_RE), label + " 禁止引用旧附件目录，请统一归档至 S10-system/assets/{id}-{slug}/：" + card.id)
+          check(not matches(pr, RAW_IMG_RE), label + " 正文存在未归档至 S10-system/assets/ 的本地图片路径：" + card.id)
+          if wiki_img:
+              check(not matches(pr, MD_SRC_IMG_RE), label + " 归档图片须使用 ![[S10-system/assets/{id}-{slug}/{file}]] 双链嵌入：" + card.id)
+
+  def invariant_project(card, dicts):
+      check(has_prj_dv(card.body), "PRJ 课题清单须包含基于 dataviewjs 的 G02-G07 / M01 / M02 按需文档索引：" + card.id)
+
+  def invariant_source(card, dicts):
+      chk_pure_assets(card, "SRC", True)
+
+  def invariant_figure(card, dicts):
+      chk_pure_assets(card, "FIG")
+      ap = strip(str(card.asset_path or ""))
+      check((not ap) or starts_with(ap, "S10-system/assets/"), "FIG asset_path 须位于 S10-system/assets/{id}-{slug}/：" + card.id)
+
+  def invariant_slip(card, dicts):
+      chk_pure_assets(card, "SLP")
+
+  def invariant_artifact(card, dicts):
+      check(not matches(card.body, dicts.methodology.placeholder_regex) and len(strip(card.body)) >= 20, "ART 交付物正文禁止空壳或待补充占位符")
+      check(card.report_framework in dicts.methodology.report_frameworks, "交付物框架须在受控词表内")
+      if card.report_framework != "adopted_note":
+          check(not matches(card.body, dicts.methodology.ceremony_ban_regex), "研报禁止人类官僚审批仪式段落")
+      chk_pure_assets(card, "ART")
+
+  def sid_map(cards):
+      m = {}
+      for src in cards.source:
+          if src.attachments.slices_dir:
+              m = merge(m, {src.id: True})
+      return m
+
+  def chk_slice_refs(c, smap):
+      if len(smap) == 0:
+          return
+      for r in list(c.upstream_ids or ()) + list(c.source_citations or ()):
+          if r:
+              br = split(r, "#")[0]
+              if br in smap and ((r == br) or (not matches(r, "^" + br + r"#S\d{4,}"))):
+                  fail("卡片 " + c.id + " 引用来源须精确到切片 " + br + "#Sxxxx：" + r, blame=[c.id])
+      for wt in c.wikilink_targets:
+          if wt in smap:
+              fail("卡片 " + c.id + " 禁止双链完整原件 [[" + wt + "]]，请改引切片 [[" + wt + "-Sxxxx]]", blame=[c.id])
+          elif starts_with(wt, "SRC-") and (not matches(wt, r"-(?:TOC|S\d{4,})$")):
+              pts = split(wt, "-")
+              if len(pts) >= 3 and (pts[0] + "-" + pts[1]) in smap:
+                  fail("卡片 " + c.id + " 禁止双链完整原件 [[" + wt + "]]", blame=[c.id])
+
+  def has_bare_src(c):
+      return matches(c.source_citations, BARE_SRC_REF_RE) or matches(c.upstream_ids, BARE_SRC_REF_RE) or matches(c.wikilink_targets, BARE_SRC_WL_RE)
+
+  def chk_src_body(src):
+      if src.status in COLD_TUP:
+          return
+      check((not src.index_candidate) and ("index_candidate" not in src.tags), "目录候选页不得混入 G02-source：" + src.id, blame=[src.id])
+      b = src.body
+      check(not matches(b, DVJS_FENCE_RE), "G02 来源正文禁止可执行 dataviewjs 围栏（须降级为 text）：" + src.id, blame=[src.id])
+      if matches(b, G1_BAD_RE) or matches(b, MD_SRC_IMG_RE):
+          pr = b if len(b) > 260000 else xform_src(b, True)
+          check(not matches(pr, LEAK_LNK_RE), "G02 来源正文禁止未脱敏宿主机链接：" + src.id, blame=[src.id])
+          check(not matches(pr, LEG_AST_RE), "G02 来源禁止引用旧附件目录，须归入 S10-system/assets/{id}-{slug}/：" + src.id, blame=[src.id])
+          check(not matches(pr, RAW_IMG_RE), "G02 来源正文存在未入库本地图片：" + src.id, blame=[src.id])
+          check(not matches(pr, MD_SRC_IMG_RE), "G02 来源归档图片须使用 ![[S10-system/assets/{id}-{slug}/{file}]] 双链嵌入：" + src.id, blame=[src.id])
+
+  def chk_src_slices(src):
+      if src.status in COLD_TUP:
+          return
+      idx = src.attachments.slices_dir
+      check(idx and matches(src.sidecar_shas, SLC_SC_RE) and idx.source_id == src.id and lower(idx.edition_sha16) == src.body_sha256 and (not idx.truncated) and idx.total_lines >= 1 and idx.covered_lines == idx.total_lines and len(idx.slices) == idx.slice_count and idx.slice_count >= 1, "G03 来源缺少 G03-slices 切片目录、正文已变更或行覆盖不全：" + src.id, blame=[src.id])
+
+  def chk_src_assets(src):
+      if src.status in COLD_TUP:
+          return
+      if src.asset_count or matches(src.body, DOC_AST_RE):
+          check(matches(src.sidecar_shas, AST_SC_RE), "G04 含图来源须挂载 --attach assets_dir=... 归入 S10-system/assets/：" + src.id, blame=[src.id])
+
+  def gate_g01(cards):
+      check(len(cards.source) >= 1, "G01 尚未受理入库任何来源文档（SRC）：请先将原件放入 G01-dropzone/ 转译入库，或经网页抓取/对话来源入账至少 1 张 SRC 卡后再推进 G01")
+
+  def gate_g02(cards):
+      for src in cards.source:
+          chk_src_body(src)
+
+  def gate_g03(cards):
+      for src in cards.source:
+          chk_src_slices(src)
+
+  def gate_g04(cards):
+      for src in cards.source:
+          chk_src_assets(src)
+
+  def gate_g05(cards):
+      sm = None
+      for atm in cards.atomic:
+          if has_bare_src(atm):
+              if sm == None: sm = sid_map(cards)
+              chk_slice_refs(atm, sm)
+
+  def gate_g06(cards):
+      sm = None
+      for moc in cards.moc:
+          if has_bare_src(moc):
+              if sm == None: sm = sid_map(cards)
+              chk_slice_refs(moc, sm)
+
+  def gate_g07(cards, pkg):
+      if pkg.report_framework != "adopted_note" and has_bare_src(pkg):
+          chk_slice_refs(pkg, sid_map(cards))
+      ref_sids = {}
+      for c in [pkg] + list(pkg.all_members or ()):
+          for r in list(c.upstream_ids or ()) + list(c.source_citations or ()):
+              if r:
+                  br = split(r, "#")[0]
+                  if starts_with(br, "SRC-"):
+                      ref_sids = merge(ref_sids, {br: True})
+      if len(ref_sids) > 0:
+          for src in cards.source:
+              if src.id in ref_sids:
+                  chk_src_body(src)
+                  chk_src_slices(src)
+                  chk_src_assets(src)
+
+  def require_pkg_evidence_table(pkg):
+      check(len(pkg.tables) >= 1, "交付包须包含至少 1 张证据对比或核查表：" + pkg.id, blame=[pkg.id])

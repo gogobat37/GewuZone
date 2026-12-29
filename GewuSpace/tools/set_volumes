@@ -1,0 +1,87 @@
+#!/usr/bin/env python3
+"""Configure workspace volumes directory (`./GewuSpace/tools/set_volumes.command <target_dir|--status|--reset>`)."""
+from __future__ import annotations
+import importlib.util, json, os, sys
+from pathlib import Path
+from typing import List, Optional
+
+
+def _load_local(name: str, fname: str):
+    p = Path(__file__).resolve().parent / fname
+    if not p.is_file() or p.is_symlink():
+        return None
+    sp = importlib.util.spec_from_file_location(name, str(p))
+    if sp is None or sp.loader is None:
+        return None
+    m = importlib.util.module_from_spec(sp)
+    sp.loader.exec_module(m)
+    return m
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    cm = _load_local("gewu_space_common", "_common.py")
+    if cm is None:
+        sys.stdout.write(json.dumps({"ok": False, "error_code": "E_COMMON_MISSING", "message": "缺少 GewuSpace/tools/_common.py"}, ensure_ascii=False) + "\n")
+        return 2
+    ws_root = Path(os.environ.get("GEWU_WORKSPACE_ROOT") or cm.detect_workspace_root(Path(__file__))).resolve()
+    raw = list(sys.argv[1:] if argv is None else argv)
+    if not raw or raw[0] in ("--status", "status"):
+        mapped = ["status", *raw[1:]]
+    elif raw[0] in ("--reset", "reset"):
+        mapped = ["reset", *raw[1:]]
+    elif raw[0] in ("-h", "--help", "help"):
+        mapped = ["--help"]
+    elif raw[0] == "set":
+        mapped = raw
+    else:
+        mapped = ["set", *raw]
+    id_mod = _load_local("gewu_space_id_guard", "agent_identity.py")
+    if id_mod is None or not hasattr(id_mod, "inspect_space_tool_dispatch"):
+        err_pl = cm.redact_host_paths(
+            {
+                "ok": False,
+                "status": "GUARD: HALTED",
+                "terminal": True,
+                "error_code": "E_IDENTITY_MODULE_MISSING",
+                "message": "缺少或非法篡改 GewuSpace/tools/agent_identity.py，拒绝无守卫执行 set_volumes",
+                "exit_code": 2,
+            },
+            ws_root=ws_root,
+            env=os.environ,
+        )
+        sys.stdout.write(json.dumps(err_pl, ensure_ascii=False, indent=2) + "\n")
+        return 2
+    dec = id_mod.inspect_space_tool_dispatch(ws_root, os.environ, "volumes", mapped)
+    if not dec.get("allow", True):
+        err_pl = cm.redact_host_paths(
+            {
+                "ok": False,
+                "status": "GUARD: PARAM_FIX" if dec.get("block_recovery") else "GUARD: HALTED",
+                "terminal": not bool(dec.get("block_recovery")),
+                "error_code": str(dec.get("block_code") or "E_SPACE_GUARD_BLOCKED"),
+                "message": str(dec.get("block_message") or "空间数据卷配置操作被拒绝"),
+                "exit_code": 2,
+                **({"recovery_argv": dec["block_recovery"]} if dec.get("block_recovery") else {}),
+            },
+            ws_root=ws_root,
+            env=os.environ,
+        )
+        sys.stdout.write(json.dumps(err_pl, ensure_ascii=False, indent=2) + "\n")
+        return 2
+    mapped = list(dec.get("cleaned_args") if "cleaned_args" in dec else mapped)
+    os.environ.pop("GEWU_ADMIN_DISPATCH_NONCE", None)
+    rc, pl = cm.dispatch_volumes_cli(ws_root, mapped)
+    if rc == 0 and mapped and mapped[0] in ("set", "reset") and (ws_root / "GewuSpace/SPACE.md").is_file():
+        sp_m = _load_local("gewu_space_mod", "gewu_space.py")
+        if sp_m is not None and hasattr(sp_m, "sync_catalog"):
+            try:
+                sp_m.sync_catalog(ws_root)
+            except Exception as exc:  # noqa: BLE001
+                pl["catalog_sync_warning"] = str(exc)
+    pl = cm.redact_host_paths(pl, ws_root=ws_root, env=os.environ)
+    sys.stdout.write(json.dumps(pl, ensure_ascii=False, indent=2) + "\n")
+    return rc
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

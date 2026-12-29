@@ -1,0 +1,25 @@
+id_mode: "compact_hash"
+scope_mode: "scoped_instance"
+scope_prefix: "{{SCOPE_PREFIX}}"
+strict_root_clean: true
+system_dir: "90-system"
+cold_dir: "_inactive"
+system_subdirs: ["assets", "decisions", "history/retired", "logs", "state", "tmp"]
+snapshot_ignore_dirs: ["archives", "tmp"]
+decision_archive: {subdir: "decisions", prefix: "DEC", doc_type: "decision"}
+
+zones:
+  00-index:
+    kind: "projection"
+  00-dropzone:
+    kind: "staging"
+    on_ingest: "move"
+    report_in_status: true
+  60-exports:
+    kind: "output"
+
+partitions:
+  contract_doc: "10-contracts/originals"
+  legal_rule: "10-contracts/regulations"
+  risk_clause: "20-review/risk-clauses"
+  review_opinion: "30-opinions"

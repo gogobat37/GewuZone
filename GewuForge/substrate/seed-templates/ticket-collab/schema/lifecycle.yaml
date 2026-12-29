@@ -1,0 +1,61 @@
+objects:
+  sys_ticket:
+    append_only_statuses: [done, cancelled, archived]
+    append_section: "## 6 对话流"
+    immutable_fields: [title, write_scope, start_commit, finish_commit, signed_body_sha256, verify_receipt]
+    managed_fields: [created_at, picked_at, closed_at, archived_at, returned_at, paused_at]
+    admin_gated_values:
+      pre_review_status: [approved, rejected]
+    trash_forbidden_statuses: [open, in_progress, in_review, returned, paused]
+    trash_forbidden_error: "E_TICKET_STATE"
+    trash_protected_field_values:
+      post_review_status: [pending_review, changes_requested]
+
+  msg_ticket:
+    append_only_statuses: [done, cancelled, archived]
+    append_section: "## 6 对话流"
+    immutable_fields: [title, signed_body_sha256]
+    managed_fields: [created_at, picked_at, closed_at, archived_at, returned_at, paused_at]
+    admin_gated_values:
+      pre_review_status: [approved, rejected]
+    trash_forbidden_statuses: [open, in_progress, in_review, returned, paused]
+    trash_forbidden_error: "E_TICKET_STATE"
+    trash_protected_field_values:
+      post_review_status: [pending_review, changes_requested]
+
+  dec_ticket:
+    append_only_statuses: [done, cancelled, archived]
+    append_section: "## 6 对话流"
+    immutable_fields: [title, signed_body_sha256]
+    managed_fields: [created_at, picked_at, closed_at, archived_at, returned_at, paused_at]
+    admin_gated_values:
+      pre_review_status: [approved, rejected]
+    trash_forbidden_statuses: [open, in_progress, in_review, returned, paused]
+    trash_forbidden_error: "E_TICKET_STATE"
+    trash_protected_field_values:
+      post_review_status: [pending_review, changes_requested]
+
+  proc_ticket:
+    append_only_statuses: [done, cancelled, archived]
+    append_section: "## 6 对话流"
+    immutable_fields: [title, signed_body_sha256]
+    managed_fields: [created_at, picked_at, closed_at, archived_at, returned_at, paused_at]
+    admin_gated_values:
+      pre_review_status: [approved, rejected]
+    trash_forbidden_statuses: [open, in_progress, in_review, returned, paused]
+    trash_forbidden_error: "E_TICKET_STATE"
+    trash_protected_field_values:
+      post_review_status: [pending_review, changes_requested]
+
+  dlv_ticket:
+    append_only_statuses: [done, frozen, cancelled, archived]
+    append_section: "## 6 对话流"
+    immutable_fields: [title, member_ids, signed_body_sha256]
+    managed_fields: [created_at, picked_at, closed_at, archived_at, returned_at, paused_at]
+    admin_gated_values:
+      pre_review_status: [approved, rejected]
+    trash_forbidden_statuses: [open, in_progress, in_review, returned, paused]
+    trash_forbidden_error: "E_TICKET_STATE"
+    trash_protected_field_values:
+      post_review_status: [pending_review, changes_requested]
+    delete_allowed_statuses: [cancelled, offline]

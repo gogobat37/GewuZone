@@ -1,0 +1,3 @@
+delivery_modes: ["prototype", "direct"]
+neg_regex: "(拒绝|reject)"
+direct_reason_regex: "^(画不出来|用户明确不用画)：.{6,}"

@@ -1,0 +1,82 @@
+# gewu-compiled-from: blueprint.yaml | bp_sha16=75db9bebed93f8b4 | content_sha16=d192e39d3f2ffe82
+objects:
+  prd: {allow_delete: false}
+  strategy:
+    transitions:
+      pending: ["in_review", "confirmed", "offline"]
+      in_review: ["confirmed", "revising", "offline"]
+      confirmed: ["revising", "offline"]
+      revising: ["in_review", "confirmed", "offline"]
+      offline: ["pending", "revising", "confirmed", "retired"]
+    invariants: [{expr: "not matches(card.body, dicts.methodology.placeholder_regex)", msg: "STG 策略正文禁止残留‘待补充’或未替换模板占位符"}]
+  scenario:
+    transitions:
+      pending: ["in_review", "confirmed", "offline"]
+      in_review: ["confirmed", "revising", "offline"]
+      confirmed: ["revising", "offline"]
+      revising: ["in_review", "confirmed", "offline"]
+      offline: ["pending", "revising", "confirmed", "retired"]
+    invariants: [{expr: "not matches(card.body, dicts.methodology.placeholder_regex)", msg: "SCN 场景正文禁止残留‘待补充’占位文本"}]
+  requirement:
+    transitions:
+      pending: ["in_review", "confirmed", "offline"]
+      in_review: ["confirmed", "revising", "offline"]
+      confirmed: ["revising", "offline"]
+      revising: ["in_review", "confirmed", "offline"]
+      offline: ["pending", "revising", "confirmed", "retired"]
+    transition_guards:
+      "confirmed->confirmed":
+        - expr: "len(card.acceptance_sha256) == 0 or matches(card.acceptance_sha256, \"^[0-9a-f]{16}$\")"
+          hook: "hooks/check_acceptance_receipt.py"
+          msg: "G13b 需求挂载验收回执（acceptance_receipt）前须通过服务端盲测核验并登记归属本 SPEC 且未漂移的 16 位 acceptance_sha256"
+    lifecycle_protection: "offline_before_delete"
+  group: {lifecycle_protection: "offline_before_delete"}
+  theme:
+    transitions:
+      candidate: ["active", "archived", "offline"]
+      active: ["archived", "offline"]
+      archived: ["candidate", "offline"]
+      offline: ["candidate", "active", "retired"]
+  component:
+    transitions:
+      pending: ["in_review", "confirmed", "offline"]
+      in_review: ["confirmed", "revising", "offline"]
+      confirmed: ["revising", "offline"]
+      revising: ["in_review", "confirmed", "offline"]
+      offline: ["pending", "revising", "confirmed", "retired"]
+    lifecycle_protection: "offline_before_delete"
+  page:
+    transitions:
+      pending: ["in_review", "confirmed", "offline"]
+      in_review: ["confirmed", "revising", "offline"]
+      confirmed: ["revising", "offline"]
+      revising: ["in_review", "confirmed", "offline"]
+      offline: ["pending", "revising", "confirmed", "retired"]
+    lifecycle_protection: "offline_before_delete"
+  data_rule:
+    transitions:
+      pending: ["in_review", "confirmed", "offline"]
+      in_review: ["confirmed", "revising", "offline"]
+      confirmed: ["revising", "offline"]
+      revising: ["in_review", "confirmed", "offline"]
+      offline: ["pending", "revising", "confirmed", "retired"]
+    lifecycle_protection: "offline_before_delete"
+  prototype:
+    transitions:
+      pending: ["in_review", "confirmed", "offline"]
+      in_review: ["confirmed", "revising", "offline"]
+      confirmed: ["revising", "offline"]
+      revising: ["in_review", "confirmed", "offline"]
+      offline: ["pending", "revising", "confirmed", "retired"]
+    permanent_retirement: true
+  spec:
+    transition_guards:
+      "*->handed_off":
+        - expr: "old.status in [\"frozen\", \"handed_off\"] and len(card.dev_tasks) >= 1"
+          msg: "SPEC 进入 handed_off 已交接态前须已完成 G13 冻结并在 dev_tasks 登记关联协同工单（如 DLV-xxxx）"
+    invariants:
+      - {expr: "not matches(card.body, dicts.methodology.placeholder_regex) and len(card.body) >= 20", msg: "SPEC 规格包正文禁止空壳或残留‘待补充’占位文本"}
+      - {expr: "card.delivery_mode in dicts.methodology.delivery_modes", msg: "交付模式须在 dicts.methodology.delivery_modes 受控词表内"}
+      - expr: "card.delivery_mode != \"direct\" or matches(card.delivery_reason, dicts.methodology.direct_reason_regex)"
+        msg: "选择免画原型（direct）时，delivery_reason 须写明‘画不出来：原因’、‘用户明确不用画：原话’或‘形态契约直交：说明’"
+    permanent_retirement: true

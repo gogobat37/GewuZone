@@ -1,0 +1,101 @@
+schema: "gewu.blueprint/v1"
+layout:
+  system_dir: "S10-system"
+  cold_dir: "_inactive"
+  system_subdirs: ["assets", "decisions", "history/retired", "logs", "state", "tmp"]
+  snapshot_ignore_dirs: ["archives", "tmp"]
+  decision_archive: {subdir: "decisions", prefix: "DEC", doc_type: "decision"}
+  id_mode: "compact_hash"
+  scope_mode: "scoped_instance"
+  scope_id_mode: "yymm_time_hash"
+  scope_prefix: "DOM"
+  default_scope_status: "exploring"
+  strict_root_clean: false
+  scan_skip_dirs: ["domain_pkg", "trial_data", "M01-decision", "M02-workbench", "S10-system"]
+  scope_protection: {lock_files_glob: ["G04-releases/*/RELEASE-MANIFEST.json", "G04-releases/*/SPACE-RELEASE-MANIFEST.json"], lock_target_on_files: true}
+  zones:
+    00-index: {kind: "projection"}
+    M01-decision: {kind: "unmanaged", on_ingest: "keep"}
+    M02-workbench: {kind: "unmanaged", on_ingest: "keep"}
+    60-exports: {kind: "output"}
+  partitions:
+    discussion: "G01-discussion"
+    mof: "G02-mof"
+    sandbox: "G03-sandbox"
+    releases: "G04-releases"
+    publish: "G05-publish"
+objects:
+  discussion:
+    prefix: "DSC"
+    partition: "discussion"
+    addressing: "uid_ordered"
+    id_prefix_field: "category"
+    idempotency_ignore_fields: ["category"]
+    statuses: ["open", "converged", "offline", "retired"]
+    required: ["title", "category", "target_domain"]
+    optional: ["tags", "prior_active_status", "offline_note"]
+    enums: {category: ["domain", "schema", "tool", "gate", "architecture"]}
+  mof:
+    prefix: "MOF"
+    partition: "mof"
+    addressing: "uid_ordered"
+    statuses: ["draft", "linted", "certified", "released", "frozen", "offline", "retired"]
+    upstream_types: ["discussion"]
+    require_mermaid: true
+    path_wikilink_prefixes: ["G03-sandbox/", "G04-releases/"]
+    fingerprint_ignore_fields: ["zero_deadlock_rate", "param_fix_rate", "zero_path_leak_rate", "blind_review_rounds", "latest_release"]
+    required: ["title", "target_domain", "target_alias", "template_family", "upstream_ids"]
+    optional:
+      - "active_sandbox"
+      - "latest_release"
+      - "tools_selected"
+      - "hooks_selected"
+      - "zero_deadlock_rate"
+      - "param_fix_rate"
+      - "zero_path_leak_rate"
+      - "blind_review_rounds"
+      - "tags"
+      - "prior_active_status"
+      - "offline_note"
+    invariants:
+      - {expr: "card.status not in [\"certified\", \"released\", \"frozen\"] or card.zero_deadlock_rate == 100", msg: "试车认证通过要求流程零死锁率 = 100%"}
+      - {expr: "card.status not in [\"certified\", \"released\", \"frozen\"] or card.param_fix_rate < 10", msg: "试车认证通过要求 PARAM_FIX 触发率 < 10%"}
+      - {expr: "card.status not in [\"certified\", \"released\", \"frozen\"] or card.zero_path_leak_rate == 100", msg: "试车认证通过要求宿主机物理路径零泄露 = 100%"}
+      - {expr: "card.status not in [\"certified\", \"released\", \"frozen\"] or card.blind_review_rounds <= 2", msg: "试车认证通过要求聚焦盲审收敛轮次 <= 2"}
+review_policy: {enable_carried_pass: true, max_rounds_before_escalate: 3}
+gates:
+  - id: "G01"
+    name: "造域讨论与边界对齐（G01-discussion 轻门）"
+    required_objects: ["discussion"]
+    status_in: {discussion: ["open", "converged", "offline", "retired"]}
+    question_policy: "D->G04"
+  - id: "G02"
+    name: "契约分册草拟、工具选配与静态防膨胀核验（G02-mof 盲审）"
+    depends_on: ["G01"]
+    required_objects: ["discussion", "mof"]
+    status_in: {discussion: ["converged", "offline", "retired"], mof: ["linted", "certified", "released", "frozen", "offline", "retired"]}
+    question_policy: "D->G04"
+    rubric: "rubrics/g02-mof-draft.md"
+  - id: "G03"
+    name: "隔离沙盘装配与自动化量化试车认证（G03-sandbox 机器门）"
+    depends_on: ["G02"]
+    required_objects: ["mof"]
+    status_in: {mof: ["certified", "released", "frozen", "offline", "retired"]}
+    enforce_upstream_freshness: true
+    question_policy: "H"
+  - id: "G04"
+    name: "人类签批定版与固件指纹锁定（G04-releases 签批冻结）"
+    depends_on: ["G03"]
+    required_objects: ["mof"]
+    status_in: {mof: ["released", "frozen", "offline", "retired"]}
+    enforce_upstream_freshness: true
+    question_policy: "H"
+    human_signoff_required: true
+    freeze_on_signoff: true
+    rubric: "rubrics/g04-release-signoff.md"
+  - id: "G05"
+    name: "净室压缩包发布与上线验封（G05-publish 轻门）"
+    depends_on: ["G04"]
+    required_objects: ["mof"]
+    status_in: {mof: ["released", "frozen", "offline", "retired"]}
+    question_policy: "H"

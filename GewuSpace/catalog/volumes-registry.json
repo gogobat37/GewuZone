@@ -1,0 +1,46 @@
+{
+  "schema": "gewu.volumes-registry/v1",
+  "space_id": "sp-ws01-33dad7f5",
+  "volumes": [
+    {
+      "domain_id": "GewuAudit",
+      "cli_alias": "audit",
+      "volume_name": "GewuAudit-data",
+      "logical_uri": "vol://GewuAudit",
+      "scope_mode": "scoped_instance",
+      "status": "online"
+    },
+    {
+      "domain_id": "GewuForge",
+      "cli_alias": "forge",
+      "volume_name": "GewuForge-data",
+      "logical_uri": "vol://GewuForge",
+      "scope_mode": "scoped_instance",
+      "status": "online"
+    },
+    {
+      "domain_id": "GewuProduct",
+      "cli_alias": "product",
+      "volume_name": "GewuProduct-data",
+      "logical_uri": "vol://GewuProduct",
+      "scope_mode": "scoped_instance",
+      "status": "online"
+    },
+    {
+      "domain_id": "GewuResearch",
+      "cli_alias": "research",
+      "volume_name": "GewuResearch-data",
+      "logical_uri": "vol://GewuResearch",
+      "scope_mode": "scoped_instance",
+      "status": "online"
+    },
+    {
+      "domain_id": "GewuTicket",
+      "cli_alias": "ticket",
+      "volume_name": "GewuTicket-data",
+      "logical_uri": "vol://GewuTicket",
+      "scope_mode": "scoped_instance",
+      "status": "online"
+    }
+  ]
+}

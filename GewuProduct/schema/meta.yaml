@@ -1,0 +1,197 @@
+# gewu-compiled-from: blueprint.yaml | bp_sha16=75db9bebed93f8b4 | content_sha16=9eeae1c74ebb48cf
+strict_fields: true
+objects:
+  prd:
+    prefix: "PRD"
+    partition: "prd"
+    path_template: "G02-source/{id}-{slug}.md"
+    cold_path_template: "G02-source/_inactive/{id}-{slug}.md"
+    required: ["title"]
+    optional: ["source_kind", "source_name", "source_sha256", "source_url", "original_path", "brief_key", "request_key", "derived_from", "superseded_by", "asset_count", "slice_count", "figure_count", "decision_tickets", "tags", "prior_active_status", "offline_note"]
+    types: {asset_count: "int", slice_count: "int", figure_count: "int"}
+    subitem_index: {slot: "slices_dir", index_file: "index.json", items_key: "slices", id_key: "id", sha_key: "sha16", text_key: "text", title_key: "chapter", search_zone: "slices", target_stem_template: "{card_id}-{sub_id}"}
+    attachments:
+      origin_file:
+        path: "S10-system/archives/{id}-original-{source_name}"
+        kind: "file"
+        format: "raw"
+        allowed_exts: [".md", ".markdown", ".txt", ".docx", ".pptx", ".xlsx", ".csv", ".pdf", ".html", ".htm", ".rtf", ".json", ".yaml", ".yml", ".xml", ".png", ".jpg", ".jpeg", ".webp", ".svg", ".gif"]
+        sha_field: "source_sha256"
+        path_field: "original_path"
+        name_field: "source_name"
+        set_fields: {source_kind: "file"}
+        consume_source: true
+        ingest_attach: true
+      assets_dir: {path: "S10-system/assets/{id}-{slug}", kind: "dir", allowed_exts: [".png", ".jpg", ".jpeg", ".webp", ".svg", ".gif"], sanitize: "media", max_file_bytes: 2097152}
+      slices_dir: {path: "G03-slices/{id}", kind: "dir", allowed_exts: [".json", ".md"], sanitize: "utf8", json_index_file: "index.json"}
+      figures_dir: {path: "G04-figures/{id}", kind: "dir", allowed_exts: [".json", ".md"], sanitize: "utf8", json_index_file: "index.json", name_field: "asset", search_zone: "figures"}
+    enums: {source_kind: ["file", "url", "interactive"]}
+    statuses: ["active", "superseded", "offline", "retired"]
+  ref:
+    prefix: "REF"
+    role: "constraint"
+    partition: "ref"
+    path_template: "G02-source/{id}-{slug}.md"
+    cold_path_template: "G02-source/_inactive/{id}-{slug}.md"
+    required: ["title"]
+    optional: ["source_kind", "constraint_type", "constraint_scope", "source_name", "source_sha256", "source_url", "original_path", "request_key", "derived_from", "superseded_by", "asset_count", "slice_count", "figure_count", "decision_tickets", "tags", "prior_active_status", "offline_note"]
+    types: {asset_count: "int", slice_count: "int", figure_count: "int"}
+    subitem_index: {slot: "slices_dir", index_file: "index.json", items_key: "slices", id_key: "id", sha_key: "sha16", text_key: "text", title_key: "chapter", search_zone: "slices", target_stem_template: "{card_id}-{sub_id}"}
+    attachments:
+      origin_file:
+        path: "S10-system/archives/{id}-original-{source_name}"
+        kind: "file"
+        format: "raw"
+        allowed_exts: [".md", ".markdown", ".txt", ".docx", ".pptx", ".xlsx", ".csv", ".pdf", ".html", ".htm", ".rtf", ".json", ".yaml", ".yml", ".xml", ".png", ".jpg", ".jpeg", ".webp", ".svg", ".gif"]
+        sha_field: "source_sha256"
+        path_field: "original_path"
+        name_field: "source_name"
+        set_fields: {source_kind: "file"}
+        consume_source: true
+        ingest_attach: true
+      assets_dir: {path: "S10-system/assets/{id}-{slug}", kind: "dir", allowed_exts: [".png", ".jpg", ".jpeg", ".webp", ".svg", ".gif"], sanitize: "media", max_file_bytes: 2097152}
+      slices_dir: {path: "G03-slices/{id}", kind: "dir", allowed_exts: [".json", ".md"], sanitize: "utf8", json_index_file: "index.json"}
+      figures_dir: {path: "G04-figures/{id}", kind: "dir", allowed_exts: [".json", ".md"], sanitize: "utf8", json_index_file: "index.json", name_field: "asset", search_zone: "figures"}
+    statuses: ["active", "superseded", "offline", "retired"]
+  strategy:
+    prefix: "STG"
+    body_template: "# {title}\n\n> [!abstract] 一句话界定本策略解决的核心问题、适用范围与生效裁决结论。\n\n## 1. 背景缺口与策略结论\n\n分段说明原始信息基线、既有规范继承或差异取舍及生效策略结论（每段聚焦单一脉络，段末附切片双链）。\n\n## 2. 必守边界与坏实现防呆\n\n- 必守约束（must_hold）：逐条列出不可违背的权限、状态或业务不变量\n- 坏实现陷阱（reject_if）：逐条列出研发易犯的错误做法与拒绝口径\n- 数据规则派生：明确本批是否需独立拆出 DAT 数据与规则卡"
+    partition: "strategy"
+    upstream_types: ["prd", "ref"]
+    citation_field: "source_citations"
+    prefer_subitem_links: true
+    required: ["title", "upstream_ids"]
+    optional: ["source_citations", "strategy_kind", "route_status", "decision_tickets", "tags", "prior_active_status", "offline_note"]
+    enums: {strategy_kind: ["batch_strategy", "product_brief", "glossary", "card_rules", "feature_map", "route_map"], route_status: ["planning", "rolling", "converging", "locked", "revising"]}
+    statuses: ["pending", "in_review", "confirmed", "revising", "offline", "retired"]
+    settled_statuses: ["confirmed"]
+  scenario:
+    prefix: "SCN"
+    body_template: "# {title}\n\n> [!abstract] 一句话概括触发角色在何种业务前提下完成的操作闭环及达成结果。\n\n## 1. 角色与前置条件\n\n- 参与角色：主操作角色与协同方\n- 前置状态：进入场景前须满足的权限与数据状态\n\n## 2. 主路径与异常恢复\n\n1. 主路径步骤：按时序分步写清用户操作与系统响应（段末附切片双链）\n2. 异常与恢复：分条列出校验拦截、超时冲突或回退处理口径\n\n## 3. 可观察终态\n\n明确流程完成后的状态变更、页面反馈或下游触发动作。"
+    partition: "scenario"
+    upstream_types: ["prd", "strategy", "ref"]
+    citation_field: "source_citations"
+    prefer_subitem_links: true
+    require_mermaid: false
+    allow_mermaid_exempt: true
+    required: ["title", "upstream_ids"]
+    optional: ["source_citations", "actors", "steps", "verifies", "decision_tickets", "tags", "prior_active_status", "offline_note"]
+    statuses: ["pending", "in_review", "confirmed", "revising", "offline", "retired"]
+    settled_statuses: ["confirmed"]
+  requirement:
+    prefix: "REQ"
+    body_template: "# {title}\n\n> [!abstract] 一句话声明本需求交付的单一、可独立验收的产品能力承诺。\n\n## 1. 业务诉求与功能承诺\n\n以逻辑顺畅的短段落阐明需求背景、目标角色与核心交互或服务行为（段末附切片双链）。\n\n## 2. 业务规则与边界约束\n\n- 输入与准入校验：字段范围、角色权限与前置状态条件\n- 核心处理与流转：计算口径、状态跃迁、联动动作与幂等要求\n- 异常拒绝口径：越权、冲突或非法输入时的阻断提示与错误表现\n\n## 3. 验收判据（正反例）\n\n- 正向验收：满足前置条件执行标准操作时达成预期结果\n- 反向拦截：触发越权、超限或异常条件时系统拒绝并保持数据一致"
+    partition: "requirement"
+    upstream_types: ["prd", "strategy", "scenario", "ref"]
+    citation_field: "source_citations"
+    prefer_subitem_links: true
+    require_mermaid: false
+    allow_mermaid_exempt: true
+    required: ["title", "change_kind", "priority", "owner_group", "upstream_ids", "constraint_ids"]
+    allow_empty: ["constraint_ids"]
+    optional: ["source_citations", "decision", "decision_note", "skip_refs", "related_reqs", "ticket_id", "decision_tickets", "acceptance_sha256", "tags", "prior_active_status", "offline_note"]
+    attachments: {acceptance_receipt: {path: "S10-system/state/acceptance/{id}-receipt.json", kind: "file", format: "json", allowed_exts: [".json"], sha_field: "acceptance_sha256", allow_on_frozen: true}}
+    types: {skip_refs: "list[str]"}
+    enums: {change_kind: ["new", "modify", "deprecate"], priority: ["P0", "P1", "P2"], decision: ["pending", "accepted", "deferred", "declined"]}
+    statuses: ["pending", "in_review", "confirmed", "revising", "offline", "retired"]
+    settled_statuses: ["confirmed"]
+  group:
+    prefix: "GRP"
+    body_template: "# {title}\n\n> [!abstract] 一句话定义本业务模块的职责边界、服务角色与核心能力范围。\n\n## 1. 模块职责与边界划分\n\n- 核心职责：分条说明本模块承载的业务能力闭环\n- 相邻边界：明确与上下游模块的职责切分，避免跨模块耦合\n\n## 2. 页面与数据要素协作\n\n概述模块下辖的核心页面路由、共享组件与核心数据实体关系。"
+    partition: "group"
+    upstream_types: ["scenario"]
+    required: ["title"]
+    optional: ["owner", "upstream_ids", "prototype_entry", "tags", "prior_active_status", "offline_note"]
+    statuses: ["active", "offline", "retired"]
+  theme:
+    prefix: "THM"
+    partition: "theme"
+    upstream_types: ["strategy", "ref"]
+    artifact_paths: ["G09-components/{id}"]
+    attachments:
+      design_md: {path: "G09-components/{id}/DESIGN.md", kind: "file", format: "markdown", allowed_exts: [".md"]}
+      preview_html: {path: "G09-components/{id}/preview.html", kind: "file", format: "text", allowed_exts: [".html"]}
+      tokens_css: {path: "G09-components/{id}/tokens.css", kind: "file", format: "text", allowed_exts: [".css"], path_field: "tokens_file", sha_field: "tokens_sha256"}
+      tokens_json: {path: "G09-components/{id}/tokens.json", kind: "file", format: "json", allowed_exts: [".json"]}
+    required: ["title", "style_family"]
+    optional: ["design_source", "tokens_file", "tokens_sha256", "components_css", "preview_file", "upstream_ids", "constraint_ids", "tags", "prior_active_status", "offline_note"]
+    enums: {style_family: ["wireframe_standard", "enterprise_light", "enterprise_dark", "compact_minimal", "flat_vector_clean", "avant_garde_light", "avant_garde_dark", "enterprise_clean", "gov_standard", "modern_minimal", "dark_ops", "custom_brand"]}
+    statuses: ["candidate", "active", "archived", "offline", "retired"]
+    settled_statuses: ["active"]
+  component:
+    prefix: "CMP"
+    partition: "component"
+    upstream_types: ["theme", "strategy", "requirement", "ref"]
+    required: ["title", "component_kind"]
+    optional: ["upstream_ids", "constraint_ids", "tags", "prior_active_status", "offline_note"]
+    enums: {component_kind: ["toolbar", "data_table", "form_overlay", "confirm_dialog", "status_feedback", "filter_tabs", "button", "field", "filter", "pagination", "text", "widget"]}
+    statuses: ["pending", "in_review", "confirmed", "revising", "frozen", "offline", "retired"]
+    settled_statuses: ["confirmed", "frozen"]
+  page:
+    prefix: "PG"
+    partition: "page"
+    upstream_types: ["requirement", "scenario", "group", "component", "data_rule", "ref"]
+    unique_anchors: true
+    body_template: "# {title}\n\n## 1. 页面布局、首屏状态与交互规则\n\n撰写核心锚点（anchors）、空态/加载态/校验失败保留输入态与业务溯源双链。\n\n## 2. 工程非功能边界核对表（不适用项须写 N/A：原因）\n\n| 工程维度 | 生效契约与判定口径 |\n| :--- | :--- |\n| 权限与数据隔离 | 页面准入角色（roles）、按钮动作级权限点、行级租户/组织过滤 |\n| 并发、幂等与容错 | 防重复提交控制、失败重试提示与降级兜底 |\n| 性能与埋点可观测 | 首屏/查询响应目标、关键交互埋点事件名与属性 |"
+    required: ["title", "owner_group", "upstream_ids", "anchors"]
+    optional: ["surface_kind", "route_path", "roles", "uses_components", "uses_data", "template_ref", "variant", "slots", "layout_exceptions", "decision_tickets", "constraint_ids", "tags", "prior_active_status", "offline_note"]
+    enums: {surface_kind: ["page", "screen", "window", "endpoint", "command", "agent_surface"]}
+    statuses: ["pending", "in_review", "confirmed", "revising", "frozen", "offline", "retired"]
+    settled_statuses: ["confirmed", "frozen"]
+  data_rule:
+    prefix: "DAT"
+    partition: "data_rule"
+    upstream_types: ["requirement", "scenario", "ref"]
+    artifact_paths: ["S10-system/fixtures/{id}"]
+    body_template: "# {title}\n\n> [!abstract] 一句话说明本数据实体或规则契约的核心职责、读写边界与一致性目标。\n\n## 1. 数据结构、状态守卫与接口契约\n\n分表或分条清晰声明核心字段（字段名、类型、必填/唯一性、业务口径）、状态守卫及入参/出参结构（段末附溯源双链）。\n\n## 2. 工程非功能边界（幂等、迁移与错误码，不适用写 N/A：原因）\n\n- 权限与行级隔离：鉴权边界与多租户过滤条件\n- 并发、幂等与事务：防重键（Idempotency Key）、乐观锁/状态条件更新与补偿策略\n- 存量迁移与回滚：历史数据兼容迁移脚本要求及开关回滚预案\n\n## 3. 正向与拒绝反例核对表\n\n| 用例编号 | 输入与前置条件 | 预期响应或错误码（含拒绝反例） |\n| :--- | :--- |\n| C-01 | 标准合法输入 | 处理成功并返回标准结构 |\n| C-02 | 越权、非法参数或状态冲突 | 拒绝执行并返回明确错误码 |"
+    attachments:
+      contract_schema: {path: "S10-system/fixtures/{id}/schema.json", kind: "file", format: "json", allowed_exts: [".json"], sha_field: "contract_schema_sha256"}
+      dev_fixture: {path: "S10-system/fixtures/{id}/development.json", kind: "file", format: "json", allowed_exts: [".json"], sha_field: "fixture_revision"}
+      acc_fixture: {path: "S10-system/fixtures/{id}/acceptance.json", kind: "file", format: "json", allowed_exts: [".json"], hidden_from_export: true}
+    required: ["title", "upstream_ids"]
+    optional: ["data_kind", "owner_group", "fixture_revision", "contract_schema_sha256", "derived_from", "decision_tickets", "constraint_ids", "tags", "prior_active_status", "offline_note"]
+    enums: {data_kind: ["entity", "rule", "contract", "state_machine", "metric"]}
+    statuses: ["pending", "in_review", "confirmed", "revising", "frozen", "offline", "retired"]
+    settled_statuses: ["confirmed", "frozen"]
+  prototype:
+    prefix: "PT"
+    body_template: "# {title}\n\n> [!abstract] 一句话说明本交互原型覆盖的规格包、生效视觉主题与双视口实测闭环。\n\n## 1. 页面锚点与视觉基线\n\n- 规格与主题基线：说明绑定的 SPEC、生效 THM 主题及 1440x900 / 1280x600 双视口布局策略\n- 路由与锚点清单：分条列出已覆盖的页面视图与核心交互锚点\n\n## 2. 多态交互剧本实测说明\n\n按理想主路径、空态/加载态、校验失败保留输入态及二次确认弹窗分条说明交互表现。"
+    partition: "prototype"
+    upstream_types: ["spec", "page", "theme"]
+    artifact_paths: ["{entry_html}", "{entry_html_dir}/scenarios.json"]
+    attachments: {entry_html: {path: "G12-prototype/{id}/prototype.html", kind: "file", format: "text", allowed_exts: [".html"], sha_field: "latest_revision"}, scenarios: {path: "G12-prototype/{id}/scenarios.json", kind: "file", format: "json", allowed_exts: [".json"]}}
+    required: ["title", "upstream_ids"]
+    optional: ["owner_group", "entry_html", "latest_revision", "current_promoted", "derived_from", "tags", "prior_active_status", "offline_note"]
+    statuses: ["pending", "in_review", "confirmed", "revising", "frozen", "offline", "retired"]
+    settled_statuses: ["confirmed", "frozen"]
+  spec:
+    prefix: "SPEC"
+    role: "package"
+    partition: "spec"
+    body_template: "# {title}\n\n> [!abstract] 一句话界定本交付包的核心业务闭环、交付模式与上线边界。\n\n## 1. 交付范围与不做边界\n\n- 本批交付闭环：按业务主线分条写清本期交付能力（严禁手写将来时态或动态成员列表）\n- 明确不做边界：分条写清本期排除或延后的相邻能力与边界前提\n\n## 2. 工程非功能与上线交接核对单（不适用项须写 N/A：原因）\n\n| 核对维度 | 规格口径与上线预案 |\n| :--- | :--- |\n| 权限与数据隔离 | 页面/接口准入角色、动作级权限点与多租户数据隔离 |\n| 并发、幂等与事务 | 核心写操作幂等键、并发冲突控制与超时补偿 |\n| 性能、埋点与可观测 | 核心查询/接口响应目标、数据量级预估与关键业务埋点 |\n| 灰度开关、迁移与回滚 | Feature Flag 控制粒度、存量数据迁移要求与一键回滚预案 |"
+    package_policy: {member_fields: ["member_ids", "requirement_ids"], freeze_rules: [{types: ["page", "data_rule", "prototype", "theme", "component"], lock: true}]}
+    required: ["title", "owner_group", "delivery_mode", "delivery_reason", "member_ids"]
+    optional:
+      - "archetype"
+      - "requirement_ids"
+      - "theme_id"
+      - "direct_challenge_by"
+      - "direct_challenge_status"
+      - "direct_challenge_sha256"
+      - "direct_challenge_rounds"
+      - "direct_challenge_note"
+      - "no_dat_reason"
+      - "blueprint_approved_by"
+      - "feature_paths_sha256"
+      - "prototype_revision"
+      - "baseline_pack"
+      - "design_commit"
+      - "dev_tasks"
+      - "change_ticket"
+      - "decision_tickets"
+      - "tags"
+      - "prior_active_status"
+      - "offline_note"
+    enums: {delivery_mode: ["prototype", "direct"], archetype: ["web_app", "mobile_app", "desktop_app", "api_service", "cli_sdk", "data_pipeline", "ai_agent"], direct_challenge_status: ["pending", "pass", "revise", "escalate"]}
+    statuses: ["framing", "blueprint_approved", "drafting", "verifying", "in_review", "revising", "approved", "frozen", "handed_off", "offline", "retired"]
+    settled_statuses: ["blueprint_approved", "approved", "frozen", "handed_off"]

@@ -1,0 +1,39 @@
+# gewu-compiled-from: blueprint.yaml | bp_sha16=921639b82769f992 | content_sha16=595d9a1ec2682977
+enable_carried_pass: true
+max_rounds_before_escalate: 3
+gates:
+  - id: "G01"
+    name: "造域讨论与边界对齐（G01-discussion 轻门）"
+    required_objects: ["discussion"]
+    status_in: {discussion: ["open", "converged", "offline", "retired"]}
+    question_policy: "D->G04"
+  - id: "G02"
+    name: "契约分册草拟、工具选配与静态防膨胀核验（G02-mof 盲审）"
+    depends_on: ["G01"]
+    required_objects: ["discussion", "mof"]
+    status_in: {discussion: ["converged", "offline", "retired"], mof: ["linted", "certified", "released", "frozen", "offline", "retired"]}
+    question_policy: "D->G04"
+    rubric: "rubrics/g02-mof-draft.md"
+  - id: "G03"
+    name: "隔离沙盘装配与自动化量化试车认证（G03-sandbox 机器门）"
+    depends_on: ["G02"]
+    required_objects: ["mof"]
+    status_in: {mof: ["certified", "released", "frozen", "offline", "retired"]}
+    enforce_upstream_freshness: true
+    question_policy: "H"
+  - id: "G04"
+    name: "人类签批定版与固件指纹锁定（G04-releases 签批冻结）"
+    depends_on: ["G03"]
+    required_objects: ["mof"]
+    status_in: {mof: ["released", "frozen", "offline", "retired"]}
+    enforce_upstream_freshness: true
+    question_policy: "H"
+    human_signoff_required: true
+    freeze_on_signoff: true
+    rubric: "rubrics/g04-release-signoff.md"
+  - id: "G05"
+    name: "净室压缩包发布与上线验封（G05-publish 轻门）"
+    depends_on: ["G04"]
+    required_objects: ["mof"]
+    status_in: {mof: ["released", "frozen", "offline", "retired"]}
+    question_policy: "H"

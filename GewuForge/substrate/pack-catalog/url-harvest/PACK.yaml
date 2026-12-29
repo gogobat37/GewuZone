@@ -1,0 +1,7 @@
+pack_id: "url-harvest"
+version: "1.0.0"
+io_mode: "workbench_transform"
+python_packages: []
+entrypoints:
+  harvest: "scripts/web_harvest.py"
+  helper: "scripts/url_helper.py"

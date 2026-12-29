@@ -1,0 +1,6 @@
+pack_id: "graph-search"
+version: "1.0.0"
+io_mode: "read_only"
+python_packages: []
+entrypoints:
+  search: "scripts/graph_search.py"

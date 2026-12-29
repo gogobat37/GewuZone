@@ -1,0 +1,62 @@
+enable_carried_pass: true
+max_rounds_before_escalate: 3
+forbid_self_review: false
+allow_degraded_self_review: true
+
+gates:
+  - id: "G1"
+    name: "来源与配图图解完整性核验"
+    required_objects: [prd]
+    question_policy: "D->G5"
+    rubric: "rubrics/g1-intake.md"
+
+  - id: "G4"
+    name: "业务场景还原与确认"
+    depends_on: ["G1"]
+    required_objects: [scenario]
+    status_in:
+      scenario: [confirmed, offline, retired]
+    enforce_upstream_freshness: true
+    question_policy: "D->G5"
+    rubric: "rubrics/g4-scenarios.md"
+
+  - id: "G5"
+    name: "需求评审与产品疑问清零"
+    depends_on: ["G4"]
+    required_objects: [requirement]
+    status_in:
+      requirement: [accepted, deferred, declined, designed, completed, offline, retired]
+    covered_by:
+      - every: "scenario[status=confirmed]"
+        by: "requirement[status=accepted|designed|completed]"
+    enforce_upstream_freshness: true
+    question_policy: "H"
+    human_signoff_required: true
+    rubric: "rubrics/g5-requirements.md"
+
+  - id: "G7"
+    name: "规格骨架与原型或直交模式核验"
+    gate_scope: "package"
+    depends_on: ["G5"]
+    target_types: [page, data_rule, prototype]
+    enforce_upstream_freshness: true
+    question_policy: "H"
+    conditional_checks:
+      - when: 'pkg.delivery_mode == "prototype"'
+        required_objects: [page, prototype]
+        hooks: ["hooks/check_proto_dom.py"]
+        rubric: "rubrics/g7-prototype-verify.md"
+      - when: 'pkg.delivery_mode == "direct"'
+        required_objects: [data_rule]
+        rubric: "rubrics/g7-direct-challenge.md"
+
+  - id: "G8"
+    name: "同版审批冻结与研发交接出包"
+    gate_scope: "package"
+    depends_on: ["G7"]
+    inherit_pass_from: ["G5", "G7"]
+    enforce_upstream_freshness: true
+    question_policy: "H"
+    human_signoff_required: true
+    freeze_on_signoff: true
+    rubric: "rubrics/g8-freeze-handoff.md"

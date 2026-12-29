@@ -1,0 +1,41 @@
+autonomy_level: "A1"
+enable_carried_pass: true
+max_rounds_before_escalate: 3
+forbid_self_review: false
+allow_degraded_self_review: true
+
+gates:
+  - id: "G1"
+    name: "合同原件与法规约束核验"
+    required_objects: [contract_doc]
+    question_policy: "D->G2"
+    rubric: "rubrics/g1-contract-intake.md"
+
+  - id: "G2"
+    name: "风险条款识别与合规疑问清零"
+    depends_on: ["G1"]
+    required_objects: [risk_clause]
+    status_in:
+      risk_clause: [confirmed, mitigated, declined, offline, retired]
+    covered_by:
+      - every: "contract_doc"
+        by: "risk_clause[status=confirmed|mitigated]"
+    enforce_upstream_freshness: true
+    question_policy: "D->G3"
+    rubric: "rubrics/g2-risk-clauses.md"
+
+  - id: "G3"
+    name: "法务审查意见书签批与基线冻结"
+    gate_scope: "package"
+    depends_on: ["G2"]
+    required_objects: [review_opinion]
+    enforce_upstream_freshness: true
+    question_policy: "H"
+    human_signoff_required: true
+    freeze_on_signoff: true
+    asserts:
+      - expr: "len(pkg.all_members) >= 1"
+        msg: "法务审查意见书（OPN）至少须纳入 1 张活跃成员卡片"
+      - expr: 'any(m.object_type == "risk_clause" and m.status in ["confirmed", "mitigated"] for m in pkg.all_members)'
+        msg: "法务审查意见书（OPN）至少须纳入 1 条已核实或已缓释的风险条款（RSK），禁止仅以合同原件或法规卡替代过门"
+    rubric: "rubrics/g3-opinion-freeze.md"

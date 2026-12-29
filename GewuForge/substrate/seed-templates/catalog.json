@@ -1,0 +1,36 @@
+{
+  "templates": {
+    "general-stage-gate": {
+      "title": "通用企业 SOP 阶段门禁域模板",
+      "default_scope_prefix": "CASE",
+      "default_tools": [],
+      "default_hooks": [],
+      "default_skills": []
+    },
+    "contract-review": {
+      "title": "法务合同审查与风险交接域模板",
+      "default_scope_prefix": "CASE",
+      "default_tools": [],
+      "default_hooks": [],
+      "default_skills": []
+    },
+    "product-design": {
+      "title": "产品需求、页面规格与原型冻结交接域模板",
+      "default_scope_prefix": "PROD",
+      "default_tools": [],
+      "default_hooks": [
+        "check_proto_dom.py"
+      ],
+      "default_skills": []
+    },
+    "ticket-collab": {
+      "title": "多主体协同与系统变更工单域模板",
+      "default_scope_prefix": "WS",
+      "default_tools": [],
+      "default_hooks": [
+        "check_ticket_vol.py"
+      ],
+      "default_skills": []
+    }
+  }
+}

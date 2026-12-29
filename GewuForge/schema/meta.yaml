@@ -1,0 +1,40 @@
+# gewu-compiled-from: blueprint.yaml | bp_sha16=921639b82769f992 | content_sha16=566f8a4e9395dcc6
+strict_fields: true
+objects:
+  discussion:
+    prefix: "DSC"
+    partition: "discussion"
+    addressing: "uid_ordered"
+    id_prefix_field: "category"
+    idempotency_ignore_fields: ["category"]
+    statuses: ["open", "converged", "offline", "retired"]
+    required: ["title", "category", "target_domain"]
+    optional: ["tags", "prior_active_status", "offline_note"]
+    enums: {category: ["domain", "schema", "tool", "gate", "architecture"]}
+  mof:
+    prefix: "MOF"
+    partition: "mof"
+    addressing: "uid_ordered"
+    statuses: ["draft", "linted", "certified", "released", "frozen", "offline", "retired"]
+    upstream_types: ["discussion"]
+    require_mermaid: true
+    path_wikilink_prefixes: ["G03-sandbox/", "G04-releases/"]
+    fingerprint_ignore_fields: ["zero_deadlock_rate", "param_fix_rate", "zero_path_leak_rate", "blind_review_rounds", "latest_release"]
+    required: ["title", "target_domain", "target_alias", "template_family", "upstream_ids"]
+    optional:
+      - "active_sandbox"
+      - "latest_release"
+      - "tools_selected"
+      - "hooks_selected"
+      - "zero_deadlock_rate"
+      - "param_fix_rate"
+      - "zero_path_leak_rate"
+      - "blind_review_rounds"
+      - "tags"
+      - "prior_active_status"
+      - "offline_note"
+    invariants:
+      - {expr: "card.status not in [\"certified\", \"released\", \"frozen\"] or card.zero_deadlock_rate == 100", msg: "试车认证通过要求流程零死锁率 = 100%"}
+      - {expr: "card.status not in [\"certified\", \"released\", \"frozen\"] or card.param_fix_rate < 10", msg: "试车认证通过要求 PARAM_FIX 触发率 < 10%"}
+      - {expr: "card.status not in [\"certified\", \"released\", \"frozen\"] or card.zero_path_leak_rate == 100", msg: "试车认证通过要求宿主机物理路径零泄露 = 100%"}
+      - {expr: "card.status not in [\"certified\", \"released\", \"frozen\"] or card.blind_review_rounds <= 2", msg: "试车认证通过要求聚焦盲审收敛轮次 <= 2"}

@@ -1,0 +1,76 @@
+# gewu-compiled-from: blueprint.yaml | bp_sha16=473652fb6366daaa | content_sha16=a76f1a8780ef2e75
+bases:
+  - file: "02-工单总调度台.base"
+    sync_to_sibling_volumes: [{volume_suffix: "GewuProduct-data", report_key: "paired_product_synced", projection_dir: "00-index", system_dir: "90-system"}]
+    spec:
+      filters:
+        and:
+          - "scope == \"{scope}\""
+          - or:
+              - "category == \"SYS\""
+              - "category == \"MSG\""
+              - "category == \"DEC\""
+              - "category == \"PROC\""
+              - "category == \"DLV\""
+              - "object_type == \"sys_ticket\""
+              - "object_type == \"msg_ticket\""
+              - "object_type == \"dec_ticket\""
+              - "object_type == \"proc_ticket\""
+              - "object_type == \"dlv_ticket\""
+          - "file.ext == \"md\""
+          - "status != \"retired\""
+      formulas:
+        "票种": "if(category, category, if(object_type == \"sys_ticket\", \"SYS\", if(object_type == \"msg_ticket\", \"MSG\", if(object_type == \"dec_ticket\", \"DEC\", if(object_type == \"proc_ticket\", \"PROC\", if(object_type == \"dlv_ticket\", \"DLV\", object_type))))))"
+        "任务状态": "if(status == \"archived\", \"已归档\", if(status == \"cancelled\", \"已取消\", if(status == \"frozen\", \"已冻结\", if(status == \"done\", \"已完成\", if(status == \"paused\", \"已暂停\", if(status == \"returned\", \"已退回\", if(status == \"in_review\", \"待审阅\", if(status == \"in_progress\", \"进行中\", if(status == \"open\", \"待认领\", status)))))))))"
+        "工单": "link(file.path, title)"
+      properties:
+        note.category: {displayName: "票种"}
+        note.picked_by: {displayName: "办理人"}
+        note.pre_review_status: {displayName: "前置审阅"}
+        note.post_review_status: {displayName: "完工审阅"}
+        note.updated_at: {displayName: "更新时间"}
+      views:
+        - type: "table"
+          name: "按票种"
+          groupBy: {property: "formula.票种", direction: "ASC"}
+          order: ["formula.工单", "formula.票种", "formula.任务状态", "note.picked_by", "note.pre_review_status", "note.post_review_status", "note.updated_at"]
+        - type: "table"
+          name: "按任务状态"
+          groupBy: {property: "formula.任务状态", direction: "ASC"}
+          order: ["formula.工单", "formula.票种", "note.picked_by", "note.pre_review_status", "note.post_review_status", "note.updated_at"]
+        - {type: "cards", name: "卡片视图", groupBy: {property: "formula.票种", direction: "ASC"}, order: ["formula.工单", "formula.任务状态", "note.picked_by"]}
+root_index:
+  file: "INDEX.md"
+  title: "格物工单协同台账（{scope}）"
+  exclude_buckets: ["archive"]
+  exclude_statuses: ["archived", "retired"]
+  sections:
+    - heading: "待人类决策"
+      columns: ["单号", "分类", "门禁", "提交方", "标题", "更新时间"]
+      rows:
+        - when: "bucket == \"active\" and (card.status == \"in_review\" or card.pre_review_status == \"pending\" or card.need_human)"
+          cells: ["{wikilink}", "{category|id_prefix}", "{review_gate|PRE}", "{updated_by|-}", "{title}", "{updated_at}"]
+        - when: "bucket == \"closed\" and card.post_review_status == \"pending_review\""
+          cells: ["{wikilink}", "{category|id_prefix}", "POST", "{picked_by|updated_by|-}", "{title}", "{updated_at}"]
+    - heading: "已退回待返修"
+      columns: ["单号", "分类", "退回目标", "轮次", "退回原因", "标题", "更新时间"]
+      rows:
+        - when: "not matched and bucket == \"active\" and card.status == \"returned\""
+          cells: ["{wikilink}", "{category|id_prefix}", "{return_to|-}", "{return_count|1}", "{return_reason:80}", "{title}", "{updated_at}"]
+        - when: "bucket == \"closed\" and card.post_review_status == \"changes_requested\""
+          cells: ["{wikilink}", "{category|id_prefix}", "{picked_by|created_by|-}", "post", "完工审阅待返修（changes_requested）", "{title}", "{updated_at}"]
+    - heading: "在途工单"
+      columns: ["单号", "分类", "主状态", "审阅状态", "接手方", "标题", "更新时间"]
+      rows:
+        - when: "not matched and bucket == \"active\""
+          cells: ["{wikilink}", "{category|id_prefix}", "{status}", "pre:{pre_review_status|not_required}", "{picked_by|-}", "{title}", "{updated_at}"]
+    - heading: "暂停工单"
+      columns: ["单号", "分类", "暂停原因", "恢复条件", "更新时间"]
+      rows:
+        - when: "not matched and (bucket == \"paused\" or card.status == \"paused\")"
+          cells: ["{wikilink}", "{category|id_prefix}", "{pause_reason}", "{resume_when}", "{updated_at}"]
+    - heading: "近期结单"
+      columns: ["单号", "分类", "终态", "完工审阅", "结单时间", "标题"]
+      rows:
+        - when: "bucket == \"closed\""
+          cells: ["{wikilink}", "{category|id_prefix}", "{status}", "{post_review_status|not_required}", "{closed_at|updated_at}", "{title}"]

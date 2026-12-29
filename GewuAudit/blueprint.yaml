@@ -1,0 +1,86 @@
+schema: "gewu.blueprint/v1"
+layout:
+  system_dir: "S10-system"
+  cold_dir: "_inactive"
+  system_subdirs: ["assets", "decisions", "history/retired", "logs", "state", "tmp"]
+  snapshot_ignore_dirs: ["archives", "tmp"]
+  decision_archive: {subdir: "decisions", prefix: "DEC", doc_type: "decision"}
+  id_mode: "compact_hash"
+  scope_mode: "scoped_instance"
+  scope_id_mode: "yymm_time_hash"
+  scope_prefix: "AUD"
+  strict_root_clean: false
+  scan_skip_dirs: ["M01-decision", "M02-workbench", "S10-system"]
+  scope_protection: {protected_positive_int_fields: ["unresolved_p0"]}
+  zones:
+    00-index: {kind: "projection"}
+    M01-decision: {kind: "unmanaged", on_ingest: "keep"}
+    M02-workbench: {kind: "unmanaged", on_ingest: "keep"}
+    60-exports: {kind: "output"}
+  partitions:
+    finding: "G01-findings"
+    report: "G02-reports"
+objects:
+  finding:
+    prefix: "FND"
+    partition: "finding"
+    statuses: ["open", "ticketed", "fixed", "waived"]
+    required: ["severity", "category", "code", "target_domain"]
+    optional: ["target_path", "remediation", "ticket_id", "audit_profile"]
+    enums: {severity: ["P0", "P1", "P2", "INFO"]}
+    defaults: {severity: "P1", category: "space_compliance", code: "AUD_CUSTOM", target_domain: "GewuSpace"}
+  report:
+    prefix: "RPT"
+    partition: "report"
+    role: "package"
+    statuses: ["open", "remediating", "verified", "closed"]
+    required: ["audit_profile", "target_scope", "risk_level"]
+    optional: ["score", "p0_count", "p1_count", "p2_count", "report_json_sha16", "remediation_sha16"]
+    upstream_types: ["finding"]
+    package_policy: {member_fields: ["member_ids"], freeze_rules: [{types: ["finding"], lock: true}]}
+    enums: {risk_level: ["clean", "medium", "high", "critical"]}
+    types: {score: "int", p0_count: "int", p1_count: "int", p2_count: "int"}
+    defaults: {audit_profile: "space-compliance", target_scope: "all", risk_level: "clean", score: 100, p0_count: 0, p1_count: 0, p2_count: 0}
+    attachments:
+      report_json: {path: "G02-reports/audit-report.json", kind: "file", format: "json", allowed_exts: [".json"], sha_field: "report_json_sha16"}
+      remediation_md: {path: "G02-reports/remediation.md", kind: "file", format: "markdown", allowed_exts: [".md"], sha_field: "remediation_sha16"}
+review_policy:
+  default_authority: "interactive"
+  enable_carried_pass: true
+  max_rounds_before_escalate: 3
+  forbid_self_review: false
+  require_verdict_note: true
+gates:
+  - id: "G01"
+    name: "审计采集与报告归档（G01 轻门）"
+    required_objects: ["report"]
+    status_in: {report: ["open", "remediating", "verified", "closed"]}
+    question_policy: "D->G02"
+    asserts: [{rule: "gate_g01"}]
+  - id: "G02"
+    name: "高危整改复核与结项冻结（G02 签批）"
+    depends_on: ["G01"]
+    required_objects: ["report"]
+    target_types: ["report", "finding"]
+    status_in: {report: ["verified", "closed"], finding: ["fixed", "waived"]}
+    question_policy: "H"
+    human_signoff_required: true
+    freeze_on_signoff: true
+    rubric: "rubrics/g02-audit-close.md"
+    asserts: [{rule: "gate_g02"}]
+starlark: |-
+  """GewuAudit starlark_lite 审计门禁纯函数规则集。"""
+
+
+  def gate_g01(cards):
+      check(len(cards.report) >= 1, "G01 至少需要 1 份 RPT 审计报告卡片")
+      for r in cards.report:
+          check(r.score >= 0 and r.score <= 100, "G01 审计评分须在 0..100 范围内：" + r.id, blame=[r.id])
+
+
+  def gate_g02(cards):
+      check(len(cards.report) >= 1, "G02 缺少 RPT 审计报告卡片")
+      for f in cards.finding:
+          check(f.status in ("fixed", "waived"), "G02 存在未关闭或未豁免的审计发现：" + f.id, blame=[f.id])
+      for r in cards.report:
+          check(r.status in ("verified", "closed"), "G02 审计报告尚未复测结项：" + r.id, blame=[r.id])

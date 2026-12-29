@@ -1,0 +1,1730 @@
+#!/usr/bin/env python3
+"""Unified CLI gateway (`./gewu <domain|space|pkg|volumes|mcp|web> ...`) for GewuSpace & generated Domains.
+
+Minimal TCB dispatcher (Python 3.9+ stdlib only):
+- Discovers v3/v2 domains via `<Domain>/DOMAIN.md` + `runtime/kernel/cli.py` (with v1 `domain.yaml` & `cli-manifest.json` fallback).
+- Supports unified `GewuSpace/` (`space`, `pkg`, `volumes`, `mcp`, `web`, `whoami`, `checkin`, `identity-mode`, `admin`, `acl`).
+- Refuses ambiguous aliases (`E_AMBIGUOUS_DOMAIN_ALIAS`, exit 2) and sanitizes injection environment variables.
+- Dispatches strictly via `shell=False` and `python3 -I` (or verified in-process sealed kernel).
+"""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+import hashlib, hmac, importlib.machinery, importlib.util, json, os, re, socket, stat, subprocess, sys, tempfile, time
+from pathlib import Path, PurePosixPath, PureWindowsPath
+from typing import Any, Dict, List, Optional, Set, Tuple
+
+if str(os.environ.get("GEWU_MOUNT_MODE") or "").strip().lower() == "ro" or str(os.environ.get("GEWU_WORKSPACE_RO") or "").strip() == "1":
+    sys.dont_write_bytecode = True
+    sys.pycache_prefix = None
+
+if os.name == "nt":
+    for _sname in ("stdout", "stderr"):
+        _st = getattr(sys, _sname, None)
+        if _st is not None and hasattr(_st, "reconfigure"):
+            try:
+                if (getattr(_st, "encoding", "") or "").lower().replace("_", "-") != "utf-8":
+                    _st.reconfigure(encoding="utf-8", errors="replace")
+            except Exception:  # noqa: BLE001
+                pass
+
+_MOD_CACHE: Dict[str, Any] = {}
+_FILE_ATTR_REPARSE = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
+_STRIP_ENV_EXACT = frozenset({
+    "PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP", "PYTHONUSERBASE", "PYTHONINSPECT", "PYTHONWARNINGS",
+    "LD_PRELOAD", "LD_LIBRARY_PATH", "GEWU_CARTRIDGE_PATH", "GEWU_ADMIN_DISPATCH_NONCE", "GEWU_VOLUME_MAP",
+    "GEWU_ACTOR_ROLE", "GEWU_LINEAGE_HAS_WRITER",
+})
+_NON_SHADOWABLE_ALIASES = frozenset({
+    "forge", "audit", "space", "pkg", "pack", "peer", "volumes", "whoami", "checkin", "admin", "acl", "identity-mode",
+    "mcp", "web", "list-domains", "peer-call", "status", "put", "query", "search", "trash", "gate",
+    "ops", "capabilities", "describe", "tool", "compile", "check", "migrate", "benchmark", "help",
+})
+_SKIP_SCAN_DIRS = frozenset({
+    "GewuSpace", "GewuWeb", "GewuTrack", "wstools", "ObPack", "volumes", "packages", "packs",
+    "vendor", "instances", "build", "dist", "logs", "backups", "deploy",
+})
+_ABS_UNIX_RE = re.compile(r"(?<![A-Za-z0-9_.-])/(?:Users|home|root|private|var|tmp|opt|etc|Volumes|mnt|data|srv|usr|Library)/[^\s\"'<>|，。；：、）】》」』]+")
+_ABS_WIN_RE = re.compile(r"(?<![A-Za-z0-9_])(?:[A-Za-z]:(?:\\|/(?!/))|\\\\[^\\/\s]+\\)[^\s\"'<>|，。；：、）】》」』]+")
+_MAX_IPC_RESP_BYTES = 8 * 1024 * 1024
+
+
+def _is_reparse_or_symlink(path: Path) -> bool:
+    if path.is_symlink():
+        return True
+    if os.name == "nt":
+        isj = getattr(os.path, "isjunction", None)
+        if callable(isj):
+            try:
+                if isj(path):
+                    return True
+            except OSError:
+                pass
+        try:
+            if bool(getattr(os.lstat(path), "st_file_attributes", 0) & _FILE_ATTR_REPARSE):
+                return True
+        except OSError:
+            pass
+    return False
+
+
+def _inject_portable_git_path(ws_root: Path, env: Dict[str, str]) -> Dict[str, str]:
+    if os.name == "nt":
+        git_cmd = ws_root.resolve() / ".runtime/install-env/git/cmd"
+        if (git_cmd / "git.exe").is_file() and not _is_reparse_or_symlink(git_cmd):
+            cur = env.get("PATH", "")
+            gs = str(git_cmd)
+            if gs.casefold() not in {p.strip().casefold() for p in cur.split(os.pathsep) if p.strip()}:
+                env["PATH"] = gs + (os.pathsep + cur if cur else "")
+    return env
+
+
+def _tools_dir(workspace_root: Path) -> Path:
+    ws = workspace_root.resolve()
+    return (ws / "GewuSpace/tools") if (ws / "GewuSpace/tools").is_dir() else (ws / "wstools")
+
+
+def _packages_dir(workspace_root: Path) -> Path:
+    ws = workspace_root.resolve()
+    return (ws / "GewuSpace/packages") if ((ws / "GewuSpace").exists() or (ws / "GewuSpace").is_symlink()) else (ws / "packages")
+
+
+def _has_space_control_plane(workspace_root: Path) -> bool:
+    ws = workspace_root.resolve()
+    return any((ws / rel).exists() or (ws / rel).is_symlink() for rel in ("GewuSpace", "GewuSpace/tools", "wstools"))
+
+
+def _load_space_tool(workspace_root: Path, cache_tag: str, filename: str) -> Any:
+    key = f"{workspace_root.resolve()}::{cache_tag}"
+    if key in _MOD_CACHE:
+        return _MOD_CACHE[key]
+    ws = workspace_root.resolve()
+    if any(_is_reparse_or_symlink(ws / rel) for rel in ("GewuSpace", "GewuSpace/tools", "GewuSpace/services", "GewuWeb", "wstools")):
+        _MOD_CACHE[key] = None
+        return None
+    tdir = _tools_dir(ws)
+    cands: List[Path] = []
+    if cache_tag == "web":
+        cands.append(ws / "GewuWeb" / filename)
+    cands.append(ws / "GewuSpace/services" / filename)
+    cands.append(tdir / filename)
+    mod_path = next((p for p in cands if p.is_file() and not _is_reparse_or_symlink(p)), None)
+    if mod_path is None:
+        _MOD_CACHE[key] = None
+        return None
+    if mod_path.suffix == ".py":
+        spec = importlib.util.spec_from_file_location(f"gewu_{cache_tag}", str(mod_path))
+    else:
+        spec = importlib.util.spec_from_loader(f"gewu_{cache_tag}", importlib.machinery.SourceFileLoader(f"gewu_{cache_tag}", str(mod_path)))
+    if spec is None or spec.loader is None:
+        _MOD_CACHE[key] = None
+        return None
+    mod = importlib.util.module_from_spec(spec)
+    try:
+        spec.loader.exec_module(mod)
+    except ImportError:
+        _MOD_CACHE[key] = None
+        return None
+    _MOD_CACHE[key] = mod
+    return mod
+
+
+def _load_common_module(workspace_root: Path) -> Any:
+    return _load_space_tool(workspace_root, "common", "_common.py")
+
+
+def _load_identity_module(workspace_root: Path) -> Any:
+    return _load_space_tool(workspace_root, "identity", "agent_identity.py")
+
+
+def _load_space_module(workspace_root: Path) -> Any:
+    return _load_space_tool(workspace_root, "space", "gewu_space.py")
+
+
+def _load_pkg_module(workspace_root: Path) -> Any:
+    return _load_space_tool(workspace_root, "pkg", "gewu_pkg")
+
+
+def _load_introspect_module(workspace_root: Path) -> Any:
+    return _load_space_tool(workspace_root, "introspect", "domain_introspect.py")
+
+
+def _has_compact_flag(args: List[str]) -> bool:
+    compact = False
+    for tok in args:
+        s = str(tok)
+        if s == "--":
+            break
+        if s == "--compact":
+            compact = True
+        elif s.startswith("--compact="):
+            compact = s.split("=", 1)[1].strip().lower() in ("true", "1", "yes", "on")
+    return compact
+
+
+def _format_json_line(payload: Dict[str, Any], *, compact: bool = False) -> str:
+    return (json.dumps(payload, ensure_ascii=False, separators=(",", ":")) if compact else json.dumps(payload, ensure_ascii=False, indent=2)) + "\n"
+
+
+def _prepend_identity_notice(obj: Dict[str, Any], notice: Dict[str, Any]) -> Dict[str, Any]:
+    cap = obj.get("capsule")
+    if isinstance(cap, dict):
+        on = cap.get("orbit_next")
+        chk_cmd = str(notice.get("checkin_command") or "").strip()
+        if isinstance(on, list) and chk_cmd and chk_cmd not in on:
+            cap["orbit_next"] = [*on, chk_cmd]
+    return {"identity_notice": notice, **{k: v for k, v in obj.items() if k != "identity_notice"}}
+
+
+def _inject_identity_notice_into_stdout(raw_stdout: str, notice: Dict[str, Any], *, compact: bool = False) -> str:
+    txt = raw_stdout.strip()
+    if not txt:
+        return raw_stdout
+    try:
+        obj = json.loads(txt)
+    except json.JSONDecodeError:
+        return raw_stdout
+    if not isinstance(obj, dict):
+        return raw_stdout
+    return _format_json_line(_prepend_identity_notice(obj, notice), compact=(compact or ("\n" not in txt)))
+
+
+def _is_link(ws_root: Path, path: Path) -> bool:
+    cm = _load_common_module(ws_root)
+    return bool(cm.is_link_or_junction(path)) if (cm is not None and hasattr(cm, "is_link_or_junction")) else _is_reparse_or_symlink(path)
+
+
+def _verify_space_registry_firmware(
+    ws_root: Path,
+    dom_dir: Path,
+    domain_id: str = "",
+    *,
+    is_trial_mount: bool = False,
+    expected_fw_sha16: str = "",
+) -> Optional[Tuple[str, str]]:
+    if _is_link(ws_root, ws_root / "GewuSpace"):
+        return ("E_REGISTRY_CORRUPT", "GewuSpace 目录禁止为符号链接")
+    pdir = _packages_dir(ws_root)
+    if _is_link(ws_root, pdir):
+        return ("E_REGISTRY_CORRUPT", "packages 目录禁止为符号链接")
+    reg_p = pdir / "registry.json"
+    if _is_link(ws_root, reg_p):
+        return ("E_REGISTRY_CORRUPT", "registry.json 禁止为符号链接")
+    cm = _load_common_module(ws_root)
+    req_sealed = False
+    if cm is not None and hasattr(cm, "read_space_governance"):
+        try:
+            req_sealed = bool(cm.read_space_governance(ws_root).get("require_sealed_releases") is True)
+        except RuntimeError as exc:
+            msg = str(exc)
+            return (msg.split(":", 1)[0].strip() if (msg.startswith("E_") and ":" in msg) else "E_GOVERNANCE_CORRUPT", msg)
+    eff_did = str(domain_id or dom_dir.name)
+    exp_fw = ""
+    if is_trial_mount:
+        if not expected_fw_sha16 or not re.fullmatch(r"[0-9a-f]{16}", expected_fw_sha16):
+            return ("E_FIRMWARE_MANIFEST_CORRUPT", "沙盘试车挂载缺少合法 16 位固件签名")
+        exp_fw = expected_fw_sha16
+    else:
+        if reg_p.exists():
+            if not reg_p.is_file():
+                return ("E_REGISTRY_CORRUPT", "registry.json 须为普通文件")
+            try:
+                reg_obj = json.loads(reg_p.read_text("utf-8-sig"))
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+                return ("E_REGISTRY_CORRUPT", f"registry.json 损坏或无法解析：{exc}")
+            if not isinstance(reg_obj, dict) or not isinstance(reg_obj.get("domains"), dict):
+                return ("E_REGISTRY_CORRUPT", "registry.json 结构非法（缺少 domains 对象）")
+            doms_map = reg_obj["domains"]
+            reg_ent = doms_map.get(eff_did) if isinstance(doms_map.get(eff_did), dict) else (doms_map.get(dom_dir.name) if isinstance(doms_map.get(dom_dir.name), dict) else {})
+            exp_fw = str((reg_ent or {}).get("firmware_files_sha16") or "").strip()
+        elif req_sealed:
+            return ("E_REGISTRY_CORRUPT", "开启强制签批策略时缺少 GewuSpace/packages/registry.json")
+        if req_sealed and not exp_fw:
+            return ("E_UNSEALED_RELEASE_FORBIDDEN", f"域 '{eff_did}' 未在 GewuSpace/packages/registry.json 登记封存固件基线")
+    rt_dir = dom_dir / "runtime"
+    if _is_link(ws_root, rt_dir):
+        return ("E_FIRMWARE_SYMLINK", "runtime/ 目录禁止为符号链接")
+    mp = rt_dir / "substrate-manifest.json"
+    if _is_link(ws_root, mp):
+        return ("E_FIRMWARE_SYMLINK", "runtime/substrate-manifest.json 禁止为符号链接")
+    if not mp.exists():
+        return ("E_FIRMWARE_MANIFEST_CORRUPT", "缺少 runtime/substrate-manifest.json") if (exp_fw or req_sealed) else None
+    try:
+        manifest_obj = json.loads(mp.read_text("utf-8-sig"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return ("E_FIRMWARE_MANIFEST_CORRUPT", "固件清单损坏")
+    if not isinstance(manifest_obj, dict):
+        return ("E_FIRMWARE_MANIFEST_CORRUPT", "固件清单结构非法")
+    mf_did = str(manifest_obj.get("domain_id") or "").strip()
+    if mf_did and mf_did != eff_did:
+        return ("E_FIRMWARE_TAMPERED", "substrate-manifest.json (domain_id_mismatch)")
+    fmap = manifest_obj.get("files")
+    if not isinstance(fmap, dict) or not fmap:
+        return ("E_FIRMWARE_TAMPERED", "files (empty)")
+    act_fw = hashlib.sha256(json.dumps({k: str(v)[:16] for k, v in fmap.items()}, sort_keys=True).encode("utf-8")).hexdigest()[:16]
+    if exp_fw and act_fw != exp_fw:
+        return ("E_FIRMWARE_TAMPERED", "substrate-manifest.json (registry_mismatch)")
+    fg_mp = ws_root / "GewuForge/runtime/substrate-manifest.json"
+    if is_trial_mount and fg_mp.is_file() and not _is_link(ws_root, fg_mp):
+        try:
+            fg_mf = json.loads(fg_mp.read_text("utf-8-sig"))
+            fg_fw = hashlib.sha256(json.dumps({k: str(v)[:16] for k, v in (fg_mf.get("files") or {}).items()}, sort_keys=True).encode("utf-8")).hexdigest()[:16]
+            allowed_fws = {fg_fw} if fg_fw else set()
+            sub_k_dir = ws_root / "GewuForge/substrate/kernel"
+            if sub_k_dir.is_dir() and not _is_link(ws_root, ws_root / "GewuForge/substrate") and not _is_link(ws_root, sub_k_dir):
+                sk_files = {f"kernel/{kp.name}": hashlib.sha256(kp.read_bytes()).hexdigest()[:16] for kp in sorted(sub_k_dir.glob("*.py")) if kp.is_file() and not _is_link(ws_root, kp)}
+                if sk_files:
+                    allowed_fws.add(hashlib.sha256(json.dumps(sk_files, sort_keys=True).encode("utf-8")).hexdigest()[:16])
+            if allowed_fws and act_fw not in allowed_fws:
+                return ("E_FIRMWARE_TAMPERED", "substrate-manifest.json (forge_substrate_mismatch)")
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            return ("E_FIRMWARE_MANIFEST_CORRUPT", "母机固件清单无法读取")
+    rt_real = rt_dir.resolve()
+    for rel_k, exp_h in fmap.items():
+        ks = str(rel_k or "")
+        if not ks or "\\" in ks or ":" in ks or "\x00" in ks or ks.startswith("/") or ".." in PurePosixPath(ks).parts:
+            return ("E_FIRMWARE_TAMPERED", f"runtime/{ks} (invalid_path)")
+        fp = rt_dir / ks
+        if _is_link(ws_root, fp) or not fp.is_file() or rt_real not in fp.resolve().parents:
+            return ("E_FIRMWARE_TAMPERED", f"runtime/{ks} (missing_or_link)")
+        try:
+            if hashlib.sha256(fp.read_bytes()).hexdigest()[:16] != str(exp_h)[:16]:
+                return ("E_FIRMWARE_TAMPERED", f"runtime/{ks}")
+        except OSError:
+            return ("E_FIRMWARE_TAMPERED", f"runtime/{ks} (unreadable)")
+    for entry in sorted(rt_dir.rglob("*")):
+        rrel = entry.relative_to(rt_dir)
+        if rrel.as_posix() == "substrate-manifest.json":
+            continue
+        if _is_link(ws_root, entry):
+            return ("E_FIRMWARE_SYMLINK", f"runtime/{rrel.as_posix()}")
+        if entry.is_dir():
+            continue
+        if "__pycache__" in rrel.parts or entry.suffix in (".pyc", ".pyo"):
+            return ("E_FIRMWARE_TAMPERED", f"runtime/{rrel.as_posix()} (unregistered_pycache)")
+        if rrel.as_posix() not in fmap:
+            return ("E_FIRMWARE_TAMPERED", f"runtime/{rrel.as_posix()} (unregistered)")
+    return None
+
+
+def _redact_secret_argv(args: List[str]) -> List[str]:
+    out: List[str] = []
+    i = 0
+    while i < len(args):
+        t = str(args[i])
+        if t in ("--badge", "--admin-token") and i + 1 < len(args):
+            out.extend([t, "<redacted-token>"])
+            i += 2
+        elif t.startswith(("--badge=", "--admin-token=")):
+            out.append(t.split("=", 1)[0] + "=<redacted-token>")
+            i += 1
+        else:
+            out.append(t)
+            i += 1
+    return out
+
+
+def _maybe_record_gateway_trace(domain: Dict[str, Any], args: List[str], payload: Dict[str, Any]) -> None:
+    try:
+        sc, mm, ac, tr = None, (os.environ.get("GEWU_MOUNT_MODE") or "rw"), (os.environ.get("GEWU_ACTOR") or "Agent"), ""
+        i = 0
+        while i < len(args):
+            t = str(args[i])
+            eq = ("=" in t and t.startswith("--"))
+            k, v = (t.split("=", 1)[0], t.split("=", 1)[1]) if eq else (t, (str(args[i + 1]) if i + 1 < len(args) else ""))
+            if k in ("--scope", "--mount-mode", "--actor", "--trace") and (eq or i + 1 < len(args)):
+                if k == "--scope":
+                    sc = v
+                elif k == "--mount-mode":
+                    mm = v
+                elif k == "--actor":
+                    ac = v
+                elif k == "--trace":
+                    tr = v
+                i += 1 if eq else 2
+                continue
+            i += 1
+        tdir_env = os.environ.get("GEWU_TRACE_DIR", "").strip()
+        if mm == "ro" and not tdir_env:
+            return
+        parsed = _parse_domain_contract_header(domain["path"])
+        did = (parsed[0].get("domain_id") if parsed else None) or domain.get("domain_id") or domain["directory"]
+        ws_root = Path(domain.get("workspace_root") or domain["path"].parent).resolve()
+        cm = _load_common_module(ws_root)
+        if domain.get("is_trial_mount") and domain.get("trial_volume_root"):
+            vbase = Path(domain["trial_volume_root"]).resolve()
+        elif cm is not None and hasattr(cm, "resolve_volumes_root"):
+            vbase = cm.resolve_volumes_root(ws_root, {}, str(did))
+        else:
+            vbase = (ws_root / "volumes").resolve()
+        dvol = vbase / f"{did}-data"
+        sr_c, sid_c = None, (sc or "")
+        if sc and not sc.startswith((".", "_")) and ".." not in sc and not re.search(r'[\\/:*?"<>|\x00-\x1f\s]', sc) and (dvol / sc).is_dir():
+            sr_c = dvol / sc
+        elif not sc and dvol.is_dir():
+            exs = [p.name for p in dvol.iterdir() if p.is_dir() and not p.name.startswith((".", "_"))]
+            if len(exs) == 1:
+                sr_c, sid_c = (dvol / exs[0]), exs[0]
+        dom_cfg = json.loads((dvol / ".trace-config.json").read_text("utf-8")) if ((dvol / ".trace-config.json").is_file() and not (dvol / ".trace-config.json").is_symlink()) else {}
+        sc_cfg = json.loads((sr_c / "90-system/logs/trace-config.json").read_text("utf-8")) if (sr_c is not None and (sr_c / "90-system/logs/trace-config.json").is_file() and not (sr_c / "90-system/logs/trace-config.json").is_symlink()) else {}
+        elvl = os.environ.get("GEWU_LOG_LEVEL", "").strip().lower()
+        lvl = ("info" if elvl == "off" else elvl) if elvl in ("debug", "info", "off") else (sc_cfg.get("level") if sc_cfg.get("level") in ("debug", "info") else (dom_cfg.get("level") if dom_cfg.get("level") in ("debug", "info") else "info"))
+        if lvl != "debug":
+            return
+        cap = 500
+        for cand in (os.environ.get("GEWU_TRACE_MAX_ENTRIES", "").strip(), sc_cfg.get("max_entries"), dom_cfg.get("max_entries")):
+            if cand is not None and re.fullmatch(r"\d+", str(cand).strip()) and int(str(cand).strip()) >= 1:
+                cap = min(50000, int(str(cand).strip()))
+                break
+        lf = (Path(tdir_env).resolve() / f"{did}__{sid_c or 'domain'}.trace-debug.jsonl") if tdir_env else ((sr_c / "90-system/logs/trace-debug.jsonl") if (sr_c is not None and sr_c.is_dir()) else (dvol / ".trace-debug.jsonl"))
+        reps = [(str(vbase), "vol://"), (os.path.realpath(vbase), "vol://")]
+        if sr_c is not None:
+            reps.extend([(str(sr_c), f"vol://{did}/{sid_c or 'default'}"), (os.path.realpath(sr_c), f"vol://{did}/{sid_c or 'default'}")])
+        if cm is not None and hasattr(cm, "redact_host_paths"):
+            _san = lambda o: cm.redact_host_paths(o, ws_root=ws_root, extra_repls=reps)
+        else:
+            reps.extend([(str(ws_root), "<workspace>"), (os.path.realpath(ws_root), "<workspace>")])
+            hm = os.path.expanduser("~")
+            if hm and hm != "~":
+                reps.extend([(hm, "<host-home>"), (os.path.realpath(hm), "<host-home>")])
+            def _san(o: Any) -> Any:
+                if isinstance(o, dict):
+                    return {str(k): _san(v) for k, v in o.items()}
+                if isinstance(o, list):
+                    return [_san(v) for v in o]
+                if not isinstance(o, str):
+                    return o
+                s = o
+                for rp, tk in sorted(reps, key=lambda x: -len(x[0])):
+                    if rp and rp in s:
+                        s = s.replace(rp, tk)
+                return _ABS_WIN_RE.sub("<redacted-path>", _ABS_UNIX_RE.sub("<redacted-path>", s))
+        safe_argv = _redact_secret_argv(list(args))
+        clean_argv = _san(safe_argv)
+        mod_f: Dict[str, Any] = {"argv": {"redacted": True}} if clean_argv != list(args) else {}
+        lin: Dict[str, str] = {}
+        id_m_tr = _load_identity_module(ws_root)
+        sess_vars = tuple(k for k, _ in getattr(id_m_tr, "SESSION_ENV_VARS", ())) or ("OPENCODE_SESSION_ID", "CLAUDE_SESSION_ID", "CODEX_THREAD_ID", "CURSOR_TRACE_ID", "ANTIGRAVITY_SESSION_ID", "WINDSURF_SESSION_ID", "TRAE_SESSION_ID", "GEWU_SESSION_ID")
+        for sk in sess_vars:
+            sv = os.environ.get(sk, "").strip()[:128]
+            if sv:
+                lin["session_id"] = sv if sk == "GEWU_SESSION_ID" else f"{sk.lower().removesuffix('_session_id').removesuffix('_thread_id').removesuffix('_trace_id').removesuffix('_task_id')}:{sv}"
+                break
+        pt = os.environ.get("GEWU_PARENT_TRACE", "").strip()[:128]
+        if pt:
+            lin["parent_trace"] = pt
+        cs = os.environ.get("GEWU_TRACE_CAUSE", "").strip()[:64] or ("peer_call" if os.environ.get("GEWU_PEER_CALLER", "").strip() else "")
+        if cs:
+            lin["cause"] = cs
+        tid_env = os.environ.get("GEWU_TURN_ID", "").strip()[:64]
+        if tid_env:
+            lin["turn_id"] = tid_env
+        ent = _san({
+            "ts": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "schema": "gewu.trace/v2", "level": "DEBUG",
+            "source": "gateway", "domain": did, "scope": sid_c or "*", "actor": ac, "trace": tr, **lin,
+            "cmd": str(clean_argv[0]) if clean_argv else "", "argv": clean_argv, "stdin_meta": {"bytes": 0, "sha16": ""},
+            **({"modified_fields": mod_f} if mod_f else {}), "mount_mode": mm, "ok": False, "exit_code": 2, "duration_ms": 0.1,
+            "guard": str(payload.get("status") or "GUARD: HALTED"), "error_code": str(payload.get("error_code") or ""),
+            "failed_rule": str(payload.get("message") or ""), "blame_ids": [],
+            **({"recovery_argv": payload["recovery_argv"]} if payload.get("recovery_argv") else {}),
+            "summary": str(payload.get("message") or ""),
+        })
+        lf.parent.mkdir(parents=True, exist_ok=True)
+        lck = lf.parent / ".trace.lock"
+        if lck.is_symlink() or (lf.exists() and lf.is_symlink()):
+            return
+        with lck.open("a+b") as lfp:
+            if os.name == "nt":
+                import msvcrt
+                lfp.seek(0, os.SEEK_END)
+                if lfp.tell() == 0:
+                    lfp.write(b"0")
+                    lfp.flush()
+                for _att in range(6):
+                    try:
+                        lfp.seek(0)
+                        msvcrt.locking(lfp.fileno(), msvcrt.LK_LOCK, 1)
+                        break
+                    except OSError:
+                        if _att == 5:
+                            raise
+                        time.sleep(0.05 * (_att + 1))
+            else:
+                import errno, fcntl
+                if cm is not None and hasattr(cm, "acquire_posix_flock_bounded"):
+                    cm.acquire_posix_flock_bounded(lfp.fileno(), timeout_sec=2.0, lock_name=lck.name)
+                else:
+                    _dl = time.monotonic() + 2.0
+                    while True:
+                        try:
+                            fcntl.flock(lfp.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                            break
+                        except OSError as _le:
+                            if _le.errno not in (errno.EACCES, errno.EAGAIN) or time.monotonic() >= _dl:
+                                raise
+                            time.sleep(0.01)
+            try:
+                raw_b = lf.read_bytes() if lf.is_file() else b""
+                raw_lines = [b for b in raw_b.splitlines() if b.strip()]
+                n_old = len(raw_lines)
+                lseq = 0
+                if n_old > 0:
+                    try:
+                        lseq = int(json.loads(raw_lines[-1].decode("utf-8", errors="replace")).get("seq") or n_old)
+                    except (ValueError, json.JSONDecodeError, AttributeError):
+                        lseq = n_old
+                new_ln = json.dumps({"seq": lseq + 1, **ent}, ensure_ascii=False)
+                if n_old < cap:
+                    is_new = not lf.exists()
+                    if raw_b and not raw_b.endswith(b"\n"):
+                        new_ln = "\n" + new_ln
+                    with lf.open("a", encoding="utf-8", newline="\n") as fp:
+                        fp.write(new_ln + "\n")
+                        fp.flush()
+                        os.fsync(fp.fileno())
+                    if is_new:
+                        try:
+                            os.chmod(lf, 0o644)
+                        except OSError:
+                            pass
+                else:
+                    tail_txt = [b.decode("utf-8", errors="replace") for b in raw_lines[-(cap - 1):]] if cap > 1 else []
+                    fd, tmp = tempfile.mkstemp(prefix=".gw-", suffix=".tmp", dir=str(lf.parent))
+                    with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fp:
+                        fp.write("\n".join([*tail_txt, new_ln]) + "\n")
+                        fp.flush()
+                        os.fsync(fp.fileno())
+                    os.chmod(tmp, 0o644)
+                    os.replace(tmp, lf)
+            finally:
+                if os.name == "nt":
+                    import msvcrt
+                    lfp.seek(0)
+                    msvcrt.locking(lfp.fileno(), msvcrt.LK_UNLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(lfp.fileno(), fcntl.LOCK_UN)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _guard_error(code: str, message: str, *, recovery: Optional[List[str]] = None, trace_ctx: Optional[Tuple[Dict[str, Any], List[str]]] = None, **extra: Any) -> int:
+    payload: Dict[str, Any] = {
+        "ok": False, "status": "GUARD: PARAM_FIX" if recovery else "GUARD: HALTED",
+        "terminal": recovery is None, "error_code": code, "message": message, "exit_code": 2,
+    }
+    if recovery:
+        payload["recovery_argv"] = recovery
+        payload["hint"] = "从工作区根目录查看公开入口，按原授权继续：" + " ".join(["./gewu.command", *recovery])
+    payload.update(extra)
+    if trace_ctx is not None:
+        _maybe_record_gateway_trace(trace_ctx[0], trace_ctx[1], payload)
+    sys.stdout.write(json.dumps(payload, ensure_ascii=False) + "\n")
+    return 2
+
+
+def _unknown_selector(code: str, token: str, message: str, recovery: List[str], *, trace_ctx: Optional[Tuple[Dict[str, Any], List[str]]] = None, **extra: Any) -> int:
+    path = PureWindowsPath(token)
+    protected = {"app_core", ".local", ".runtime", "instances", "packages", "packs", "gewuspace"}
+    if path.anchor or ".." in path.parts or path.suffix.casefold() == ".py" or any(part.casefold() in protected for part in path.parts):
+        return _guard_error("E_ROUTE_BOUNDARY", "route selector targets a filesystem location or implementation; stop and report", trace_ctx=trace_ctx)
+    return _guard_error(code, message, recovery=recovery, trace_ctx=trace_ctx, **extra)
+
+
+def _emit_ok(payload: Dict[str, Any], *, compact: bool = False) -> int:
+    sys.stdout.write(_format_json_line(payload, compact=compact))
+    return 0
+
+
+def _check_rel_no_symlink(base_dir: Path, rel_path: PurePosixPath) -> Path:
+    cur = base_dir.resolve()
+    for part in rel_path.parts:
+        cur = cur / part
+        if cur.exists() and _is_reparse_or_symlink(cur):
+            raise ValueError(f"linked path refused: {rel_path}")
+    return cur
+
+
+def _safe_domain_script(domain_dir: Path, rel_script: str) -> Path:
+    rel = PurePosixPath(rel_script)
+    if not rel_script or rel_script != str(rel) or rel.is_absolute() or any(part in ("..", ".", "") for part in rel.parts) or "\\" in rel_script or ":" in rel_script or "\x00" in rel_script:
+        raise ValueError(f"unsafe route target path: {rel_script!r}")
+    candidate = _check_rel_no_symlink(domain_dir, rel)
+    if domain_dir.resolve() not in candidate.resolve().parents or not candidate.is_file():
+        raise ValueError(f"route target missing or escapes domain root: {rel_script}")
+    return candidate
+
+
+_HOST_ONLY_STRIP_ENV = frozenset({"GEWU_OVERLAY_ROOT", "GEWU_RUNTIME_ROOT", "GEWU_DATA_ROOT", "GEWU_RUNTIME_MODE", "GEWU_TRACE_DIR"})
+
+
+def _sanitized_env() -> Dict[str, str]:
+    in_c = Path("/.dockerenv").is_file()
+    return {k: v for k, v in os.environ.items() if k not in _STRIP_ENV_EXACT and not k.startswith("DYLD_") and (in_c or k not in _HOST_ONLY_STRIP_ENV)}
+
+
+def _load_json(path: Path) -> Dict[str, Any]:
+    if path.is_symlink():
+        raise ValueError("linked workspace/domain path refused")
+    return json.loads(path.read_text("utf-8"))
+
+
+def _parse_flat_header_lines(lines: List[str]) -> Optional[Dict[str, Any]]:
+    cm = _load_common_module(Path(__file__).resolve().parent)
+    if cm is not None and hasattr(cm, "parse_flat_yaml_lines"):
+        fields = cm.parse_flat_yaml_lines(lines)
+    else:
+        fields: Dict[str, Any] = {}
+        cur_list: Optional[str] = None
+        for raw_line in lines:
+            if not raw_line.strip() or raw_line.lstrip().startswith("#"):
+                continue
+            stripped = raw_line.lstrip(" ")
+            if cur_list and (stripped.startswith("- ") or stripped == "-"):
+                item = stripped[1:].strip()
+                if "#" in item and not item.startswith(('"', "'")):
+                    item = item.split("#", 1)[0].strip()
+                item = item[1:-1] if (len(item) >= 2 and item[0] == item[-1] and item[0] in ('"', "'")) else item
+                if item:
+                    fields[cur_list].append(item)
+                continue
+            cur_list = None
+            if raw_line[0].isspace():
+                continue
+            m = re.match(r"^([a-z][a-z0-9_]*)\s*:\s*(.*?)\s*$", raw_line)
+            if not m:
+                continue
+            k, v = m.group(1), m.group(2).strip()
+            if "#" in v and not v.startswith(('"', "'", "[")):
+                v = v.split("#", 1)[0].strip()
+            if not v:
+                fields[k], cur_list = [], k
+            elif v.startswith("[") and v.endswith("]"):
+                fields[k] = [x.strip().strip("\"'") for x in v[1:-1].split(",") if x.strip().strip("\"'")]
+            else:
+                fields[k] = v[1:-1] if (len(v) >= 2 and v[0] == v[-1] and v[0] in ('"', "'")) else v
+    return fields if fields.get("schema_version") in ("gewu.kernel/v3", "gewu.kernel/v2", "gewu.kernel/v1") else None
+
+
+def _parse_domain_contract_header(dom_dir: Path) -> Optional[Tuple[Dict[str, Any], str]]:
+    dmd = dom_dir / "DOMAIN.md"
+    if dmd.is_file() and not dmd.is_symlink() and (dom_dir / "runtime/kernel/cli.py").is_file():
+        norm = dmd.read_text("utf-8").replace("\r\n", "\n")
+        if norm.startswith("---\n"):
+            end = norm.find("\n---\n", 4)
+            if end != -1:
+                hdr = _parse_flat_header_lines(norm[4:end].split("\n"))
+                if hdr:
+                    return hdr, "runtime/kernel/cli.py"
+    dy = dom_dir / "domain.yaml"
+    if dy.is_file() and not dy.is_symlink():
+        facade = "runtime/kernel/cli.py" if (dom_dir / "runtime/kernel/cli.py").is_file() else "runtime/l1_kernel/facade_cli.py"
+        if (dom_dir / facade).is_file():
+            hdr = _parse_flat_header_lines(dy.read_text("utf-8").splitlines())
+            if hdr:
+                return hdr, facade
+    return None
+
+
+def _kernel_manifest_for_dir(dom_dir: Path) -> Optional[Dict[str, Any]]:
+    parsed = _parse_domain_contract_header(dom_dir)
+    if parsed is None:
+        return None
+    hdr, facade_rel = parsed
+    domain_id = hdr.get("domain_id") or dom_dir.name
+    cli_alias = hdr.get("cli_alias") or dom_dir.name.lower()
+    kver = hdr.get("schema_version", "gewu.kernel/v3")
+    is_forge = (domain_id == "GewuForge") and ((dom_dir / "workshop/engine.py").is_file() or (dom_dir / "runtime/l2_adapters/pack_forge_workshop.py").is_file())
+    ver_sfx = "v3" if kver == "gewu.kernel/v3" else ("v2" if kver == "gewu.kernel/v2" else "v1")
+    tier_lbl = f"{'forge' if is_forge else 'sealed'}-kernel-{ver_sfx}"
+    routes: Dict[str, Dict[str, Any]] = {
+        cmd: {"script": facade_rel, "isolation": tier_lbl, "description": desc, "pass_cmd": True}
+        for cmd, desc in (
+            ("status", "Gate, devlog & active_workbenches compass"),
+            ("put", "Atomic primary-key card create/update & $alias batch"),
+            ("query", "Zero-write FTS5 search, --brief triage & --usecase match"),
+            ("search", "Slice, figure & settled-card BM25+graph search (excludes raw source .md post-slice)"),
+            ("trash", "Offline fold (_inactive/) & retired soft-delete/restore"),
+            ("gate", "Hard rules, bounded RO hooks, IoC blind review & freeze"),
+            ("ops", "Firmware check, move-subdir, cockpit & shadow overlay ops"),
+        )
+    }
+    routes["describe"] = {"script": "@space-introspect", "isolation": "space-introspect", "description": "On-demand compact schema, object, gate, rule, action & tool introspection", "pass_cmd": False}
+    routes["tool"] = {"script": "@std-ops-router", "isolation": "domain-tool", "description": "Run domain-owned tools/<name>.py or shared std-ops/<name>.py", "pass_cmd": False}
+    if is_forge:
+        for wcmd, desc in (
+            ("companion", "Record real task episodes (inputs, checkpoints, corrections, artifacts) & synthesize domain"),
+            ("draft", "Render DOMAIN.md + schema/ & materialize tools/skills into 30-sandbox"),
+            ("trial", "Mount sandbox domain & expose AGENTS.md/skills for live workspace testing, record issues & teardown"),
+            ("certify", "Automated factory certification (3-workload domain, GewuSpace, or Forge --self L3)"),
+            ("optimize", "Evolve sandbox contract, rubrics & skills from debug traces and trial/companion feedback"),
+            ("publish", "Human-signed 40-releases lock & 50-publish clean-room .zip"),
+            ("upgrade-substrate", "Atomic runtime/ replacement preserving domain-owned assets"),
+            ("promote-pack", "Promote a domain-incubated stateless skill to shared packs/ & pack-catalog/"),
+        ):
+            routes[wcmd] = {"script": facade_rel, "isolation": "forge-workshop", "description": desc, "pass_cmd": True}
+        for rname, rscript, pass_c, rdesc in (
+            ("compile", "workshop/blueprint_compiler.py", False, "Compile single-file blueprint.yaml into sealed-kernel schema/* & rules.star"),
+            ("sync-substrate", "workshop/blueprint_compiler.py", True, "Single-source mirror sync & parity check across substrate/*-catalog, std-ops, packs & stock hooks"),
+            ("check", "workshop/fast_check.py", False, "Sub-second in-place domain/sandbox contract, blueprint drift & anti-bloat check"),
+            ("audit", "workshop/space_audit.py", False, "Audit space & domains for bypasses, integrity drift & security risks; persist report in Forge/Audit volume"),
+            ("trace-export", "workshop/atif_export.py", False, "Export & validate consolidated ATIF v2.0 trajectories (.atif.jsonl)"),
+            ("migrate", "workshop/domain_migrate.py", False, "Inspect or apply schema/field/status evolution migrations across domain volume cards"),
+            ("benchmark", "workshop/gdb_benchmark.py", False, "Run real-incident GDB dual-track benchmark, 6-host MCP/CLI matrix & A1 delivery ROI evaluation"),
+        ):
+            if (dom_dir / rscript).is_file():
+                routes[rname] = {"script": rscript, "isolation": "forge-workshop", "description": rdesc, "pass_cmd": pass_c}
+    if domain_id == "GewuAudit" and (dom_dir / "tools/audit_runner.py").is_file():
+        routes["run"] = {"script": "tools/audit_runner.py", "isolation": "audit-readonly", "description": "Run pluggable space/domain security & compliance audit profiles into GewuAudit-data/<YYMM>-<8hex>/", "pass_cmd": False}
+    if (dom_dir / "tests/run_forge_tests.py").is_file():
+        routes["test"] = {"script": "tests/run_forge_tests.py", "isolation": "standard", "description": "GewuKernel & GewuForge scenario test suite", "pass_cmd": False}
+    sk_root = dom_dir / "skills"
+    entry_skills = [{"name": p.parent.name, "guide": f"{dom_dir.name}/skills/{p.parent.name}/SKILL.md"} for p in sorted(sk_root.glob("*/SKILL.md"))] if sk_root.is_dir() else []
+    raw_peers = hdr.get("peer_domains")
+    peer_domains = [str(x).strip() for x in raw_peers if str(x).strip()] if isinstance(raw_peers, list) else ([raw_peers.strip()] if isinstance(raw_peers, str) and raw_peers.strip() else [])
+    return {
+        "schema": "gewu.cli-manifest/1", "kernel_schema": kver, "cli_alias": cli_alias, "app_id": domain_id.lower(),
+        "domain_id": domain_id, "directory": dom_dir.name, "security_tier": tier_lbl, "backup_supported": not is_forge,
+        "facade_delegate": facade_rel, "peer_domains": peer_domains, "entry_skills": entry_skills,
+        "routes": routes, "subflows": {}, "is_kernel_domain": True,
+    }
+
+
+def _inspect_domain(dom_dir: Path, *, workspace_root: Optional[Path] = None, dir_override: Optional[str] = None) -> Optional[Dict[str, Any]]:
+    if not dom_dir.is_dir() or _is_reparse_or_symlink(dom_dir):
+        return None
+    eff_dir_name = dir_override or dom_dir.name
+    manifest_file = next((p for p in (dom_dir / "contracts/cli-manifest.json", dom_dir / "connect/cli-manifest.json") if p.is_file()), None)
+    if manifest_file is not None:
+        manifest = _load_json(manifest_file)
+        if manifest.get("schema") != "gewu.cli-manifest/1":
+            raise ValueError(f"invalid cli-manifest schema in {eff_dir_name}")
+    else:
+        manifest = _kernel_manifest_for_dir(dom_dir)
+    if manifest is None:
+        return None
+    if dir_override is None and manifest.get("directory", dom_dir.name) != dom_dir.name:
+        raise ValueError(f"cli-manifest directory does not match actual domain: {dom_dir.name}")
+    return {
+        "path": dom_dir, "workspace_root": (workspace_root or dom_dir.parent).resolve(),
+        "directory": eff_dir_name, "domain_id": str(manifest.get("domain_id") or eff_dir_name),
+        "app_id": str(manifest.get("app_id", eff_dir_name.lower())), "cli_alias": str(manifest.get("cli_alias", eff_dir_name.lower())),
+        "security_tier": str(manifest.get("security_tier") or "sealed-kernel-v3"),
+        "backup_supported": bool(manifest.get("backup_supported", True)),
+        "facade_delegate": str(manifest["facade_delegate"]) if manifest.get("facade_delegate") else None,
+        "entry_skills": manifest.get("entry_skills", []), "facade_timeout_seconds": manifest.get("facade_timeout_seconds"),
+        "peer_domains": [str(x).strip() for x in (manifest.get("peer_domains") or []) if str(x).strip()],
+        "routes": dict(manifest.get("routes", {})), "subflows": dict(manifest.get("subflows", {})),
+        "is_kernel_domain": bool(manifest.get("is_kernel_domain") or manifest.get("is_kernel_v1")),
+    }
+
+
+def _discover_domains(workspace_root: Path) -> List[Dict[str, Any]]:
+    domains: List[Dict[str, Any]] = []
+    if not workspace_root.is_dir():
+        return domains
+    ws_res = workspace_root.resolve()
+    for child in sorted(workspace_root.iterdir()):
+        if child.is_dir() and not _is_reparse_or_symlink(child) and not child.name.startswith(".") and child.name not in _SKIP_SCAN_DIRS:
+            info = _inspect_domain(child, workspace_root=ws_res)
+            if info is not None:
+                domains.append(info)
+    mdir = ws_res / ".runtime" / "trial-mounts"
+    if mdir.is_dir() and not _is_link(ws_res, ws_res / ".runtime") and not _is_link(ws_res, mdir):
+        cm = _load_common_module(ws_res)
+        try:
+            forge_vbase = cm.resolve_volumes_root(ws_res, {}, "GewuForge") if (cm is not None and hasattr(cm, "resolve_volumes_root")) else (ws_res / "volumes").resolve()
+        except Exception:  # noqa: BLE001
+            forge_vbase = None
+        seal_key_p = ws_res / ".runtime" / "forge-seal.key"
+        seal_key = ""
+        if seal_key_p.is_file() and not _is_link(ws_res, seal_key_p):
+            try:
+                cand_k = seal_key_p.read_text("utf-8").strip()
+                seal_key = cand_k if len(cand_k) >= 32 else ""
+            except (OSError, UnicodeDecodeError):
+                seal_key = ""
+        if forge_vbase is not None and seal_key:
+            fvol = (forge_vbase / "GewuForge-data").resolve()
+            for mf in sorted(mdir.glob("*.json")):
+                if not mf.is_file() or _is_link(ws_res, mf):
+                    continue
+                try:
+                    mobj = json.loads(mf.read_text("utf-8"))
+                except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+                    continue
+                if not isinstance(mobj, dict) or mobj.get("schema") != "gewu.trial-mount/v1":
+                    continue
+                did_m, al_m = str(mobj.get("domain_id") or "").strip(), str(mobj.get("cli_alias") or "").strip().lower()
+                fsc_m, sb_m = str(mobj.get("forge_scope") or "").strip(), str(mobj.get("sandbox_id") or "").strip()
+                fw_m, mseal_m = str(mobj.get("firmware_files_sha16") or "").strip(), str(mobj.get("mount_seal") or "").strip().lower()
+                shadow_m = bool(mobj.get("shadowing_online") is True)
+                if (
+                    not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{1,63}", did_m) or not re.fullmatch(r"[a-z][a-z0-9_-]{0,31}", al_m)
+                    or al_m in _NON_SHADOWABLE_ALIASES or did_m in ("GewuForge", "GewuAudit", "GewuSpace")
+                    or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", fsc_m) or ".." in fsc_m
+                    or not re.fullmatch(r"\d{2,3}", sb_m) or not re.fullmatch(r"[0-9a-f]{16}", fw_m) or not re.fullmatch(r"[0-9a-f]{64}", mseal_m)
+                ):
+                    continue
+                exp_mseal = hmac.new(seal_key.encode("utf-8"), f"trial-mount/v1:{did_m}:{al_m}:{fsc_m}:{sb_m}:{fw_m}:{'1' if shadow_m else '0'}".encode("utf-8"), hashlib.sha256).hexdigest()
+                if not hmac.compare_digest(mseal_m, exp_mseal) or (any(d["domain_id"] == did_m for d in domains) and not shadow_m):
+                    continue
+                sb_dir = (fvol / fsc_m / "G03-sandbox" / sb_m) if (fvol / fsc_m / "G03-sandbox" / sb_m).is_dir() else (fvol / fsc_m / "30-sandbox" / sb_m)
+                sb_parent_name = sb_dir.parent.name
+                pkg_dir, trial_vol = sb_dir / "domain_pkg", sb_dir / "trial_data"
+                if not pkg_dir.is_dir() or _is_link(ws_res, sb_dir) or _is_link(ws_res, pkg_dir) or (trial_vol.exists() and _is_link(ws_res, trial_vol)) or fvol not in pkg_dir.resolve().parents:
+                    continue
+                t_info = _inspect_domain(pkg_dir, workspace_root=ws_res, dir_override=did_m)
+                if t_info is None or t_info["domain_id"] != did_m or t_info["cli_alias"].lower() != al_m or any(d["cli_alias"].casefold() == al_m and d["domain_id"] != did_m for d in domains):
+                    continue
+                t_info.update({
+                    "is_trial_mount": True, "trial_volume_root": trial_vol.resolve(),
+                    "trial_expected_fw_sha16": fw_m, "trial_forge_scope": fsc_m, "trial_sandbox_id": sb_m, "trial_sandbox_dir": sb_parent_name, "backup_supported": False,
+                })
+                domains = [d for d in domains if d["domain_id"] != did_m]
+                domains.append(t_info)
+    if str(os.environ.get("GEWU_OVERLAY_ROOT") or "").strip() or str(os.environ.get("GEWU_RUNTIME_MODE") or "").strip().lower() == "container":
+        ov_mod = _load_space_tool(ws_res, "overlay_registry", "overlay_registry.py")
+        if ov_mod is not None and hasattr(ov_mod, "discover_overlay_domains"):
+            ov_list, _ = ov_mod.discover_overlay_domains(ws_res, domains, os.environ)
+            for ov_d in ov_list:
+                ov_dir = Path(str(ov_d["path"]))
+                ov_routes = {
+                    cmd: {"script": "runtime/kernel/cli.py", "isolation": "overlay-declarative", "description": desc, "pass_cmd": True}
+                    for cmd, desc in (
+                        ("status", "Gate, devlog & active_workbenches compass"),
+                        ("put", "Atomic primary-key card create/update & $alias batch"),
+                        ("query", "Zero-write FTS5 search, --brief triage & --usecase match"),
+                        ("search", "Slice, figure & settled-card BM25+graph search"),
+                        ("trash", "Offline fold (_inactive/) & retired soft-delete/restore"),
+                        ("gate", "Hard rules, bounded RO hooks, IoC blind review & freeze"),
+                        ("ops", "Firmware check, move-subdir, cockpit & shadow overlay ops"),
+                    )
+                }
+                ov_routes["describe"] = {"script": "@space-introspect", "isolation": "space-introspect", "description": "On-demand compact schema introspection", "pass_cmd": False}
+                ov_routes["tool"] = {"script": "@std-ops-router", "isolation": "domain-tool", "description": "Run shared std-ops/<name>.py", "pass_cmd": False}
+                domains.append({
+                    "path": ov_dir, "workspace_root": ws_res,
+                    "directory": ov_d["directory"], "domain_id": ov_d["domain_id"],
+                    "app_id": ov_d["app_id"].lower(), "cli_alias": ov_d["cli_alias"],
+                    "security_tier": "overlay-declarative", "backup_supported": False,
+                    "facade_delegate": "runtime/kernel/cli.py", "entry_skills": [],
+                    "facade_timeout_seconds": None, "peer_domains": [],
+                    "routes": ov_routes, "subflows": {},
+                    "is_kernel_domain": True, "is_overlay": True,
+                    "overlay_runtime_path": Path(str(ov_d["runtime_path"])),
+                })
+    return domains
+
+
+def _resolve_domain(domains: List[Dict[str, Any]], token: str, *, not_found_code: str = "E_UNKNOWN_DOMAIN") -> Tuple[Optional[Dict[str, Any]], Optional[int]]:
+    key = token.strip().casefold()
+    if not key:
+        return None, _guard_error("E_INVALID_DOMAIN", "domain selector cannot be empty", recovery=["list-domains"])
+    matches: Dict[str, Dict[str, Any]] = {}
+    matched_fields: Dict[str, List[str]] = {}
+    for domain in domains:
+        fields = [f for f in ("cli_alias", "app_id", "directory") if domain[f].casefold() == key]
+        if fields:
+            ident = str(domain["path"].resolve())
+            matches[ident] = domain
+            matched_fields[ident] = fields
+    if len(matches) > 1:
+        return None, _guard_error(
+            "E_AMBIGUOUS_DOMAIN_ALIAS", f"domain selector '{token}' matched multiple directories across cli_alias/app_id/directory",
+            candidates=[{"directory": d["directory"], "cli_alias": d["cli_alias"], "app_id": d["app_id"], "matched_fields": matched_fields[str(d["path"].resolve())]} for d in matches.values()],
+        )
+    if matches:
+        return next(iter(matches.values())), None
+    return None, _unknown_selector(not_found_code, token, f"unknown domain '{token}'", ["list-domains"], available_domains=[{"cli_alias": d["cli_alias"], "app_id": d["app_id"], "directory": d["directory"]} for d in domains])
+
+
+def _detect_context() -> Tuple[Path, Optional[Dict[str, Any]]]:
+    if Path(__file__).is_symlink():
+        raise ValueError("linked gateway binary refused")
+    here = Path(__file__).resolve().parent
+    if any((here / rel).is_file() for rel in ("DOMAIN.md", "domain.yaml", "contracts/cli-manifest.json", "connect/cli-manifest.json")):
+        local = _inspect_domain(here)
+        if local is not None:
+            return here.parent, local
+    return here, None
+
+
+def _domain_matches_selector(domain: Dict[str, Any], token: str) -> bool:
+    key = token.strip().casefold()
+    return any(domain[f].casefold() == key for f in ("cli_alias", "app_id", "directory"))
+
+
+def _dispatch_peer_call(domains: List[Dict[str, Any]], args: List[str], local_domain: Optional[Dict[str, Any]] = None) -> int:
+    raw_depth = str(os.environ.get("GEWU_PEER_DEPTH") or "").strip()
+    if raw_depth:
+        try:
+            cur_depth = int(raw_depth)
+        except ValueError:
+            return _guard_error("E_PEER_HOP_LIMIT_EXCEEDED", f"非法 GEWU_PEER_DEPTH={raw_depth!r}，peer-call 仅允许单跳调用")
+        if cur_depth >= 1:
+            return _guard_error("E_PEER_HOP_LIMIT_EXCEEDED", f"peer-call 仅允许单跳跨域调用（当前 GEWU_PEER_DEPTH={cur_depth} >= 1），禁止二次链式转发")
+    caller_tok: Optional[str] = None
+    target_tok: Optional[str] = None
+    forwarded: List[str] = []
+    i = 0
+    while i < len(args):
+        tok = args[i]
+        if tok == "--":
+            forwarded.extend(args[i + 1 :])
+            break
+        if tok == "--from" and i + 1 < len(args):
+            caller_tok, i = args[i + 1], i + 2
+            continue
+        if tok == "--to" and i + 1 < len(args):
+            target_tok, i = args[i + 1], i + 2
+            continue
+        forwarded.extend(args[i:])
+        break
+    if not target_tok:
+        return _guard_error("E_MISSING_ARGS", "usage: ./gewu peer-call --to <target_domain> --from <caller_domain> -- <cmd...>", recovery=["--help"])
+    target, err_code = _resolve_domain(domains, target_tok, not_found_code="E_PEER_DOMAIN_MISSING")
+    if target is None:
+        return err_code if err_code is not None else 2
+    env_caller: Optional[Dict[str, Any]] = None
+    raw_cart = str(os.environ.get("GEWU_CARTRIDGE_PATH") or "").strip()
+    if raw_cart:
+        try:
+            cart_real = Path(raw_cart).resolve()
+            env_caller = next((d for d in domains if d["path"].resolve() == cart_real), None)
+        except OSError:
+            env_caller = None
+    locked_caller = local_domain or env_caller
+    if locked_caller is not None:
+        if caller_tok is not None and not _domain_matches_selector(locked_caller, caller_tok):
+            return _guard_error("E_PEER_CALLER_MISMATCH", "declared caller conflicts with active domain entry point")
+        caller = locked_caller
+    elif caller_tok:
+        caller, cerr = _resolve_domain(domains, caller_tok)
+        if caller is None:
+            return cerr if cerr is not None else 2
+    else:
+        return _guard_error("E_PEER_CALLER_REQUIRED", "peer-call 必须声明调用域（--from <caller_domain> 或经由业务域进程发起），禁止无源跨域调用", recovery=["list-domains"])
+    if not any(_domain_matches_selector(target, sel) for sel in (caller.get("peer_domains") or [])):
+        return _guard_error("E_PEER_NOT_DECLARED", f"domain '{caller['cli_alias']}' did not declare '{target['cli_alias']}' in peer_domains (empty peer_domains denies all peer calls)", recovery=[caller["cli_alias"], "capabilities"])
+    if not forwarded:
+        return _guard_error("E_MISSING_COMMAND", f"peer-call to '{target['cli_alias']}' requires command after '--'", recovery=[target["cli_alias"], "capabilities"])
+    p_env = {"GEWU_PEER_DEPTH": "1", "GEWU_PEER_CALLER": str(caller.get("domain_id") or caller["directory"]), "GEWU_TRACE_CAUSE": "peer_call"}
+    cur_tr = os.environ.get("GEWU_TRACE", "").strip()
+    if cur_tr:
+        p_env["GEWU_PARENT_TRACE"] = cur_tr
+    return _dispatch_domain_command(target, forwarded, domains=domains, peer_env=p_env)
+
+
+def _try_dispatch_kernel_inproc(
+    ws_root: Path,
+    domain: Dict[str, Any],
+    target: Path,
+    forwarded: List[str],
+    env: Dict[str, str],
+    *,
+    ro_py: bool,
+    identity_notice: Optional[Dict[str, Any]] = None,
+    compact: bool = False,
+) -> Optional[int]:
+    if not domain.get("is_kernel_domain") or os.environ.get("GEWU_DISABLE_INPROC", "").strip() == "1":
+        return None
+    dom_dir = Path(domain["path"]).resolve()
+    if target.resolve() != (dom_dir / "runtime/kernel/cli.py").resolve():
+        return None
+    try:
+        rt_py = _runtime_python(ws_root)
+    except ValueError:
+        return None
+    if os.path.realpath(sys.executable) != os.path.realpath(rt_py):
+        return None
+    rt_dir = dom_dir / "runtime"
+    existing_k = sys.modules.get("kernel")
+    if existing_k is not None:
+        k_paths = list(getattr(existing_k, "__path__", []) or [])
+        if not k_paths or os.path.realpath(str(k_paths[0])) != os.path.realpath(rt_dir / "kernel"):
+            return None
+    prev_dwb, prev_pcp = sys.dont_write_bytecode, getattr(sys, "pycache_prefix", None)
+    if ro_py:
+        sys.dont_write_bytecode, sys.pycache_prefix = True, None
+    else:
+        rt_base, pc_dir = ws_root / ".runtime", ws_root / ".runtime/pycache"
+        if rt_base.is_dir() and not _is_link(ws_root, rt_base) and not _is_link(ws_root, pc_dir):
+            try:
+                pc_dir.mkdir(parents=True, exist_ok=True)
+                sys.dont_write_bytecode, sys.pycache_prefix = False, str(pc_dir)
+            except OSError:
+                sys.dont_write_bytecode = True
+        else:
+            sys.dont_write_bytecode = True
+    prev_env, prev_path, rt_str = dict(os.environ), list(sys.path), str(rt_dir)
+    try:
+        os.environ.clear()
+        os.environ.update(env)
+        if rt_str not in sys.path:
+            sys.path.insert(0, rt_str)
+        cli_mod = importlib.import_module("kernel.cli")
+        sdata = ""
+        if cli_mod.needs_stdin(forwarded):
+            sdata = sys.stdin.read(cli_mod.MAX_IPC_FRAME_BYTES + 1)
+            if len(sdata.encode("utf-8")) > cli_mod.MAX_IPC_FRAME_BYTES:
+                sys.stdout.write(_format_json_line({"ok": False, "guard": "GUARD: HALTED", "status": "GUARD: HALTED", "terminal": True, "error_code": "E_IPC_FRAME_OVERSIZE", "message": f"标准输入超过 {cli_mod.MAX_IPC_FRAME_BYTES} 字节安全上限"}, compact=compact))
+                return 2
+        _, mc, ml, mb = cli_mod._read_space_runtime_policy(ws_root)
+        aex = cli_mod.AntiExfiltrationGuard(max_cards=mc, max_lines=ml, max_bytes_per_min=mb, state_file=(ws_root / ".runtime/egress-window.json")) if os.environ.get("GEWU_ISOLATION_TIER", "").strip().lower() == "tier3" else None
+        try:
+            code, payload = cli_mod.KernelRuntime(dom_dir, ws_root, anti_exfil=aex).execute_request(forwarded, stdin_text=sdata)
+        except cli_mod.KernelError as exc:
+            gtag = "GUARD: HALTED" if exc.halt else "DELIVERY_GATE"
+            code, payload = 2, cli_mod.sanitize_paths({"ok": False, "guard": gtag, "status": gtag, "terminal": exc.halt, "error_code": exc.code, "message": exc.message, **exc.extra}, domain_id=dom_dir.name, scope_id="", workspace_root=ws_root)
+        except Exception as exc:  # noqa: BLE001
+            code, payload = 2, cli_mod.sanitize_paths({"ok": False, "guard": "GUARD: HALTED", "status": "GUARD: HALTED", "terminal": True, "error_code": "E_KERNEL_INTERNAL", "message": f"kernel internal error: {type(exc).__name__}"}, domain_id=dom_dir.name, scope_id="", workspace_root=ws_root)
+        if identity_notice and isinstance(payload, dict):
+            payload = _prepend_identity_notice(payload, identity_notice)
+        sys.stdout.write(_format_json_line(payload, compact=compact))
+        return int(code)
+    finally:
+        os.environ.clear()
+        os.environ.update(prev_env)
+        sys.path[:] = prev_path
+        sys.dont_write_bytecode = prev_dwb
+        sys.pycache_prefix = prev_pcp
+
+
+def _run_py_script(
+    ws_root: Path,
+    script: Path,
+    argv: List[str],
+    env: Dict[str, str],
+    *,
+    ro_py: bool,
+    timeout_sec: int,
+    notice: Optional[Dict[str, Any]],
+    compact: bool,
+    domain: Dict[str, Any],
+    orig_args: List[str],
+    cmd_label: str,
+) -> int:
+    py_cmd = [_runtime_python(ws_root), "-I", "-X", "utf8", *(["-B"] if ro_py else _pycache_args(ws_root)), str(script), *argv]
+    try:
+        if notice is not None:
+            proc = subprocess.run(py_cmd, env=env, stdout=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", check=False, timeout=timeout_sec)
+            if proc.returncode < 0:
+                return _guard_error("E_GATEWAY_INTERRUPTED", f"domain {cmd_label} was interrupted; stop and report", trace_ctx=(domain, orig_args), domain=domain["directory"], command=cmd_label)
+            sys.stdout.write(_inject_identity_notice_into_stdout(proc.stdout, notice, compact=compact))
+            return proc.returncode
+        proc = subprocess.run(py_cmd, env=env, check=False, timeout=timeout_sec)
+        if proc.returncode < 0:
+            return _guard_error("E_GATEWAY_INTERRUPTED", f"domain {cmd_label} was interrupted; stop and report", trace_ctx=(domain, orig_args), domain=domain["directory"], command=cmd_label)
+        return proc.returncode
+    except subprocess.TimeoutExpired:
+        return _guard_error("E_GATEWAY_TIMEOUT", f"domain command '{cmd_label}' timed out after {timeout_sec}s", trace_ctx=(domain, orig_args), domain=domain["directory"], command=cmd_label)
+
+
+def _list_available_domain_tools(ws_root: Path, dom_dir: Path) -> Tuple[List[str], List[str]]:
+    td = dom_dir / "tools"
+    dom_tools = [p.stem for p in sorted(td.glob("*.py")) if p.is_file() and not _is_link(ws_root, p) and p.name != "__init__.py"] if (td.is_dir() and not _is_link(ws_root, td)) else []
+    seen = set(dom_tools)
+    std_tools: List[str] = []
+    for sd in (dom_dir / "_bundled_std_ops", ws_root / "GewuSpace/tools/std-ops"):
+        if sd.is_dir() and not _is_link(ws_root, sd):
+            for p in sorted(sd.glob("*.py")):
+                if p.is_file() and not _is_link(ws_root, p) and p.name != "__init__.py" and p.stem not in seen:
+                    seen.add(p.stem)
+                    std_tools.append(p.stem)
+    return dom_tools, std_tools
+
+
+def _dispatch_domain_tool(ws_root: Path, domain: Dict[str, Any], eff_rest: List[str], env: Dict[str, str], *, id_decision: Dict[str, Any], orig_args: List[str]) -> int:
+    dom_dir = Path(domain["path"]).resolve()
+    dom_id, alias = str(domain.get("domain_id") or domain["directory"]), str(domain["cli_alias"])
+    env["GEWU_CARTRIDGE_PATH"], env["GEWU_WORKSPACE_ROOT"] = str(dom_dir), str(ws_root)
+    ro_py = (str(env.get("GEWU_MOUNT_MODE") or "").strip().lower() == "ro") or (str(env.get("GEWU_WORKSPACE_RO") or "").strip() == "1")
+    is_compact = _has_compact_flag(eff_rest)
+    dom_tools, std_tools = _list_available_domain_tools(ws_root, dom_dir)
+    idx, list_flag, help_flag = 0, False, False
+    while idx < len(eff_rest):
+        tok = str(eff_rest[idx])
+        if tok == "--list":
+            list_flag, idx = True, idx + 1
+            continue
+        if tok in ("-h", "--help", "help"):
+            help_flag, idx = True, idx + 1
+            continue
+        if tok == "--compact" or tok.startswith("--compact="):
+            idx += 1
+            continue
+        eq = ("=" in tok and tok.startswith("--"))
+        k = tok.split("=", 1)[0] if eq else tok
+        if k in ("--actor", "--trace", "--mount-mode") and (eq or idx + 1 < len(eff_rest)):
+            idx += 1 if eq else 2
+            continue
+        break
+    if list_flag or help_flag or idx >= len(eff_rest):
+        pl: Dict[str, Any] = {"schema": "gewu.domain-tools/v1", "ok": True, "domain_id": dom_id, "cli_alias": alias, "invoke_syntax": f"./gewu.command {alias} tool <tool_name> [args...]", "domain_tools": dom_tools, "shared_std_ops": std_tools}
+        if id_decision.get("need_notice") and id_decision.get("notice"):
+            pl = _prepend_identity_notice(pl, id_decision["notice"])
+        return _emit_ok(pl, compact=is_compact)
+    raw_tname, tool_argv = str(eff_rest[idx]).strip(), list(eff_rest[idx + 1 :])
+    tname = raw_tname[:-3] if raw_tname.endswith(".py") else raw_tname
+    if not re.fullmatch(r"[a-z][a-z0-9_]{1,47}", tname):
+        return _guard_error("E_INVALID_TOOL_NAME", f"非法工具名称 '{raw_tname}'（须为小写字母开头的下划线脚本名，不含路径分隔符）", recovery=[alias, "tool", "--list"], trace_ctx=(domain, orig_args))
+    tool_script = next((cand for base_d in (dom_dir / "tools", dom_dir / "_bundled_std_ops", ws_root / "GewuSpace/tools/std-ops") for cand in [base_d / f"{tname}.py"] if base_d.is_dir() and not _is_link(ws_root, base_d) and cand.is_file() and not _is_link(ws_root, cand) and base_d.resolve() in cand.resolve().parents), None)
+    if tool_script is None:
+        return _guard_error("E_TOOL_NOT_FOUND", f"域 '{alias}' 未找到工具 '{tname}'（本域 tools/ 与空间共享 std-ops/ 均不存在）", recovery=[alias, "tool", "--list"], trace_ctx=(domain, orig_args), available_tools=sorted([*dom_tools, *std_tools]))
+    stxt = tool_script.read_text("utf-8", errors="ignore")
+    strip_gw_opts = {opt for opt in ("--actor", "--trace") if f'"{opt}"' not in stxt and f"'{opt}'" not in stxt}
+    if strip_gw_opts and tool_argv:
+        cleaned_targv: List[str] = []
+        ti = 0
+        while ti < len(tool_argv):
+            tt = str(tool_argv[ti])
+            if tt == "--":
+                cleaned_targv.extend(tool_argv[ti:])
+                break
+            eq = ("=" in tt and tt.startswith("--"))
+            if (tt.split("=", 1)[0] if eq else tt) in strip_gw_opts:
+                ti += 1 if eq else min(2, len(tool_argv) - ti)
+                continue
+            cleaned_targv.append(tool_argv[ti])
+            ti += 1
+        tool_argv = cleaned_targv
+    timeout_sec = 1800 if (tname == "cockpit_stage" and tool_argv[:1] == ["serve"]) else 120
+    notice = id_decision["notice"] if (id_decision.get("need_notice") and id_decision.get("notice") and not id_decision.get("skip_capture")) else None
+    return _run_py_script(ws_root, tool_script, tool_argv, env, ro_py=ro_py, timeout_sec=timeout_sec, notice=notice, compact=is_compact, domain=domain, orig_args=orig_args, cmd_label="tool")
+
+
+def _maybe_dispatch_shared_cockpit(ws_root: Path, domain: Dict[str, Any], target: Path, eff_rest: List[str], env: Dict[str, str], *, ro_py: bool, id_decision: Dict[str, Any], orig_args: List[str]) -> Optional[int]:
+    dom_dir = Path(domain["path"]).resolve()
+    if (dom_dir / "tools/cockpit_stage.py").is_file() or any(t in ("-h", "--help") for t in eff_rest):
+        return None
+    mode_val, port_val, idle_val = "", None, "1800"
+    proj_rest: List[str] = []
+    i = 0
+    while i < len(eff_rest):
+        tok = str(eff_rest[i])
+        eq = ("=" in tok and tok.startswith("--"))
+        k, v = (tok.split("=", 1)[0], tok.split("=", 1)[1].strip()) if eq else (tok, (str(eff_rest[i + 1]).strip() if i + 1 < len(eff_rest) else ""))
+        if k in ("--mode", "--port", "--idle-sec") and (eq or i + 1 < len(eff_rest)):
+            if k == "--mode":
+                mode_val = v
+                proj_rest.extend([tok] if eq else [tok, eff_rest[i + 1]])
+            elif k == "--port":
+                port_val = v
+            else:
+                idle_val = v
+                proj_rest.extend([tok] if eq else [tok, eff_rest[i + 1]])
+            i += 1 if eq else 2
+            continue
+        proj_rest.append(tok)
+        i += 1
+    eff_port_s = "0" if port_val is None else port_val
+    if mode_val != "cockpit" or not re.fullmatch(r"-?\d+", eff_port_s) or not re.fullmatch(r"-?\d+", idle_val):
+        return None
+    port_i, idle_i = int(eff_port_s), int(idle_val)
+    if port_i < 0 or port_i > 65535 or idle_i < 1 or idle_i > 86400 or os.environ.get("GEWU_ISOLATION_TIER", "").strip().lower() in ("tier2", "tier3") or env.get("GEWU_ISOLATION_TIER", "").strip().lower() in ("tier2", "tier3"):
+        return None
+    ck_script = next((cand for base_d in (dom_dir / "_bundled_std_ops", ws_root / "GewuSpace/tools/std-ops") for cand in [base_d / "cockpit_stage.py"] if base_d.is_dir() and not _is_link(ws_root, base_d) and cand.is_file() and not _is_link(ws_root, cand)), None)
+    if ck_script is None:
+        return None
+    env["GEWU_CARTRIDGE_PATH"], env["GEWU_WORKSPACE_ROOT"] = str(dom_dir), str(ws_root)
+    py_base = [_runtime_python(ws_root), "-I", "-X", "utf8", *(["-B"] if ro_py else _pycache_args(ws_root))]
+    proj_proc = subprocess.run([*py_base, str(target), "ops", *proj_rest, "--port", "-1"], env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False, timeout=60)
+    if proj_proc.returncode != 0:
+        sys.stdout.write(proj_proc.stdout or proj_proc.stderr)
+        return proj_proc.returncode
+    try:
+        proj_obj = json.loads(proj_proc.stdout)
+    except json.JSONDecodeError:
+        sys.stdout.write(proj_proc.stdout)
+        return proj_proc.returncode
+    dom_id, resolved_sc = str(proj_obj.get("domain") or domain.get("domain_id") or domain["directory"]), str(proj_obj.get("scope") or "default")
+    ly = dom_dir / "schema/layout.yaml"
+    m_sd = re.search(r'^\s*system_dir\s*:\s*["\']?([^"\'#\r\n]+)["\']?\s*$', ly.read_text("utf-8", errors="ignore"), re.M) if (ly.is_file() and not _is_link(ws_root, ly)) else None
+    sdir = m_sd.group(1).strip().strip("/") if (m_sd and m_sd.group(1).strip().strip("/")) else "90-system"
+    ck_proc = subprocess.run([*py_base, str(ck_script), "serve", "--domain-dir", str(dom_dir), "--scope-root", f"vol://{dom_id}/{resolved_sc}", "--system-dir", sdir, "--port", str(port_i), "--idle-sec", str(idle_i)], env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
+    if ck_proc.returncode != 0:
+        return _guard_error("E_COCKPIT_SERVE_FAILED", (ck_proc.stderr or ck_proc.stdout or "cockpit serve failed").strip()[:240], trace_ctx=(domain, orig_args))
+    try:
+        out_obj = json.loads(ck_proc.stdout)
+        data_ck = out_obj.get("data", out_obj) if isinstance(out_obj, dict) else {"status": "stopped"}
+    except json.JSONDecodeError:
+        data_ck = {"status": "stopped"}
+    res_pl: Dict[str, Any] = {"ok": True, "domain": dom_id, "scope": resolved_sc, "action": "ops", "data": data_ck}
+    if id_decision.get("need_notice") and id_decision.get("notice"):
+        res_pl = _prepend_identity_notice(res_pl, id_decision["notice"])
+    return _emit_ok(res_pl, compact=_has_compact_flag(eff_rest))
+
+
+def _dispatch_domain_command(domain: Dict[str, Any], args: List[str], domains: Optional[List[Dict[str, Any]]] = None, *, peer_env: Optional[Dict[str, str]] = None) -> int:
+    if not args:
+        return _guard_error("E_MISSING_COMMAND", f"missing command for domain '{domain['cli_alias']}'", recovery=[domain["cli_alias"], "capabilities"], trace_ctx=(domain, args))
+    raw_cmd, use_delegate = args[0], False
+    if raw_cmd in ("-h", "--help", "help") and len(args) == 1:
+        raw_cmd, rest = "capabilities", []
+    elif raw_cmd == "--ops" and domain.get("is_kernel_domain"):
+        raw_cmd, rest = "ops", list(args[1:])
+    elif raw_cmd.startswith("--"):
+        rest = list(args)
+        use_delegate = bool(domain.get("facade_delegate"))
+        raw_cmd = "facade"
+    else:
+        rest = list(args[1:])
+
+    ws_root = Path(domain.get("workspace_root") or domain["path"].parent).resolve()
+    dom_id, is_trial_m = str(domain.get("domain_id") or domain["directory"]), bool(domain.get("is_trial_mount"))
+    if domain.get("is_kernel_domain"):
+        fw_err = _verify_space_registry_firmware(ws_root, domain["path"], dom_id, is_trial_mount=is_trial_m, expected_fw_sha16=str(domain.get("trial_expected_fw_sha16") or ""))
+        if fw_err is not None:
+            err_c, err_detail = fw_err
+            return _guard_error(err_c, f"封存 runtime/ 固件或注册表校验失败：{err_detail}" if err_c != "E_FIRMWARE_TAMPERED" else f"封存 runtime/ 固件哈希校验失败：{err_detail}", trace_ctx=(domain, args), **({"tampered_files": [err_detail]} if err_c == "E_FIRMWARE_TAMPERED" else {}))
+        cm_dfg = _load_common_module(ws_root)
+        if not is_trial_m and raw_cmd != "test" and cm_dfg is not None and hasattr(cm_dfg, "read_space_governance") and hasattr(cm_dfg, "verify_domain_controlled_assets"):
+            try:
+                dfg_mode = str(cm_dfg.read_space_governance(ws_root).get("domain_files_guard") or "off").strip().lower()
+            except RuntimeError as exc:
+                msg_g = str(exc)
+                return _guard_error(msg_g.split(":", 1)[0].strip() if (msg_g.startswith("E_") and ":" in msg_g) else "E_GOVERNANCE_CORRUPT", msg_g, trace_ctx=(domain, args))
+            if dfg_mode == "strict":
+                da_err = cm_dfg.verify_domain_controlled_assets(ws_root, domain["path"], dom_id)
+                if da_err is not None:
+                    return _guard_error(da_err[0], da_err[2], trace_ctx=(domain, args), tampered_files=da_err[1])
+
+    raw_ext_vmap = str(os.environ.get("GEWU_VOLUME_MAP") or "").strip()
+    env = _inject_portable_git_path(ws_root, _sanitized_env())
+    if peer_env:
+        env.update(peer_env)
+    env.pop("GEWU_AUDIT_READONLY", None)
+    env.pop("GEWU_WORKSPACE_RO", None)
+    cm, id_mod = _load_common_module(ws_root), _load_identity_module(ws_root)
+    if _has_space_control_plane(ws_root):
+        if cm is None:
+            return _guard_error("E_COMMON_MODULE_MISSING", "空间控制面缺少或非法篡改 GewuSpace/tools/_common.py，拒绝无守卫执行", trace_ctx=(domain, args))
+        if id_mod is None or not hasattr(id_mod, "inspect_domain_dispatch"):
+            return _guard_error("E_IDENTITY_MODULE_MISSING", "空间控制面缺少或非法篡改 GewuSpace/tools/agent_identity.py，拒绝无守卫执行", trace_ctx=(domain, args))
+    if raw_cmd != "test" and cm is not None and hasattr(cm, "read_space_governance"):
+        try:
+            gov_aud = cm.read_space_governance(ws_root)
+            aud_doms = gov_aud.get("audit_readonly_domains")
+            if isinstance(aud_doms if aud_doms is not None else ["GewuAudit"], list) and dom_id in (aud_doms if aud_doms is not None else ["GewuAudit"]):
+                env["GEWU_AUDIT_READONLY"] = "1"
+        except RuntimeError:
+            pass
+    if cm is not None and hasattr(cm, "resolve_effective_mount_mode"):
+        try:
+            if cm.resolve_effective_mount_mode(ws_root, env) == "ro":
+                if raw_cmd == "test":
+                    env.pop("GEWU_MOUNT_MODE", None)
+                    env["GEWU_WORKSPACE_RO"] = "1"
+                else:
+                    env["GEWU_MOUNT_MODE"] = "ro"
+        except RuntimeError as exc:
+            return _guard_error(str(exc).split(":", 1)[0].strip() if str(exc).startswith("E_") else "E_SPACE_CONFIG_ERROR", str(exc), trace_ctx=(domain, args))
+    if cm is not None and hasattr(cm, "build_volume_map_json"):
+        try:
+            vmap_json = cm.build_volume_map_json(ws_root, {})
+        except RuntimeError as exc:
+            return _guard_error(str(exc).split(":", 1)[0].strip() if str(exc).startswith("E_") else "E_VOLUMES_CONFIG_ERROR", str(exc), trace_ctx=(domain, args))
+        if raw_ext_vmap and raw_ext_vmap != (vmap_json or ""):
+            return _guard_error("E_UNTRUSTED_VOLUME_MAP", "网关禁止注入未授权的外部 GEWU_VOLUME_MAP；请使用 ./gewu.command volumes set <dir> 统一配置数据卷根目录", recovery=["volumes", "status"], trace_ctx=(domain, args))
+        if raw_cmd != "test":
+            if is_trial_m and domain.get("trial_volume_root"):
+                env["GEWU_VOLUME_MAP"] = json.dumps({dom_id: str(Path(domain["trial_volume_root"]).resolve())}, ensure_ascii=False)
+            elif vmap_json:
+                env["GEWU_VOLUME_MAP"] = vmap_json
+    elif raw_ext_vmap:
+        return _guard_error("E_UNTRUSTED_VOLUME_MAP", "网关禁止注入未授权的外部 GEWU_VOLUME_MAP", recovery=["volumes", "status"], trace_ctx=(domain, args))
+    elif raw_cmd != "test" and is_trial_m and domain.get("trial_volume_root"):
+        env["GEWU_VOLUME_MAP"] = json.dumps({dom_id: str(Path(domain["trial_volume_root"]).resolve())}, ensure_ascii=False)
+
+    id_decision: Dict[str, Any] = {"allow": True, "cleaned_rest": list(rest), "inject_env": {}, "inject_argv": [], "need_notice": False, "notice": None, "skip_capture": False}
+    if raw_cmd == "capabilities" and domain.get("is_kernel_domain") and domain.get("facade_delegate"):
+        if id_mod is not None:
+            id_decision = id_mod.inspect_domain_dispatch(ws_root, env, domain["cli_alias"], "capabilities", [], domain_id=dom_id)
+            env.update(id_decision.get("inject_env") or {})
+        target = _safe_domain_script(domain["path"], str(domain["facade_delegate"]))
+        env["GEWU_CARTRIDGE_PATH"], env["GEWU_WORKSPACE_ROOT"] = str(domain["path"]), str(ws_root)
+        ro_cap = (str(env.get("GEWU_MOUNT_MODE") or "").strip().lower() == "ro") or (str(env.get("GEWU_WORKSPACE_RO") or "").strip() == "1")
+        is_cap_compact = _has_compact_flag(rest)
+        cap_fwd = ["capabilities", *(["--compact"] if is_cap_compact else [])]
+        cap_notice = id_decision["notice"] if (id_decision.get("need_notice") and id_decision.get("notice")) else None
+        inproc_rc = _try_dispatch_kernel_inproc(ws_root, domain, target, cap_fwd, env, ro_py=ro_cap, identity_notice=cap_notice, compact=is_cap_compact)
+        return inproc_rc if inproc_rc is not None else _run_py_script(ws_root, target, cap_fwd, env, ro_py=ro_cap, timeout_sec=30, notice=cap_notice, compact=is_cap_compact, domain=domain, orig_args=args, cmd_label="capabilities")
+
+    if raw_cmd == "capabilities":
+        cap_payload: Dict[str, Any] = {
+            "schema": "gewu.cli-capabilities/2", "ok": True, "cli_alias": domain["cli_alias"], "app_id": domain["app_id"],
+            "directory": domain["directory"], **({"entry_skills": domain["entry_skills"]} if domain.get("entry_skills") else {}),
+            "security_tier": domain["security_tier"], "backup_supported": domain["backup_supported"], "commands": sorted([*domain["routes"].keys(), "capabilities"]),
+        }
+        if id_mod is not None:
+            id_decision = id_mod.inspect_domain_dispatch(ws_root, env, domain["cli_alias"], "capabilities", [], domain_id=dom_id)
+            if id_decision.get("need_notice") and id_decision.get("notice"):
+                cap_payload = _prepend_identity_notice(cap_payload, id_decision["notice"])
+        return _emit_ok(cap_payload, compact=_has_compact_flag(rest))
+
+    if not use_delegate and raw_cmd not in domain["routes"]:
+        return _unknown_selector("E_UNKNOWN_COMMAND", raw_cmd, f"unknown command '{raw_cmd}' for domain '{domain['cli_alias']}'", [domain["cli_alias"], "capabilities"], trace_ctx=(domain, args), available_commands=sorted([*domain["routes"].keys(), "capabilities"]))
+
+    if id_mod is not None:
+        id_decision = id_mod.inspect_domain_dispatch(ws_root, env, domain["cli_alias"], raw_cmd, rest, domain_id=dom_id)
+        if not id_decision.get("allow", True):
+            return _guard_error(str(id_decision.get("block_code") or "E_IDENTITY_REQUIRED"), str(id_decision.get("block_message") or "执勤身份未登记"), recovery=id_decision.get("block_recovery"), trace_ctx=(domain, args), **(id_decision.get("block_extra") or {}))
+        env.update(id_decision.get("inject_env") or {})
+
+    eff_rest = list(id_decision.get("cleaned_rest") if "cleaned_rest" in id_decision else rest)
+    if is_trial_m and id_mod is not None and raw_cmd not in ("capabilities", "describe", "help", "-h", "--help", "test"):
+        sp_mod = _load_space_tool(ws_root, "spec", "_dispatch_spec.py")
+        if sp_mod is not None and hasattr(sp_mod, "check_hidden_slot_access"):
+            cli_act = sp_mod.extract_cli_flags(eff_rest)[0].get("actor") if hasattr(sp_mod, "extract_cli_flags") else None
+            act_s = str(cli_act if (cli_act is not None and str(cli_act).strip()) else (env.get("GEWU_ACTOR") or "")).strip()
+            r_map = (json.loads((ws_root / ".runtime/identity/sessions.json").read_text("utf-8")).get("roster") or {}) if (ws_root / ".runtime/identity/sessions.json").is_file() else {}
+            r_rec = r_map.get(act_s) if isinstance(r_map.get(act_s), dict) else None
+            r_role = str((r_rec or {}).get("role") or "main")
+            lin_w = bool(id_mod._has_writer_in_lineage(r_map, r_rec)) if hasattr(id_mod, "_has_writer_in_lineage") else False
+            hid_err = sp_mod.check_hidden_slot_access(Path(domain["path"]), actor=act_s, actor_role=r_role, raw_cmd=raw_cmd, args=eff_rest, lineage_has_writer=lin_w)
+            if hid_err is not None:
+                return _guard_error(hid_err[0], hid_err[1], recovery=[domain["cli_alias"], "status"], trace_ctx=(domain, args))
+
+    if raw_cmd == "describe":
+        intro_mod = _load_introspect_module(ws_root)
+        if intro_mod is None or not hasattr(intro_mod, "dispatch_describe_cli"):
+            return _guard_error("E_INTROSPECT_MODULE_MISSING", "缺少 GewuSpace/tools/domain_introspect.py 契约自省模块", trace_ctx=(domain, args))
+        rc_d, pl_d = intro_mod.dispatch_describe_cli(ws_root, domain["path"], eff_rest)
+        if id_decision.get("need_notice") and id_decision.get("notice") and isinstance(pl_d, dict):
+            pl_d = _prepend_identity_notice(pl_d, id_decision["notice"])
+        sys.stdout.write(_format_json_line(pl_d, compact=_has_compact_flag(eff_rest)))
+        return rc_d
+    if raw_cmd == "tool":
+        return _dispatch_domain_tool(ws_root, domain, eff_rest, env, id_decision=id_decision, orig_args=args)
+    if use_delegate and domain.get("facade_delegate"):
+        target, forwarded = _safe_domain_script(domain["path"], str(domain["facade_delegate"])), eff_rest
+    else:
+        route = domain["routes"][raw_cmd]
+        target = _safe_domain_script(domain["path"], route["script"])
+        forwarded = [raw_cmd, *eff_rest] if route.get("pass_cmd") else eff_rest
+
+    raw_mf = os.environ.get("GEWU_MOUNTS_FILE", "").strip()
+    mounts_file = (Path(raw_mf) if Path(raw_mf).is_absolute() else (ws_root / raw_mf)) if raw_mf else (ws_root / "gewu-mounts.json")
+    if raw_mf or mounts_file.exists() or _is_link(ws_root, mounts_file):
+        if _is_link(ws_root, mounts_file):
+            return _guard_error("E_UNSAFE_MOUNTS_FILE", "GEWU_MOUNTS_FILE 禁止指向符号链接", trace_ctx=(domain, args))
+        mf_real = mounts_file.resolve()
+        if mf_real != ws_root and ws_root not in mf_real.parents:
+            return _guard_error("E_UNSAFE_MOUNTS_FILE", "GEWU_MOUNTS_FILE 禁止越出当前工作区根目录", trace_ctx=(domain, args))
+        rel_mf = mf_real.relative_to(ws_root).parts if mf_real != ws_root else ()
+        if rel_mf and (rel_mf[0] == "volumes" or any(pt.endswith("-data") or pt in ("00-dropzone", "G01-dropzone", "05-dropzone", "60-workbench", "M02-workbench") for pt in rel_mf)):
+            return _guard_error("E_UNSAFE_MOUNTS_FILE", "GEWU_MOUNTS_FILE 禁止位于数据卷或投递区/工作台等非受控目录内", trace_ctx=(domain, args))
+    if domain.get("is_kernel_domain") and mounts_file.is_file() and raw_cmd != "test":
+        m_doms = _load_json(mounts_file).get("domains") or {}
+        tr = ((m_doms.get(domain["cli_alias"]) or m_doms.get(dom_id) or {}).get("transport") or {})
+        if tr.get("kind") == "unix_socket" and tr.get("endpoint"):
+            ep_p = Path(str(tr["endpoint"]))
+            ep_p = ep_p if ep_p.is_absolute() else (ws_root / ep_p)
+            if _is_link(ws_root, ep_p) or ep_p.suffix != ".sock":
+                return _guard_error("E_UNSAFE_MOUNTS_FILE", "unix_socket endpoint 禁止符号链接且须以 .sock 结尾", trace_ctx=(domain, args))
+            ep_real = Path(os.path.realpath(ep_p.parent)) / ep_p.name
+            rt_real, id_real, tmp_real = Path(os.path.realpath(ws_root / ".runtime")), Path(os.path.realpath(ws_root / ".runtime/identity")), Path(os.path.realpath(tempfile.gettempdir()))
+            if id_real == ep_real or id_real in ep_real.parents or (rt_real not in ep_real.parents and tmp_real not in ep_real.parents):
+                return _guard_error("E_UNSAFE_MOUNTS_FILE", "unix_socket endpoint 须位于工作区 .runtime/（非 identity/）或系统临时目录内", trace_ctx=(domain, args))
+            extra_sock = list(id_decision.get("inject_argv") or [])
+            eff_ro = ((id_decision.get("inject_env") or {}).get("GEWU_MOUNT_MODE") == "ro") or (str(env.get("GEWU_MOUNT_MODE") or "").strip().lower() == "ro")
+            if eff_ro:
+                sock_mm = id_mod._extract_cli_flags(forwarded[1:] if forwarded and not forwarded[0].startswith("-") else forwarded)[0].get("mount_mode") if id_mod is not None else None
+                if sock_mm is not None and str(sock_mm).strip().lower() != "ro":
+                    return _guard_error("E_MOUNT_MODE_ESCALATION", "Tier-2 Unix Socket 强制只读通道禁止通过 --mount-mode 提权为可写模式", trace_ctx=(domain, args))
+                if sock_mm is None:
+                    extra_sock.extend(["--mount-mode", "ro"])
+            return _forward_unix_socket(ep_p, [*forwarded, *extra_sock], int(tr.get("timeout_sec") or 120), identity_notice=(id_decision.get("notice") if id_decision.get("need_notice") else None), domain=domain)
+
+    raw_t = os.environ.get("GEWU_TEST_TIMEOUT_SEC", "").strip()
+    timeout_sec = (max(60, min(3600, int(raw_t))) if raw_t.isdigit() else 1800) if (raw_cmd in ("test", "benchmark") or (raw_cmd == "certify" and "--self" in rest)) else 120
+    if raw_cmd == "test":
+        env.pop("GEWU_ACTOR", None)
+        env.pop("GEWU_BADGE", None)
+    if domain.get("is_kernel_domain"):
+        env["GEWU_CARTRIDGE_PATH"], env["GEWU_WORKSPACE_ROOT"] = str(domain["path"]), str(ws_root)
+    ro_py = (str(env.get("GEWU_MOUNT_MODE") or "").strip().lower() == "ro") or (str(env.get("GEWU_WORKSPACE_RO") or "").strip() == "1")
+    if raw_cmd == "ops" and domain.get("is_kernel_domain"):
+        ck_rc = _maybe_dispatch_shared_cockpit(ws_root, domain, target, eff_rest, env, ro_py=ro_py, id_decision=id_decision, orig_args=args)
+        if ck_rc is not None:
+            return ck_rc
+    notice = id_decision["notice"] if (id_decision.get("need_notice") and id_decision.get("notice") and not id_decision.get("skip_capture")) else None
+    if raw_cmd != "test" and not (raw_cmd == "certify" and "--self" in rest) and not id_decision.get("skip_capture"):
+        inproc_rc = _try_dispatch_kernel_inproc(ws_root, domain, target, forwarded, env, ro_py=ro_py, identity_notice=notice, compact=_has_compact_flag(forwarded))
+        if inproc_rc is not None:
+            return inproc_rc
+    return _run_py_script(ws_root, target, forwarded, env, ro_py=ro_py, timeout_sec=timeout_sec, notice=notice, compact=_has_compact_flag(forwarded), domain=domain, orig_args=args, cmd_label=raw_cmd)
+
+
+def _forward_unix_socket(sock_path: Path, argv: List[str], timeout_sec: int, *, identity_notice: Optional[Dict[str, Any]] = None, domain: Optional[Dict[str, Any]] = None) -> int:
+    if not hasattr(socket, "AF_UNIX"):
+        return _guard_error("E_UNIX_SOCKET_UNSUPPORTED", "当前宿主 Python 环境不支持 AF_UNIX 套接字通道", trace_ctx=(domain, argv) if domain else None)
+    stdin_txt = ""
+    for idx, tok in enumerate(argv):
+        if (tok in ("--body-file", "--batch", "--payload", "--feedback-file") and idx + 1 < len(argv) and argv[idx + 1] == "-") or tok in ("--body-file=-", "--batch=-", "--payload=-", "--feedback-file=-"):
+            stdin_txt = sys.stdin.read()
+            break
+    cli = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    cli.settimeout(float(timeout_sec))
+    with cli:
+        cli.connect(str(sock_path))
+        cli.sendall(json.dumps({"argv": argv, "stdin": stdin_txt}, ensure_ascii=False).encode("utf-8"))
+        cli.shutdown(socket.SHUT_WR)
+        chunks: List[bytes] = []
+        tot_r = 0
+        while True:
+            buf = cli.recv(65536)
+            if not buf:
+                break
+            tot_r += len(buf)
+            if tot_r > _MAX_IPC_RESP_BYTES:
+                return _guard_error("E_IPC_FRAME_OVERSIZE", "Tier-2 Unix Socket 响应体超过安全上限（8 MiB）", trace_ctx=(domain, argv) if domain else None)
+            chunks.append(buf)
+    resp = json.loads(b"".join(chunks).decode("utf-8"))
+    cap = resp.get("capsule") or {}
+    if domain is not None and isinstance(cap, dict) and cap.get("ok") is True and "spill" not in (cap.get("capsule") or {}):
+        cli_mod_p = domain["path"] / "runtime/kernel/cli.py"
+        if cli_mod_p.is_file() and not cli_mod_p.is_symlink():
+            spec = importlib.util.spec_from_file_location("gewu_outer_spill_cli", str(cli_mod_p))
+            if spec is not None and spec.loader is not None:
+                mod = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(mod)
+                if hasattr(mod, "apply_payload_spill") and hasattr(mod, "_parse_flags") and argv:
+                    cmd_s = "ops" if argv[0] == "--ops" else str(argv[0])
+                    try:
+                        opts_s = mod._parse_flags(cmd_s, argv[1:], str(domain["cli_alias"]))
+                        cap = mod.apply_payload_spill(cap, workspace_root=Path(domain.get("workspace_root") or domain["path"].parent).resolve(), alias=str(domain["cli_alias"]), scope_id=str(cap.get("scope") or "default"), cmd=cmd_s, opts=opts_s)
+                    except Exception as exc:  # noqa: BLE001
+                        if getattr(exc, "code", "") == "E_SYMLINK_REFUSED":
+                            return _guard_error("E_SYMLINK_REFUSED", str(exc), trace_ctx=(domain, argv))
+    if identity_notice and isinstance(cap, dict):
+        cap = _prepend_identity_notice(cap, identity_notice)
+    sys.stdout.write(json.dumps(cap, ensure_ascii=False, indent=2) + "\n")
+    return int(resp.get("exit_code") or 0)
+
+
+def _pycache_args(workspace_root: Path) -> List[str]:
+    cache = workspace_root / ".runtime" / "pycache"
+    try:
+        cache.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return ["-B"]
+    return ["-X", f"pycache_prefix={cache}"]
+
+
+def _runtime_python(workspace_root: Path) -> str:
+    env = workspace_root / ".runtime/install-env/venv"
+    receipt = workspace_root / ".runtime/install-env/INSTALL_RECEIPT.json"
+    if not env.exists() and not receipt.is_file() and not (workspace_root / "INSTALL_RECEIPT.json").is_file():
+        return sys.executable
+    python = env / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    if not (env / "pyvenv.cfg").is_file() or not python.is_file():
+        raise ValueError("installed Python environment unavailable; repair the local installation")
+    return str(python)
+
+
+def _is_ro_invocation(workspace_root: Path, args: List[str]) -> bool:
+    if str(os.environ.get("GEWU_MOUNT_MODE") or "").strip().lower() == "ro" or str(os.environ.get("GEWU_WORKSPACE_RO") or "").strip() == "1":
+        return True
+    for idx, tok in enumerate(args):
+        s = str(tok)
+        if s == "--":
+            break
+        if (s == "--mount-mode" and idx + 1 < len(args) and str(args[idx + 1]).strip().lower() == "ro") or (s.startswith("--mount-mode=") and s.split("=", 1)[1].strip().lower() == "ro"):
+            return True
+    sp_md = workspace_root / "GewuSpace/SPACE.md"
+    if sp_md.is_file() and not _is_reparse_or_symlink(sp_md):
+        try:
+            return bool(re.search(r'^\s*default_mount_mode\s*:\s*["\']?ro["\']?\s*$', sp_md.read_text("utf-8", errors="ignore"), re.M))
+        except OSError:
+            return False
+    return False
+
+
+def _configure_gateway_pycache(workspace_root: Path, args: List[str]) -> None:
+    if _is_ro_invocation(workspace_root, args):
+        sys.dont_write_bytecode, sys.pycache_prefix = True, None
+        return
+    if getattr(sys, "pycache_prefix", None):
+        sys.dont_write_bytecode = False
+        return
+    rt_base, pc_dir = workspace_root / ".runtime", workspace_root / ".runtime/pycache"
+    if _is_reparse_or_symlink(rt_base) or _is_reparse_or_symlink(pc_dir):
+        sys.dont_write_bytecode = True
+        return
+    try:
+        pc_dir.mkdir(parents=True, exist_ok=True)
+        sys.pycache_prefix, sys.dont_write_bytecode = str(pc_dir), False
+    except OSError:
+        sys.dont_write_bytecode = True
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    args = list(sys.argv[1:] if argv is None else argv)
+    is_compact = _has_compact_flag(args)
+    try:
+        workspace_root, local_domain = _detect_context()
+        _configure_gateway_pycache(workspace_root, args)
+        if not args:
+            return _guard_error("E_MISSING_ARGS", "usage: ./gewu.command <domain|space|pkg|volumes|mcp|web> <cmd> [args...] or ./gewu.command list-domains", recovery=["--help"])
+        if args[0] == "list-domains":
+            domains = _discover_domains(workspace_root)
+            return _emit_ok({
+                "schema": "gewu.cli-domains/2", "ok": True, "workspace_root": ".",
+                "domains": [
+                    {
+                        "cli_alias": d["cli_alias"], "app_id": d["app_id"], "directory": d["directory"],
+                        "security_tier": d["security_tier"], "backup_supported": d["backup_supported"],
+                        **({"trial_mount": True, "trial_sandbox": f"{d['trial_forge_scope']}/{d.get('trial_sandbox_dir', 'G03-sandbox')}/{d['trial_sandbox_id']}"} if d.get("is_trial_mount") else {}),
+                    }
+                    for d in domains
+                ],
+            }, compact=is_compact)
+        if args[0] == "space":
+            sp_mod = _load_space_module(workspace_root)
+            if sp_mod is None or not hasattr(sp_mod, "dispatch_space_cli"):
+                return _guard_error("E_SPACE_MODULE_MISSING", "缺少 GewuSpace/tools/gewu_space.py 空间管理模块")
+            rc_s, pl_s = sp_mod.dispatch_space_cli(workspace_root, args[1:], _inject_portable_git_path(workspace_root, _sanitized_env()))
+            sys.stdout.write(_format_json_line(pl_s, compact=is_compact))
+            return rc_s
+        if args[0] == "mcp":
+            mcp_mod = _load_space_tool(workspace_root, "mcp", "gewu_mcp.py")
+            if mcp_mod is None or not hasattr(mcp_mod, "dispatch_mcp_cli"):
+                return _guard_error("E_MCP_MODULE_MISSING", "缺少 GewuSpace/tools/gewu_mcp.py MCP 桥接模块")
+            return int(mcp_mod.dispatch_mcp_cli(workspace_root, args[1:], _inject_portable_git_path(workspace_root, _sanitized_env())))
+        if args[0] == "web":
+            web_mod = _load_space_tool(workspace_root, "web", "gewu_web.py")
+            if web_mod is None or not hasattr(web_mod, "dispatch_web_cli"):
+                return _guard_error("E_WEB_MODULE_MISSING", "当前工作区未安装可选 Web 组件（缺少 GewuWeb/gewu_web.py）")
+            env_w = _inject_portable_git_path(workspace_root, _sanitized_env())
+            web_args = list(args[1:])
+            if not any(str(t) in ("-h", "--help", "help") for t in web_args):
+                id_mod_w = _load_identity_module(workspace_root)
+                w_role = ""
+                if id_mod_w is not None and hasattr(id_mod_w, "lookup_session_record"):
+                    srec_w = id_mod_w.lookup_session_record(workspace_root, env_w, touch=False)
+                    if isinstance(srec_w, dict) and srec_w.get("role"):
+                        w_role = str(srec_w["role"]).strip().lower()
+                    elif env_w.get("GEWU_ACTOR") and (workspace_root / ".runtime/identity/sessions.json").is_file():
+                        rmap_w = json.loads((workspace_root / ".runtime/identity/sessions.json").read_text("utf-8")).get("roster") or {}
+                        rrec_w = rmap_w.get(str(env_w["GEWU_ACTOR"]).strip())
+                        if isinstance(rrec_w, dict):
+                            w_role = str(rrec_w.get("role") or "").strip().lower()
+                if w_role in ("planner", "reviewer", "worker"):
+                    has_user_by = any(
+                        (str(web_args[j]) == "--by" and j + 1 < len(web_args) and str(web_args[j + 1]).strip().casefold() in ("user", "admin", "superadmin", "human"))
+                        or (str(web_args[j]).startswith("--by=") and str(web_args[j]).split("=", 1)[1].strip().casefold() in ("user", "admin", "superadmin", "human"))
+                        for j in range(len(web_args))
+                    )
+                    if not (has_user_by and sys.stdin.isatty()):
+                        ec_w = "E_PLANNER_READONLY" if w_role == "planner" else ("E_REVIEWER_READONLY" if w_role == "reviewer" else "E_ACTOR_SPOOF_BLOCKED")
+                        return _guard_error(ec_w, f"已绑定 Agent 会话角色 '{w_role}' 禁止越权拉起本地 Web 审批台（须由人类在交互终端执行）")
+            rc_w, pl_w = web_mod.dispatch_web_cli(workspace_root, web_args, env_w)
+            if pl_w is not None:
+                sys.stdout.write(_format_json_line(pl_w, compact=is_compact))
+            return int(rc_w)
+        if args[0] == "pack":
+            pk_mod = _load_space_tool(workspace_root, "pack_registry", "pack_registry.py")
+            sb_mod = _load_space_tool(workspace_root, "sandbox_runner", "sandbox_runner.py")
+            cm_pk = _load_common_module(workspace_root)
+            if pk_mod is None or sb_mod is None:
+                return _guard_error("E_PACK_MODULE_MISSING", "缺少 GewuSpace/tools/pack_registry.py 或 sandbox_runner.py")
+            env_pk, raw_p_rest = _sanitized_env(), list(args[1:])
+            raw_sub_pk = str(raw_p_rest[0]).strip().lower() if raw_p_rest else "help"
+            id_mod_pk = _load_identity_module(workspace_root)
+            if id_mod_pk is not None and hasattr(id_mod_pk, "inspect_space_tool_dispatch"):
+                dec_pk = id_mod_pk.inspect_space_tool_dispatch(workspace_root, env_pk, "pack", raw_p_rest, require_human_or_admin=(raw_sub_pk in ("approve", "revoke", "grant", "grant-domains")))
+                if not dec_pk.get("allow", True):
+                    return _guard_error(str(dec_pk.get("block_code") or "E_PACK_GUARD_BLOCKED"), str(dec_pk.get("block_message") or "第三方技能包控制面操作被治理守卫拦截"), recovery=dec_pk.get("block_recovery"))
+                p_rest = list(dec_pk.get("cleaned_args") or raw_p_rest)
+                env_pk = {**env_pk, **dict(dec_pk.get("inject_env") or {})}
+            else:
+                p_rest = raw_p_rest
+            vbase_pk = cm_pk.resolve_volumes_root(workspace_root, env_pk) if (cm_pk is not None and hasattr(cm_pk, "resolve_volumes_root")) else (workspace_root / "volumes").resolve()
+            rt_pk = Path(env_pk.get("GEWU_RUNTIME_ROOT") or (workspace_root / ".runtime")).resolve()
+            ov_pk = Path(env_pk.get("GEWU_OVERLAY_ROOT") or (vbase_pk / ".gewu")).resolve()
+            sub_pk = str(p_rest[0]).strip().lower() if p_rest else "help"
+            if sub_pk in ("approve", "revoke", "grant", "grant-domains"):
+                actor_tok = str(env_pk.get("GEWU_ACTOR") or "").strip()
+                for idx_a, tok_a in enumerate(p_rest):
+                    if tok_a == "--actor" and idx_a + 1 < len(p_rest):
+                        actor_tok = str(p_rest[idx_a + 1]).strip()
+                    elif tok_a.startswith("--actor="):
+                        actor_tok = tok_a.split("=", 1)[1].strip()
+                if actor_tok and actor_tok.casefold() not in ("user", "admin", "superadmin", "human"):
+                    return _guard_error("E_HUMAN_SIGNOFF_REQUIRED", f"Agent 身份 '{actor_tok}' 禁止自行批准或吊销第三方 Skill（须由人类执行）")
+                pid_pk = str(p_rest[1]).strip() if len(p_rest) >= 2 and not str(p_rest[1]).startswith("-") else ""
+                if not pid_pk:
+                    return _guard_error("E_MISSING_ARGS", f"用法：./gewu.command pack {sub_pk} <pack_id> [--domains GewuResearch,GewuProduct]")
+                if sub_pk == "revoke":
+                    rc_pk, pl_pk = pk_mod.revoke_pack(vbase_pk, ov_pk, pid_pk)
+                else:
+                    doms_arg: List[str] = []
+                    for idx_d, tok_d in enumerate(p_rest[2:]):
+                        if tok_d == "--domains" and idx_d + 3 < len(p_rest):
+                            doms_arg.extend(x.strip() for x in str(p_rest[idx_d + 3]).split(",") if x.strip())
+                        elif tok_d.startswith("--domains="):
+                            doms_arg.extend(x.strip() for x in tok_d.split("=", 1)[1].split(",") if x.strip())
+                    rc_pk, pl_pk = pk_mod.approve_pack(vbase_pk, ov_pk, pid_pk, domains=(doms_arg or None))
+                sys.stdout.write(_format_json_line(pl_pk, compact=is_compact))
+                return int(rc_pk)
+            if sub_pk == "import" and len(p_rest) >= 2:
+                sp_pk = Path(p_rest[1]) if Path(p_rest[1]).is_absolute() else (Path.cwd() / p_rest[1]).resolve()
+                rc_pk, pl_pk = pk_mod.import_pack(workspace_root, vbase_pk, ov_pk, rt_pk, sp_pk, build_env=("--build-env" in p_rest and "--no-env" not in p_rest))
+                sys.stdout.write(_format_json_line(pl_pk, compact=is_compact))
+                return int(rc_pk)
+            if sub_pk == "catalog":
+                dom_c = ""
+                for idx_c, tok_c in enumerate(p_rest[1:]):
+                    if tok_c == "--domain" and idx_c + 2 < len(p_rest):
+                        dom_c = str(p_rest[idx_c + 2])
+                    elif tok_c.startswith("--domain="):
+                        dom_c = tok_c.split("=", 1)[1]
+                rc_pk, pl_pk = pk_mod.catalog_packs(ov_pk, domain=dom_c, include_all=("--all" in p_rest))
+                sys.stdout.write(_format_json_line(pl_pk, compact=is_compact))
+                return int(rc_pk)
+            if sub_pk == "inspect" and len(p_rest) >= 2:
+                rc_pk, pl_pk = pk_mod.inspect_pack(ov_pk, str(p_rest[1]).strip(), allow_unapproved=("--unapproved" in p_rest))
+                sys.stdout.write(_format_json_line(pl_pk, compact=is_compact))
+                return int(rc_pk)
+            if sub_pk == "run" and len(p_rest) >= 3:
+                in_l: List[str] = []
+                ex_l: List[str] = []
+                dm_r, pr_r = "GewuResearch", ""
+                ir = 3
+                while ir < len(p_rest):
+                    tk_r = str(p_rest[ir])
+                    if tk_r == "--":
+                        ex_l.extend(str(x) for x in p_rest[ir + 1 :])
+                        break
+                    if tk_r == "--in" and ir + 1 < len(p_rest):
+                        in_l.append(str(p_rest[ir + 1]))
+                        ir += 2
+                    elif tk_r.startswith("--in="):
+                        in_l.append(tk_r.split("=", 1)[1])
+                        ir += 1
+                    elif tk_r == "--domain" and ir + 1 < len(p_rest):
+                        dm_r = str(p_rest[ir + 1])
+                        ir += 2
+                    elif tk_r.startswith("--domain="):
+                        dm_r = tk_r.split("=", 1)[1]
+                        ir += 1
+                    elif tk_r == "--project" and ir + 1 < len(p_rest):
+                        pr_r = str(p_rest[ir + 1])
+                        ir += 2
+                    elif tk_r.startswith("--project="):
+                        pr_r = tk_r.split("=", 1)[1]
+                        ir += 1
+                    else:
+                        ex_l.append(tk_r)
+                        ir += 1
+                rc_pk, pl_pk = sb_mod.run_pack_sandboxed(workspace_root, vbase_pk, ov_pk, rt_pk, str(p_rest[1]).strip(), str(p_rest[2]).strip(), input_files=in_l, extra_args=ex_l, domain_id=dm_r, project_id=pr_r)
+                sys.stdout.write(_format_json_line(pl_pk, compact=is_compact))
+                return int(rc_pk)
+            return _emit_ok({"schema": "gewu.pack-registry/v1", "ok": True, "usage": ["./gewu.command pack <import|catalog|inspect|approve|revoke|run> ..."]}, compact=is_compact)
+        if args[0] == "pkg":
+            gpkg = _tools_dir(workspace_root) / "gewu_pkg"
+            if not gpkg.is_file() or _is_reparse_or_symlink(gpkg):
+                return _guard_error("E_PKG_MODULE_MISSING", "缺少 GewuSpace/tools/gewu_pkg 包管理脚本")
+            raw_pkg_rest = [a for a in args[1:] if a != "--compact" and not str(a).startswith("--compact=")]
+            if not raw_pkg_rest:
+                return _guard_error("E_MISSING_ARGS", "用法：./gewu.command pkg <init|list|verify|online|offline|update|delete> ...", recovery=["pkg", "--help"])
+            env_p = _inject_portable_git_path(workspace_root, _sanitized_env())
+            id_mod = _load_identity_module(workspace_root)
+            if id_mod is None or not hasattr(id_mod, "inspect_space_tool_dispatch"):
+                return _guard_error("E_IDENTITY_MODULE_MISSING", "缺少或非法篡改 GewuSpace/tools/agent_identity.py 执勤身份模块，拒绝执行 pkg 命令")
+            dec_p = id_mod.inspect_space_tool_dispatch(workspace_root, env_p, "pkg", list(args[1:]))
+            if not dec_p.get("allow", True):
+                return _guard_error(str(dec_p.get("block_code") or "E_PKG_GUARD_BLOCKED"), str(dec_p.get("block_message") or "包管理写操作被守卫拦截"), recovery=dec_p.get("block_recovery"))
+            cleaned_pkg = list(dec_p.get("cleaned_args") if "cleaned_args" in dec_p else raw_pkg_rest)
+            pkg_sub = str(cleaned_pkg[0]).strip().lower() if cleaned_pkg else ""
+            if pkg_sub in ("list", "verify", "-h", "--help", "help") or (len(cleaned_pkg) >= 2 and cleaned_pkg[1] in ("-h", "--help")):
+                pkg_mod = _load_pkg_module(workspace_root)
+                if pkg_mod is not None and hasattr(pkg_mod, "dispatch_pkg_verified"):
+                    rc_in, pl_in = pkg_mod.dispatch_pkg_verified(workspace_root.resolve(), cleaned_pkg)
+                    sys.stdout.write(_format_json_line(pl_in, compact=is_compact))
+                    return rc_in
+            fwd_pkg = list(dec_p.get("subprocess_args") if "subprocess_args" in dec_p else cleaned_pkg)
+            if is_compact and "--compact" not in fwd_pkg:
+                fwd_pkg.append("--compact")
+            env_p.update(dec_p.get("inject_env") or {})
+            env_p["GEWU_WORKSPACE_ROOT"] = str(workspace_root.resolve())
+            try:
+                return subprocess.run([_runtime_python(workspace_root), "-I", "-X", "utf8", *_pycache_args(workspace_root), str(gpkg), *fwd_pkg], cwd=str(workspace_root), env=env_p, check=False, timeout=600).returncode
+            except subprocess.TimeoutExpired:
+                return _guard_error("E_GATEWAY_TIMEOUT", "pkg command timed out after 600s")
+        if args[0] == "volumes":
+            cm = _load_common_module(workspace_root)
+            if cm is None or not hasattr(cm, "dispatch_volumes_cli"):
+                return _guard_error("E_COMMON_MODULE_MISSING", "缺少 GewuSpace/tools/_common.py 外部数据卷配置模块")
+            env_v, id_mod = _sanitized_env(), _load_identity_module(workspace_root)
+            if id_mod is None or not hasattr(id_mod, "inspect_space_tool_dispatch"):
+                return _guard_error("E_IDENTITY_MODULE_MISSING", "缺少或非法篡改 GewuSpace/tools/agent_identity.py 执勤身份模块，拒绝执行 volumes 命令")
+            dec_v = id_mod.inspect_space_tool_dispatch(workspace_root, env_v, "volumes", list(args[1:]))
+            if not dec_v.get("allow", True):
+                return _guard_error(str(dec_v.get("block_code") or "E_VOLUMES_GUARD_BLOCKED"), str(dec_v.get("block_message") or "数据卷配置写操作被守卫拦截"), recovery=dec_v.get("block_recovery"))
+            fwd_v = list(dec_v.get("cleaned_args") if "cleaned_args" in dec_v else args[1:])
+            env_v.update(dec_v.get("inject_env") or {})
+            rc_v, pl_v = cm.dispatch_volumes_cli(workspace_root, fwd_v, env_v)
+            if rc_v == 0 and fwd_v and fwd_v[0] in ("set", "reset"):
+                sp_mod = _load_space_module(workspace_root)
+                if sp_mod is not None and hasattr(sp_mod, "sync_catalog") and (workspace_root / "GewuSpace/SPACE.md").is_file():
+                    try:
+                        sp_mod.sync_catalog(workspace_root, env_v)
+                    except Exception as exc_sc:  # noqa: BLE001
+                        pl_v["catalog_sync_warning"] = str(cm.redact_host_paths(str(exc_sc), ws_root=workspace_root, env=env_v))
+            sys.stdout.write(_format_json_line(pl_v, compact=is_compact))
+            return rc_v
+        if args[0] in ("whoami", "checkin", "identity-mode", "admin", "acl"):
+            id_mod = _load_identity_module(workspace_root)
+            if id_mod is None:
+                return _guard_error("E_IDENTITY_MODULE_MISSING", "缺少 GewuSpace/tools/agent_identity.py 执勤身份模块")
+            rc_id, pl_id = id_mod.dispatch_cli(workspace_root, args[0], args[1:], _sanitized_env())
+            sys.stdout.write(_format_json_line(pl_id, compact=is_compact))
+            return rc_id
+        if local_domain is not None:
+            domains = _discover_domains(workspace_root)
+            if args[0] == "peer-call":
+                return _dispatch_peer_call(domains, args[1:], local_domain)
+            ltoks = {local_domain["cli_alias"].casefold(), local_domain["app_id"].casefold(), local_domain["directory"].casefold()}
+            return _dispatch_domain_command(local_domain, args[1:] if (args[0].casefold() in ltoks and len(args) >= 2) else args, domains=domains)
+        if args[0] in ("-h", "--help", "help"):
+            domains = _discover_domains(workspace_root)
+            tpref = "GewuSpace/tools" if (workspace_root / "GewuSpace/tools").is_dir() else "wstools"
+            return _emit_ok({
+                "schema": "gewu.cli-gateway/2", "ok": True,
+                "usage": [
+                    "./gewu.command space [status|init|sync-catalog|doctor|check-volumes|gc|governance]",
+                    "./gewu.command pkg <init|list|verify|online|offline|update|delete> ...",
+                    "./gewu.command volumes [status|set <target_dir>|reset]",
+                    "./gewu.command mcp [--domain <Domain>] [--list-tools]",
+                    "./gewu.command web [--port 0] [--idle-sec 1800] [--snapshot]",
+                    "./gewu.command list-domains",
+                    "./gewu.command whoami [--roster] [--blind-check <作者>,<审阅>]",
+                    "./gewu.command checkin --client <1-22|client> [--custom-client <名称>] [--model <模型>] [--role main|reviewer|worker|planner] [--parent-actor <父代号>] [--scope-allowlist <s1,s2>] [--scope <绑定实例>]",
+                    "./gewu.command identity-mode [--set enforce|remind|auto] [--require-badge on|off]",
+                    "./gewu.command admin <init|elevate|status|revoke> ...",
+                    "./gewu.command acl <status|mode|grant|revoke|bind-scope> ...",
+                    "./gewu.command <domain> capabilities",
+                    "./gewu.command <domain> <status|put|query|search|trash|gate|ops|describe|tool> [args...]",
+                    f"./{tpref}/gewu_space.command <status|init|sync-catalog|doctor|check-volumes|gc|governance>",
+                    f"./{tpref}/gewu_pkg.command <init|list|verify|online|offline|update|delete> ...",
+                    f"./{tpref}/set_volumes.command <target_dir|--status|--reset>",
+                ],
+                "discovered_aliases": [d["cli_alias"] for d in domains],
+            })
+        domains = _discover_domains(workspace_root)
+        if args[0] == "peer-call":
+            return _dispatch_peer_call(domains, args[1:])
+        domain, err_code = _resolve_domain(domains, args[0])
+        return (err_code if err_code is not None else 2) if domain is None else _dispatch_domain_command(domain, args[1:], domains=domains)
+    except ValueError as exc:
+        msg = str(exc) if str(exc) == "installed Python environment unavailable; repair the local installation" else "invalid gateway configuration; check public domain contracts"
+        return _guard_error("E_GATEWAY_INTERNAL", msg)
+    except Exception:  # noqa: BLE001
+        return _guard_error("E_GATEWAY_INTERNAL", "gateway execution failed; check local runtime and public domain contracts")
+
+
+if __name__ == "__main__":
+    sys.exit(main())

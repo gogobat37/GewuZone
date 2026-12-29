@@ -1,0 +1,13 @@
+schema: "gewu.governance/v1"
+identity_mode: "enforce"
+require_badge: false
+acl_mode: "off"
+human_control_level: "delegated"
+domain_human_control_levels: {}
+require_sealed_releases: true
+audit_readonly_domains: ["GewuAudit"]
+
+anti_exfiltration:
+  max_cards_per_query: 15
+  max_lines_per_window: 250
+  max_egress_bytes_per_min: 262144

@@ -1,0 +1,27 @@
+---
+name: product-playbook
+description: GewuProduct 总控入口。创建或列出产品（支持中文名）、执行文档与对话统一入口路由（G01-G13）、管理原位状态机迭代与单层抗雪崩回跳、启用 shadow-rw 沙箱与快照备份时启用。
+---
+# 产品建库、G01–G13 统一主干路由、抗雪崩回跳与生命周期运维
+
+1. **列出或创建新产品**（`init-scope` 自动在 `GewuProduct-YYMM-8hex/` 创建 `G01-dropzone`..`G13-spec`、`M01-decision`、`M02-workbench`、`S10-system` 与 `MANIFEST-YYMM-8hex.md`，并原生返回 `staging_zones`、`staging_files_count` 与 `awaiting_staging_input`，严禁用 `Glob`、`ls` 或 `find` 猜物理路径；如需补齐各分区目录 `_index.base` 可按需执行 `base_kanban.py sync --scope "<产品名>" --only-missing`）：
+   ```sh
+   ./gewu.command product ops --mode list-scopes
+   ./gewu.command product ops --mode init-scope --title "<产品全名>" --actor <Agent>
+   ```
+   - **新产品空投递区停手确认红线**：刚建好的产品 `G01-dropzone/` 天然为空（`awaiting_staging_input: true`）。若用户仅要求创建产品而尚未口述需求，**必须停手**：向用户报告投递目录 `vol://GewuProduct/<产品名>/G01-dropzone/{doc-prd,doc-ref}/`，仅询问 1 个问题（请用户放入文档原件后入库，还是直接在对话中提供需求），**严禁擅自切入多轮需求提问**。
+2. **冷启动、在途状态机断点续接、清单同步与包级多轴状态诊断**：依次执行 `./gewu.command product status --scope "<产品名>"`（读取 `staging_zones`、`staging_files_count`、`awaiting_staging_input`；查看单包生命周期加 `--package <SPEC-ID>` 原生返回 `lifecycle_axes`、`missing_sidecars` 与 `unscoped_active_ids`）、`query --scope "<产品名>" --brief "<需求原话>"`（若存在处于 `pending`/`revising`/`in_review` 的发现层或建模层卡片，直接在原卡上续接讨论）与 `query --usecase "冷启动"`。同步更新任务清单 `MANIFEST-YYMM-8hex.md` 的标题、摘要、标签与门禁状态统一走网关命令 `./gewu.command space manifest-sync --domain GewuProduct --scope "<任务ID>" [--title ...] [--short-title ...] [--summary ...] [--tags ...] --sync-gates`（严禁手写脚本直改清单 YAML）。
+3. **Stage 1–8 统一主干路由、全类型标题两位序号前缀、六态/七态同构状态机与单层抗雪崩回跳**：
+   - **全类型标题两位序号前缀**（`01-<标题>`、`02-<标题>`...）：`GewuProduct` 全部 12 类新建卡片（及修改标题时）均须按同类型唯一递增顺序给 `title` 加 2 位及以上数字前缀（如 `--set title="01-门户结构定义配置与唯一启用"`），落盘文件名自动为 `<ID>-01-<标题>.md`；投递区由 `intake_dropzone.py ingest` 自动补前缀，`rules.star` `before_put` 硬拦截缺失前缀且各门禁硬校验同类型序号不重号。
+   - **Stage 1–2**（`G01 -> G04`，**文档与对话统一来源归拢**）：`G01-dropzone/{doc-prd,doc-ref}/` 有文件时调用 `python3 GewuProduct/tools/intake_dropzone.py ingest --scope "<产品名>" --actor <Agent>` 一键完成原件移入 `S10-system/archives/`、自动补两位序号前缀转译 `.md` 与 `S10-system/assets/`、切片 `G03-slices/`（含图调 `figures` 落 `G04-figures/`）；对话提供或补充原始需求时直接经 `put --type prd --set title="01-<主题>" --set source_kind=interactive --set request_key="intake-..."` 入账并用 `slice_build.py build --render-md` 切片（后续补料原位更新加 `--preserve-ids`）。**`G01`–`G04` 均直接走 `gate --id G01|G02|G03 --mode check` 确定性算子过门**（无需 Subagent 盲审；切片后下游一律只读 `G03-slices/` 与 `G04-figures/`，对应 `product-intake` / `product-brief` / `product-slice`）；
+   - **Stage 3–5**（`G05 -> G07`，**发现层三卡统一六态 `[pending, in_review, confirmed, revising, offline, retired]`**）：不论输入来自文档还是对话，均统一走 `G03 -> G07`，**禁止在 `wb-` 目录写中转草稿再搬运**——直接在 `G05-strategy..G07-requirement/` 正式目录建卡，草拟/重议保持 `pending`/`revising`，提审置 `in_review` 触发单次只读 Subagent 盲审、通过后无损切 `confirmed`（`confirmed` 态受 `before_put` 保护，**改文必先置 `status=revising`**）：
+     - `G05`（`STG` `pending/revising -> in_review -> confirmed`）：按信息量与缺口谱系决定 `STG` 表述方向（信息完备型 / 极简需求+富 `REF` 继承对齐型 / 探索高缺口框定型）；
+     - `G06`（`SCN` `pending/revising -> in_review -> confirmed`）：原位迭代业务场景角色、主路径与异常分支；
+     - `G07`（`REQ` `pending/revising -> in_review -> confirmed`）：单职责 `REQ`（硬约束零脑补，排期取舍记入 `REQ.decision: accepted|deferred|declined`）、`slice_query.py coverage` 软导航、`put --resolve-question` 沉淀 `S10-system/decisions/DEC-*.md` 与人类签批（`product-discovery` / `product-requirement`）；
+   - **Stage 6–7**（`G08–G11 -> G12`，**建模四卡统一七态 `[pending, in_review, confirmed, revising, frozen, offline, retired]`**）：9 节 `DESIGN.md` 主题选型（`product-system`）、`CMP`/`PG` 路由角色唯一锚点与 `DAT` 可执行 Schema 双套伴生样例（`product-modeling`）、`proto_replay.py` 双视口复测与 `PT` 挂载（`product-prototype`），全员经 `pending/revising -> in_review` 过 `G12` 独立盲审后置 `confirmed`（改文必先切 `revising`）；
+   - **新增文档/新信息重估 `STG`/`SCN`/`REQ`（增删改）、单层回跳与下游修正**：任何阶段新增 `PRD`/`REF`、更新既有文档或用户提供新信息时，先完成来源入账与保号重切（`intake_dropzone.py ingest [--file ... --update-id <ID>]` 或对话 `PRD` `--preserve-ids`）并直接过 `G01`/`G03`；随即运行 `slice_query.py reassess --domain-dir GewuProduct --scope "<产品名>" [--sources ...] [--query "..."]` 与 `slice_query.py impact --ids <拟改或拟删卡> [--action modify|delete]` 识别受影响 `STG`/`SCN`/`REQ` 与下游影响锥（含 `update_order`、`delete_order`、`blocking_fields` 与 `touched_frozen_specs`）。**删卡必先按 `delete_order` 自底向上解绑下游再 `trash --mode offline`**（触及冻结 `SPEC` 先由人类 `reopen-revision`）；**增改按 `G05(STG) -> G06(SCN) -> G07(REQ)` 逐层分层新鲜度收敛**（`G05`–`G07` 仅检本层上游新鲜度，不被未修正下游阻塞；改文先切 `revising`，无契约变动直接 `--touch-fresh` 阻尼）；最后按 `update_order` 修正或 `--touch-fresh` 下游 `GRP/THM/CMP/PG/DAT/PT/SPEC` 顺流过 `G08–G11`–`G13`（单层回跳 `max_backjump_depth = 1`，跨门回跳与同卡退修均 `<= 2` 次，重审统一 `--focused` 复用 `carried_pass`）；
+   - **Stage 8**（`G13 / G13a / G13b`）：冻结前校验包内 `CMP/PG/DAT/PT == confirmed` 且 100% 清零 `[推断]`/`[待定]`/`[待确认]`（`gate_g13` 硬拦截）、同版签批自动将 `CMP/PG/DAT/PT` 锁定为 `frozen`（`reopen-revision` 自动恢复 `confirmed`）、`packs/bundle-export --require-frozen` 导出 `<SPEC>-handoff-archive.zip`、`G13a` `GewuTicket` `DLV` 双域联动（保持冻结 `SPEC` 基线零篡改与 `REQ` `status=confirmed`，登记 `REQ.ticket_id`）及 `G13b` `put --id <REQ> --attach acceptance_receipt=...` 弹性盲测结单（`product-review-freeze` / `product-handoff`）。
+   - 默认交互模式每过一道门禁停手汇报；`mandate` 与 `G07`/`G13` `human-signoff` 属人类签批操作，若空间处于严格人机分离模式，Agent 严禁在会话内试跑 `--by User`，应停手并向人类提供带 `--expected-sha` 的签批命令。
+4. **机器构建沙箱、影子沙箱与快照备份**：
+   - 切片、原型与样例构建临时沙箱统一用 `./gewu.command product tool workbench open|list|get|close --scope "<产品名>" ...` 管理（不存放业务讨论卡）；
+   - 批量试错使用 `--mount-mode shadow-rw` 与 `./gewu.command product tool volume_git` 快照；快照备份用 `python3 packs/bundle-export/scripts/bundle_export.py backup|verify-backup --domain-dir GewuProduct --scope "<产品名>"`。

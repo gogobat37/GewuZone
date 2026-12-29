@@ -1,0 +1,36 @@
+# gewu-compiled-from: blueprint.yaml | bp_sha16=75db9bebed93f8b4 | content_sha16=7515704e9cf98445
+system_dir: "S10-system"
+cold_dir: "_inactive"
+system_subdirs: ["assets", "templates", "archives", "logs", "history", "state", "tmp"]
+decision_archive: {subdir: "decisions", prefix: "DEC", doc_type: "decision"}
+id_mode: "compact_hash"
+scope_mode: "scoped_instance"
+scope_prefix: "GewuProduct"
+strict_root_clean: false
+snapshot_ignore_dirs: ["archives", "assets", "tmp"]
+scan_skip_dirs: ["G01-dropzone", "G03-slices", "G04-figures", "M01-decision", "M02-workbench", "M03-exports", "S10-system", "evidence"]
+zones:
+  G01-dropzone:
+    kind: "staging"
+    subdirs: ["doc-prd", "doc-ref"]
+    on_ingest: "move"
+    report_in_status: true
+    empty_hint: "投递区 G01-dropzone/ 当前为空：请先向用户告知投递路径并确认是投放文档原件还是直接口述需求，严禁擅自切入多轮需求提问"
+    nonempty_hint: "python3 GewuProduct/tools/intake_dropzone.py ingest --scope {scope}"
+  M01-decision: {kind: "unmanaged", on_ingest: "keep"}
+  M02-workbench: {kind: "unmanaged", on_ingest: "keep"}
+  M03-exports: {kind: "output"}
+init_dirs: ["G03-slices", "G04-figures"]
+partitions:
+  prd: "G02-source"
+  ref: "G02-source"
+  strategy: "G05-strategy"
+  scenario: "G06-scenario"
+  requirement: "G07-requirement"
+  group: "G08-group"
+  theme: "G09-components"
+  component: "G09-components"
+  page: "G10-pages"
+  data_rule: "G11-data-rule"
+  prototype: "G12-prototype"
+  spec: "G13-spec"

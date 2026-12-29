@@ -1,0 +1,590 @@
+"""Sub-second in-process hot validation loop (`./gewu.command forge check`).
+
+Validates domain blueprint sync, sealed kernel contract, AST & anti-bloat budgets,
+naming clarity, Tier-1 Markdown/Mermaid hygiene, and read-only live-volume compatibility
+in a single Python process without spawning heavy sandbox certification sub-processes.
+"""
+from __future__ import annotations
+
+import ast, importlib.util, re
+from collections import deque
+from itertools import product
+from pathlib import Path
+import sys as _sys
+_FG_ROOT = Path(__file__).resolve().parents[1]
+for _p in (str(_FG_ROOT / 'runtime'), str(_FG_ROOT)):
+    if _p not in _sys.path:
+        _sys.path.insert(0, _p)
+import time
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+
+from kernel.codec import COMMON_TRACE_ORDER, KERNEL_MANAGED_ORDER
+from kernel.schema import load_and_lint_domain
+from kernel.store import IDStore, KernelError, assert_within_fence
+
+from workshop import blueprint_compiler, efficiency_check, naming_linter, tool_linter
+
+_SKIP_TOP = frozenset({
+    "GewuSpace", "GewuTrack", "wstools", "ObPack", "volumes", "packages", "packs",
+    "vendor", "demo", "build", "dist", "logs", "backups", "instances", "outputs",
+})
+
+
+def _load_std_mod(ws_root: Path, forge_root: Path, stem: str) -> Optional[Any]:
+    for cand in (
+        ws_root / "GewuSpace/tools/std-ops" / f"{stem}.py",
+        forge_root / "substrate/tool-catalog" / f"{stem}.py",
+    ):
+        if cand.is_file() and not cand.is_symlink():
+            sp = importlib.util.spec_from_file_location(f"gw_fast_{stem}", str(cand))
+            if sp and sp.loader:
+                mod = importlib.util.module_from_spec(sp)
+                sp.loader.exec_module(mod)
+                return mod
+    return None
+
+
+def _discover_online_domains(ws_root: Path) -> Dict[str, Path]:
+    out: Dict[str, Path] = {}
+    for ch in sorted(ws_root.iterdir()):
+        if not ch.is_dir() or ch.is_symlink() or ch.name.startswith(".") or ch.name in _SKIP_TOP:
+            continue
+        if (ch / "DOMAIN.md").is_file() or (ch / "domain.yaml").is_file():
+            out[ch.name] = ch
+    return out
+
+
+def _resolve_volumes_base(ws_root: Path) -> Path:
+    cm_p = ws_root / "GewuSpace/tools/_common.py"
+    if cm_p.is_file() and not cm_p.is_symlink():
+        sp = importlib.util.spec_from_file_location("gw_fast_cm", str(cm_p))
+        if sp and sp.loader:
+            mod = importlib.util.module_from_spec(sp)
+            sp.loader.exec_module(mod)
+            return mod.resolve_volumes_root(ws_root)
+    return ws_root / "volumes"
+
+
+def _check_markdown_and_mermaid(dom_dir: Path, style_mod: Any, mm_mod: Any) -> List[str]:
+    errs: List[str] = []
+    md_targets: List[Path] = []
+    for top_md in ("DOMAIN.md", "AGENTS.md"):
+        p = dom_dir / top_md
+        if p.is_file() and not p.is_symlink():
+            md_targets.append(p)
+    for sub in ("rubrics", "rules"):
+        sd = dom_dir / sub
+        if sd.is_dir() and not sd.is_symlink():
+            md_targets.extend(sorted(p for p in sd.glob("*.md") if p.is_file() and not p.is_symlink()))
+    skd = dom_dir / "skills"
+    if skd.is_dir() and not skd.is_symlink():
+        md_targets.extend(sorted(p for p in skd.glob("*/SKILL.md") if p.is_file() and not p.is_symlink()))
+
+    for mp in md_targets:
+        rel = mp.relative_to(dom_dir).as_posix()
+        raw = mp.read_text("utf-8", errors="replace")
+        if style_mod is not None:
+            _fn = getattr(style_mod, "check_markdown_text", None) or getattr(style_mod, "lint_markdown_text", None) or getattr(style_mod, "lint_text", None)
+            rep = _fn(raw, tier=1) if _fn is not None else {}
+            for issue in (rep.get("errors") or [])[:3]:
+                msg = issue.get("message") if isinstance(issue, dict) else str(issue)
+                errs.append(f"{rel}: E_MD_STYLE: {msg}")
+        if mm_mod is not None and "```mermaid" in raw and hasattr(mm_mod, "lint_markdown_text"):
+            mrep = mm_mod.lint_markdown_text(raw, source=rel)
+            if isinstance(mrep, dict) and not mrep.get("ok", True):
+                for me in (mrep.get("errors") or [])[:3]:
+                    msg = me.get("message") if isinstance(me, dict) else str(me)
+                    errs.append(f"{rel}: E_MERMAID_SYNTAX: {msg}")
+    return errs
+
+
+def _check_ro_volume_compat(ws_root: Path, domain_id: str, cfg: Mapping[str, Any]) -> Tuple[List[str], int]:
+    vbase = _resolve_volumes_base(ws_root)
+    vol_dir = vbase / f"{domain_id}-data"
+    if not vol_dir.is_dir() or vol_dir.is_symlink():
+        return [], 0
+    errs: List[str] = []
+    scanned = 0
+    is_single = (cfg.get("storage") or {}).get("scope_mode") == "singleton"
+    scopes = [vol_dir] if is_single else [
+        p for p in sorted(vol_dir.iterdir())
+        if p.is_dir() and not p.is_symlink() and not p.name.startswith((".", "_"))
+    ]
+    for sc in scopes:
+        st = IDStore(dict(cfg), sc, sc.name, mount_mode="ro")
+        try:
+            st.check_strict_root_clean()
+            cards = st.scan_cards()
+        except Exception as exc:  # noqa: BLE001
+            errs.append(f"vol://{domain_id}/{sc.name}: {exc}")
+            continue
+        for cid, c in sorted(cards.items()):
+            scanned += 1
+            if c.object_type not in st.objects:
+                errs.append(f"vol://{domain_id}/{sc.name}/{cid}: 对象类型 '{c.object_type}' 未在契约声明")
+                continue
+            sp = st.objects[c.object_type]
+            allowed_st = [str(s) for s in (sp.get("statuses") or ["active"])]
+            if c.status not in allowed_st:
+                errs.append(f"vol://{domain_id}/{sc.name}/{cid}: 状态 '{c.status}' 不在允许集合 {allowed_st}")
+            for rf in (sp.get("required_fields") or []):
+                val = c.meta.get(str(rf))
+                if val in (None, "") or (isinstance(val, str) and not val.strip()):
+                    errs.append(f"vol://{domain_id}/{sc.name}/{cid}: 缺少必填字段 '{rf}'")
+            if st.strict_fields:
+                sf_s = {
+                    str(sl.get("sha_field"))
+                    for sl in (sp.get("sidecar_slots") or {}).values()
+                    if isinstance(sl, dict) and sl.get("sha_field")
+                }
+                cf_s = {str(sp["citation_field"])} if sp.get("citation_field") else set()
+                leg = (
+                    set(KERNEL_MANAGED_ORDER)
+                    | set(COMMON_TRACE_ORDER)
+                    | {str(x) for x in (sp.get("required") or [])}
+                    | {str(x) for x in (sp.get("required_fields") or [])}
+                    | {str(x) for x in (sp.get("optional") or [])}
+                    | {str(x) for x in (sp.get("optional_fields") or [])}
+                    | {str(x) for x in (sp.get("allow_empty") or [])}
+                    | set((sp.get("enums") or {}).keys())
+                    | set((sp.get("types") or {}).keys())
+                    | sf_s
+                    | cf_s
+                )
+                unk = sorted(k for k in c.meta if k not in leg)
+                if unk:
+                    errs.append(f"vol://{domain_id}/{sc.name}/{cid}: 存量卡片字段 {unk} 未在契约声明")
+    return errs, scanned
+
+
+_FSM_TERMINAL_HINTS = frozenset({"retired", "archived", "cancelled", "superseded", "done", "closed"})
+
+
+def _fsm_guard_sat(exprs: Sequence[str]) -> List[Dict[str, Any]]:
+    vs = sorted({v for e in exprs for v in re.findall(r"\bcard\.([A-Za-z_][A-Za-z0-9_]*)\b", e)})[:5]
+    if any(any(fn in e for fn in ("matches(", "len(", "in dicts.")) for e in exprs):
+        return [{}]
+    if not vs:
+        try: return [{}] if all(bool(eval(e, {"__builtins__": {}}, {})) for e in exprs) else []
+        except Exception: return [{}]
+    doms = [[0, 1] if any(t in v for t in ("count", "num", "retry", "age")) else [False, True] for v in vs]
+    class _C:
+        def __init__(self, d: Dict[str, Any]) -> None: self._d = d
+        def __getattr__(self, k: str) -> Any: return self._d.get(k, 0)
+    sat: List[Dict[str, Any]] = []
+    for vals in product(*doms):
+        env = dict(zip(vs, vals))
+        try:
+            if all(bool(eval(e, {"__builtins__": {}}, {"card": _C(env)})) for e in exprs): sat.append(env)
+        except Exception:
+            sat.append(env)
+    return sat
+
+
+def _check_blueprint_fsm(did: str, cfg: Mapping[str, Any]) -> List[str]:
+    """Bounded pure-stdlib FSM checker (reachability, non-terminal dead-end w/ freeze_rules, livelock SCC, guard asymmetry)."""
+    objs = cfg.get("objects") if isinstance(cfg.get("objects"), dict) else {}
+    freeze_targets: Dict[str, bool] = {}
+    for sp in objs.values():
+        if not isinstance(sp, dict): continue
+        pp = sp.get("package_policy") if isinstance(sp.get("package_policy"), dict) else {}
+        for fr in (pp.get("freeze_rules") or sp.get("freeze_rules") or []):
+            if isinstance(fr, dict):
+                lk = bool(fr.get("lock", True))
+                for t in (fr.get("types") or []):
+                    freeze_targets[str(t)] = freeze_targets.get(str(t), False) or lk
+    errs: List[str] = []
+    for oname, sp in sorted(objs.items()):
+        if not isinstance(sp, dict): continue
+        sts = [str(s) for s in (sp.get("statuses") or []) if str(s)]
+        trans = sp.get("transitions") if isinstance(sp.get("transitions"), dict) else {}
+        if not sts or not trans: continue
+        settled = {str(s) for s in (sp.get("settled_statuses") or []) if str(s)}
+        tguards = sp.get("transition_guards") if isinstance(sp.get("transition_guards"), dict) else {}
+        adj: Dict[str, List[str]] = {s: [] for s in sts}
+        if oname in freeze_targets and "confirmed" in sts and "frozen" in sts:
+            adj["confirmed"].append("frozen")
+        edge_sat: Dict[Tuple[str, str], List[Dict[str, Any]]] = {}
+        edge_exprs: Dict[Tuple[str, str], List[str]] = {}
+        for src, dsts in trans.items():
+            for dst in (dsts or []):
+                glist = [str(g.get("expr") or "") for g in (tguards.get(f"{src}->{dst}") or []) if isinstance(g, dict) and g.get("expr")]
+                if glist:
+                    sat = _fsm_guard_sat(glist)
+                    edge_sat[(str(src), str(dst))], edge_exprs[(str(src), str(dst))] = sat, glist
+                    if not sat:
+                        errs.append(f"{did}/{oname}: E_FSM_UNSATISFIABLE_GUARD: 边 {src}->{dst} 守卫永假")
+                        continue
+                adj.setdefault(str(src), []).append(str(dst))
+        init = sts[0]
+        reach = {init}; q = deque([init])
+        while q:
+            u = q.popleft()
+            for v in adj.get(u, []):
+                if v not in reach: reach.add(v); q.append(v)
+        for st in sts:
+            if st not in reach: errs.append(f"{did}/{oname}: E_FSM_UNREACHABLE_STATE: 状态 '{st}' 从 '{init}' 不可达")
+        locked_term = {"frozen"} if (freeze_targets.get(oname) and "frozen" in settled) else set()
+        for st in sts:
+            if st in reach and st not in (_FSM_TERMINAL_HINTS | locked_term) and not adj.get(st):
+                errs.append(f"{did}/{oname}: E_FSM_NON_TERMINAL_DEAD_END: 可达非终态 '{st}' 出度为 0")
+        goals = settled | (set(sts) & _FSM_TERMINAL_HINTS)
+        rev: Dict[str, List[str]] = {s: [] for s in sts}
+        for u, vs in adj.items():
+            for v in vs: rev.setdefault(v, []).append(u)
+        conv = set(goals); rq = deque(goals)
+        while rq:
+            u = rq.popleft()
+            for p in rev.get(u, []):
+                if p not in conv: conv.add(p); rq.append(p)
+        idx_c, stk, low, idx_m, on_s, sccs = [0], [], {}, {}, set(), []
+        def _tarjan(v: str) -> None:
+            idx_m[v] = low[v] = idx_c[0]; idx_c[0] += 1; stk.append(v); on_s.add(v)
+            for w in adj.get(v, []):
+                if w not in idx_m: _tarjan(w); low[v] = min(low[v], low[w])
+                elif w in on_s: low[v] = min(low[v], idx_m[w])
+            if low[v] == idx_m[v]:
+                comp = []
+                while True:
+                    w = stk.pop(); on_s.remove(w); comp.append(w)
+                    if w == v: break
+                sccs.append(comp)
+        for n in sts:
+            if n not in idx_m: _tarjan(n)
+        for comp in sccs:
+            if len(comp) >= 2 and any(s in reach for s in comp) and not any(s in conv for s in comp):
+                errs.append(f"{did}/{oname}: E_FSM_NON_CONVERGING_CYCLE: 环路 {sorted(comp)} 无法收敛至终态/定稿态")
+        seen_p = set()
+        for (a, b), sat_ab in edge_sat.items():
+            pk = tuple(sorted((a, b)))
+            if pk in seen_p or (b, a) not in edge_sat or not sat_ab or not edge_sat[(b, a)]: continue
+            va = {v for e in edge_exprs[(a, b)] for v in re.findall(r"\bcard\.([A-Za-z_][A-Za-z0-9_]*)\b", e)}
+            vb = {v for e in edge_exprs[(b, a)] for v in re.findall(r"\bcard\.([A-Za-z_][A-Za-z0-9_]*)\b", e)}
+            if (va & vb) and not _fsm_guard_sat([*edge_exprs[(a, b)], *edge_exprs[(b, a)]]):
+                seen_p.add(pk); errs.append(f"{did}/{oname}: E_FSM_GUARD_ASYMMETRY_DEADLOCK: 互逆边 {a}<->{b} 守卫互斥死锁")
+    return errs
+
+
+def check_single_domain(
+    dom_dir: Path,
+    *,
+    ws_root: Path,
+    style_mod: Any,
+    mm_mod: Any,
+    probe_help: bool = False,
+    check_live_volume: bool = True,
+    check_efficiency: bool = False,
+    strict_efficiency: bool = False,
+) -> Dict[str, Any]:
+    t0 = time.perf_counter()
+    errs: List[str] = []
+    warnings: List[str] = []
+
+    # 1. Sealed kernel contract load & lint (never touches runtime/kernel/*)
+    cfg: Dict[str, Any] = {}
+    gate_order: List[str] = []
+    try:
+        cfg, rep = load_and_lint_domain(dom_dir, require_full_cartridge=True)
+        gate_order = list(rep.gate_order)
+        if not rep.ok:
+            errs.extend(rep.errors)
+        warnings.extend(rep.warnings)
+    except Exception as exc:  # noqa: BLE001
+        errs.append(f"E_SCHEMA_LOAD_FAILED: {exc}")
+
+    did = str(cfg.get("domain_id") or dom_dir.name)
+    alias = str(cfg.get("cli_alias") or "")
+
+    # 2. Tool/hook AST, blueprint sync & anti-bloat budgets (includes verify_blueprint_sync)
+    tlint = tool_linter.lint_domain_tools_and_hooks(dom_dir, run_help_probe=probe_help, enforce_blueprint=True)
+    if not tlint["ok"]:
+        errs.extend(tlint["errors"])
+
+    # 3. Naming clarity linter
+    nlint = naming_linter.lint_domain_naming(dom_dir)
+    if not nlint.get("ok", True):
+        errs.extend(str(e) for e in (nlint.get("errors") or []))
+
+    # 4. Markdown Tier-1 & Mermaid syntax
+    errs.extend(_check_markdown_and_mermaid(dom_dir, style_mod, mm_mod))
+
+    # 4.5 Bounded FSM model check (E9-a)
+    if cfg:
+        errs.extend(_check_blueprint_fsm(did, cfg))
+
+    # 5. Read-only live-volume card compatibility
+    scanned_cards = 0
+    if check_live_volume and cfg:
+        vol_errs, scanned_cards = _check_ro_volume_compat(ws_root, did, cfg)
+        errs.extend(vol_errs)
+
+    # 6. Call-chain & volume hygiene efficiency checks (static always as warnings; full volume/trace when --efficiency)
+    eff_findings: List[Dict[str, Any]] = []
+    if check_efficiency:
+        vbase = _resolve_volumes_base(ws_root)
+        eff_findings = efficiency_check.run_domain_efficiency_checks(
+            dom_dir,
+            did,
+            vol_dir=(vbase / f"{did}-data"),
+            include_volume=check_live_volume,
+            ws_root=ws_root,
+        )
+        for ef in eff_findings:
+            msg = f"{ef['path']}: {ef['code']} [{ef['severity']}]: {ef['title']}"
+            if strict_efficiency and ef.get("severity") in ("P0", "P1"):
+                errs.append(msg)
+            else:
+                warnings.append(msg)
+    else:
+        static_eff, _, _, _ = efficiency_check.check_domain_static_efficiency(dom_dir, did)
+        for ef in static_eff:
+            warnings.append(f"{ef['path']}: {ef['code']} [{ef['severity']}]: {ef['title']}")
+
+    dedup_errs = list(dict.fromkeys(errs))
+    ms = round((time.perf_counter() - t0) * 1000.0, 2)
+    res_obj: Dict[str, Any] = {
+        "domain_id": did,
+        "cli_alias": alias,
+        "ok": not dedup_errs,
+        "elapsed_ms": ms,
+        "objects_count": len(cfg.get("objects") or {}),
+        "gates": gate_order,
+        "live_cards_checked": scanned_cards,
+        "budget": tlint.get("budget") or {},
+        "errors": dedup_errs,
+        "warnings": warnings,
+    }
+    if check_efficiency:
+        res_obj["efficiency_findings"] = eff_findings
+    return res_obj
+
+
+def cmd_check(*, runtime: Any, argv: Sequence[str], stdin_text: str = "") -> Dict[str, Any]:
+    del stdin_text
+    t_all = time.perf_counter()
+    ws_root = runtime.workspace_root.resolve()
+    forge_root = runtime.domain_root.resolve()
+
+    target = "all"
+    scope_arg = ""
+    sandbox_arg = ""
+    probe_help = False
+    check_efficiency = False
+    strict_efficiency = False
+    i = 0
+    args = list(argv)
+    while i < len(args):
+        tok = args[i]
+        if tok in ("-h", "--help"):
+            return {
+                "ok": True,
+                "command": "check",
+                "usage": "./gewu.command forge check [--target <Domain|all>] [--scope <ForgeScope> [--sandbox <NN>]] [--probe-help] [--efficiency] [--strict-efficiency]",
+            }
+        if tok == "--probe-help":
+            probe_help = True
+            i += 1
+        elif tok == "--efficiency":
+            check_efficiency = True
+            i += 1
+        elif tok == "--strict-efficiency":
+            check_efficiency = True
+            strict_efficiency = True
+            i += 1
+        elif tok in ("--target", "--scope", "--sandbox") and i + 1 < len(args):
+            val = args[i + 1].strip()
+            if tok == "--target":
+                target = val or "all"
+            elif tok == "--scope":
+                scope_arg = val
+            elif tok == "--sandbox":
+                sandbox_arg = val
+            i += 2
+        elif tok.startswith("--target="):
+            target = tok.split("=", 1)[1].strip() or "all"
+            i += 1
+        elif tok.startswith("--scope="):
+            scope_arg = tok.split("=", 1)[1].strip()
+            i += 1
+        elif tok.startswith("--sandbox="):
+            sandbox_arg = tok.split("=", 1)[1].strip()
+            i += 1
+        elif tok in ("--actor", "--by") and i + 1 < len(args):
+            i += 2
+        elif tok.startswith(("--actor=", "--by=")):
+            i += 1
+        elif not tok.startswith("-") and target == "all":
+            target = tok.strip() or "all"
+            i += 1
+        else:
+            raise KernelError("E_UNKNOWN_FLAG", f"forge check 不支持参数 '{tok}'")
+
+    style_mod = _load_std_mod(ws_root, forge_root, "md_style")
+    mm_mod = _load_std_mod(ws_root, forge_root, "mermaid_lint")
+
+    targets_to_run: List[Tuple[Path, bool]] = []
+    if scope_arg:
+        vbase = _resolve_volumes_base(ws_root)
+        sc_root = assert_within_fence(vbase / "GewuForge-data", vbase / "GewuForge-data" / scope_arg)
+        sb_root = (sc_root / "G03-sandbox") if (sc_root / "G03-sandbox").is_dir() else (sc_root / "30-sandbox")
+        if not sb_root.is_dir():
+            raise KernelError("E_SANDBOX_NOT_FOUND", f"未找到母机沙盘目录 vol://GewuForge/{scope_arg}/G03-sandbox")
+        if sandbox_arg:
+            sb_id = sandbox_arg.zfill(2) if sandbox_arg.isdigit() and len(sandbox_arg) == 1 else sandbox_arg
+            pkg_d = assert_within_fence(sb_root, sb_root / sb_id / "domain_pkg")
+        else:
+            cands = sorted(p for p in sb_root.iterdir() if p.is_dir() and not p.name.startswith(".") and (p / "domain_pkg").is_dir())
+            if not cands:
+                raise KernelError("E_SANDBOX_NOT_FOUND", f"作用域 {scope_arg} 下无可用 domain_pkg 沙盘")
+            pkg_d = cands[-1] / "domain_pkg"
+        if not pkg_d.is_dir():
+            raise KernelError("E_SANDBOX_NOT_FOUND", f"未找到候选域沙盘：{scope_arg}")
+        targets_to_run.append((pkg_d, True))
+    else:
+        online = _discover_online_domains(ws_root)
+        if target.lower() == "all":
+            targets_to_run = [(p, True) for _, p in sorted(online.items())]
+        else:
+            matched: Optional[Path] = None
+            tlo = target.casefold()
+            for did, dp in sorted(online.items()):
+                _, _, _, al = tool_linter._read_domain_tier_meta(dp)
+                if tlo in (did.casefold(), al.casefold()):
+                    matched = dp
+                    break
+            if matched is None:
+                raise KernelError("E_TARGET_DOMAIN_NOT_FOUND", f"未找到在线受管域 '{target}'")
+            targets_to_run.append((matched, True))
+
+    results: List[Dict[str, Any]] = []
+    failed_domains: List[str] = []
+    for dom_p, chk_vol in targets_to_run:
+        res = check_single_domain(
+            dom_p,
+            ws_root=ws_root,
+            style_mod=style_mod,
+            mm_mod=mm_mod,
+            probe_help=probe_help,
+            check_live_volume=chk_vol,
+            check_efficiency=check_efficiency,
+            strict_efficiency=strict_efficiency,
+        )
+        results.append(res)
+        if not res["ok"]:
+            failed_domains.append(res["domain_id"])
+
+    if not scope_arg and target.lower() == "all":
+        cat_chk = blueprint_compiler.sync_workspace_catalogs(ws_root, forge_root, check_only=True)
+        if not cat_chk.get("ok", True):
+            drifts = [*cat_chk.get("synced_tools", []), *cat_chk.get("synced_packs", []), *cat_chk.get("synced_hooks", [])]
+            for r in results:
+                if r["domain_id"] == "GewuForge":
+                    r["ok"] = False
+                    r["errors"].append(f"E_SUBSTRATE_MIRROR_DRIFT: 母本与空间镜像不一致（{', '.join(drifts[:4])}）；请执行 ./gewu.command forge sync-substrate")
+                    if "GewuForge" not in failed_domains:
+                        failed_domains.append("GewuForge")
+
+    total_ms = round((time.perf_counter() - t_all) * 1000.0, 2)
+    if failed_domains:
+        first_err = next((r["errors"][0] for r in results if r["errors"]), "静态热检未通过")
+        raise KernelError(
+            "E_FAST_CHECK_FAILED",
+            f"亚秒级热检发现 {len(failed_domains)} 个域未通过（{', '.join(failed_domains)}）：{first_err}",
+            extra={"elapsed_ms": total_ms, "domains": results},
+        )
+
+    eff_all: List[Dict[str, Any]] = []
+    if check_efficiency:
+        for r in results:
+            eff_all.extend(r.get("efficiency_findings") or [])
+    eff_counts = {
+        "P0": sum(1 for x in eff_all if x.get("severity") == "P0"),
+        "P1": sum(1 for x in eff_all if x.get("severity") == "P1"),
+        "P2": sum(1 for x in eff_all if x.get("severity") == "P2"),
+        "total": len(eff_all),
+    }
+    data_out: Dict[str, Any] = {
+        "checked_count": len(results),
+        "elapsed_ms": total_ms,
+        "domains": results,
+    }
+    if check_efficiency:
+        data_out["efficiency_summary"] = eff_counts
+        data_out["efficiency_findings"] = eff_all
+    eff_hint = (
+        f"，效能诊断 P1={eff_counts['P1']} / P2={eff_counts['P2']}（共 {eff_counts['total']} 项）"
+        if check_efficiency
+        else ""
+    )
+    return {
+        "ok": True,
+        "guard": "READ_ONLY",
+        "domain": "GewuForge",
+        "action": "check",
+        "data": data_out,
+        "capsule": {
+            "tag": "[FAST_CHECK]",
+            "summary": f"亚秒级契约+蓝图+防膨胀+存量卷兼容热检全通（{len(results)}/{len(results)} 域，总耗时 {total_ms} ms{eff_hint}）",
+            "orbit_next": ["./gewu.command audit run --profile all --target all --no-report"],
+        },
+    }
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    import json as _json
+    import os as _os
+    import types as _types
+    raw_args = list(_sys.argv[1:] if argv is None else argv)
+    compact = False
+    cleaned: List[str] = []
+    for tok in raw_args:
+        if tok == "--compact":
+            compact = True
+        elif tok.startswith("--compact="):
+            compact = tok.split("=", 1)[1].strip().lower() in ("1", "true", "yes", "on")
+        elif tok in ("--trace", "--mount-mode"):
+            cleaned.append(tok)
+        else:
+            cleaned.append(tok)
+    # Strip gateway-injected --trace / --mount-mode pairs
+    filt: List[str] = []
+    idx = 0
+    while idx < len(cleaned):
+        if cleaned[idx] in ("--trace", "--mount-mode") and idx + 1 < len(cleaned):
+            idx += 2
+        elif cleaned[idx].startswith(("--trace=", "--mount-mode=")):
+            idx += 1
+        else:
+            filt.append(cleaned[idx])
+            idx += 1
+    ws_root = Path(_os.environ.get("GEWU_WORKSPACE_ROOT") or Path(__file__).resolve().parents[2]).resolve()
+    dom_root = Path(_os.environ.get("GEWU_CARTRIDGE_PATH") or Path(__file__).resolve().parents[1]).resolve()
+    rt = _types.SimpleNamespace(workspace_root=ws_root, domain_root=dom_root)
+    try:
+        pl = cmd_check(runtime=rt, argv=filt)
+        out = _json.dumps(pl, ensure_ascii=False, separators=(",", ":")) if compact else _json.dumps(pl, ensure_ascii=False, indent=2)
+        _sys.stdout.write(out + "\n")
+        return 0
+    except KernelError as exc:
+        err_pl = {
+            "ok": False,
+            "status": "DELIVERY_GATE",
+            "error_code": exc.code,
+            "message": exc.message,
+            **(exc.extra if isinstance(getattr(exc, "extra", None), dict) else {}),
+        }
+        out = _json.dumps(err_pl, ensure_ascii=False, separators=(",", ":")) if compact else _json.dumps(err_pl, ensure_ascii=False, indent=2)
+        _sys.stdout.write(out + "\n")
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+
+
+def run_fast_check(*, workspace_root: Path, target: str = 'all') -> Dict[str, Any]:
+    class _DummyRT:
+        def __init__(self, ws_r: Path) -> None:
+            self.workspace_root = ws_r
+            self.domain_root = ws_r / 'GewuForge'
+    return cmd_check(runtime=_DummyRT(workspace_root), argv=['--target', target])

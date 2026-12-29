@@ -1,0 +1,64 @@
+{
+  "objects": {
+    "prd": {
+      "set": {
+        "title": "01-prd 标准试车样例卡"
+      }
+    },
+    "ref": {
+      "set": {
+        "title": "01-ref 标准试车样例卡"
+      }
+    },
+    "strategy": {
+      "set": {
+        "title": "01-strategy 标准试车样例卡"
+      }
+    },
+    "scenario": {
+      "set": {
+        "title": "01-scenario 标准试车样例卡"
+      }
+    },
+    "requirement": {
+      "set": {
+        "title": "01-requirement 标准试车样例卡"
+      }
+    },
+    "group": {
+      "set": {
+        "title": "01-group 标准试车样例卡"
+      }
+    },
+    "theme": {
+      "set": {
+        "title": "01-theme 标准试车样例卡"
+      }
+    },
+    "component": {
+      "set": {
+        "title": "01-component 标准试车样例卡"
+      }
+    },
+    "page": {
+      "set": {
+        "title": "01-page 标准试车样例卡"
+      }
+    },
+    "data_rule": {
+      "set": {
+        "title": "01-data_rule 标准试车样例卡"
+      }
+    },
+    "prototype": {
+      "set": {
+        "title": "01-prototype 标准试车样例卡"
+      }
+    },
+    "spec": {
+      "set": {
+        "title": "01-spec 标准试车样例卡"
+      }
+    }
+  }
+}

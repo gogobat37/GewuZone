@@ -1,0 +1,2176 @@
+#!/usr/bin/env python3
+"""Cross-platform Gewu workspace & domain package manager (`GewuSpace/tools/gewu_pkg` / `./gewu.command pkg`).
+
+Commands (kernel-04 §3.2):
+  init                             Initialize GewuSpace/packages/, .agents/skills/, volumes/ and online prebundled zips
+  list                             List online domains, disabled packages, and archived zips
+  verify <dir|zip>                 Anti-Zip-Slip, 16-hex RELEASE-MANIFEST & substrate-manifest check, alias conflict check
+  online <dir|zip|Domain>          Verify -> sync isolated venv deps -> install <Domain>/ -> atomic AGENTS.md & .agents/skills/ -> smoke -> archive zip
+  offline <Domain> [--prune-env]   Atomic AGENTS.md & skill removal -> move <Domain>/ to GewuSpace/packages/disabled/ -> refresh env receipt (keep volumes/)
+  update <Domain> <dir|zip>        Backup old zip -> sync venv deps -> preserve .local/ & local usecases/ -> RO scan_cards() dry-run (auto-rollback on fail)
+  delete <Domain>                  Delete ONLY offline GewuSpace/packages/disabled/<Domain>/ (hard-forbidden from touching volumes/<Domain>-data/)
+"""
+from __future__ import annotations
+from datetime import datetime, timezone
+import argparse, hashlib, importlib.util, json, os, platform, py_compile, re, secrets, shutil, subprocess, sys, tempfile, zipfile
+from pathlib import Path, PurePosixPath
+from typing import Any, Dict, List, Optional, Set, Tuple
+
+_COMMON_PATH = Path(__file__).resolve().parent / "_common.py"
+_COMMON: Any = None
+if _COMMON_PATH.is_file() and not _COMMON_PATH.is_symlink():
+    _csp = importlib.util.spec_from_file_location("gewu_wstools_common", str(_COMMON_PATH))
+    if _csp and _csp.loader:
+        _COMMON = importlib.util.module_from_spec(_csp)
+        _csp.loader.exec_module(_COMMON)
+
+MAX_ROOT_AGENTS_BYTES = 12000
+DOMAIN_ID_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,63}$")
+RESERVED_WS_DIRS = frozenset({"GewuSpace", "volumes", "packages", "packs", "wstools", "vendor", "ObPack"})
+RESERVED_CLI_ALIASES = frozenset({
+    "space", "pkg", "gewuspace", "list-domains", "peer-call", "volumes", "whoami", "checkin", "identity-mode",
+    "admin", "acl", "help", "capabilities", "ops", "gewu", "status", "search", "put",
+    "query", "trash", "gate", "companion", "draft", "certify", "optimize", "publish",
+    "upgrade-substrate", "promote-pack", "test", "packages", "packs", "wstools", "vendor", "obpack",
+    "gewutrack", "instances", "build", "dist", "logs", "backups", "app_core",
+})
+SKIP_SCAN_DIRS = _COMMON.SKIP_SCAN_DIRS if (_COMMON is not None and hasattr(_COMMON, "SKIP_SCAN_DIRS")) else frozenset({"GewuSpace", "GewuTrack", "wstools", "ObPack", "volumes", "packages", "packs", "vendor", "instances", "build", "dist", "logs", "backups"})
+CLEANROOM_SKIP_NAMES = frozenset({"__pycache__", ".DS_Store", ".venv", ".local", ".runtime", ".git", ".obsidian", ".env", "trial_data"})
+_PKG_SPEC_RE = re.compile(
+    r"[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?"  # PEP 508 project name
+    r"(?:\[[A-Za-z0-9][A-Za-z0-9._-]*(?:\s*,\s*[A-Za-z0-9][A-Za-z0-9._-]*)*\])?"  # optional extras
+    r"(?:\s*(?:===|==|!=|<=|>=|~=|<|>)\s*[A-Za-z0-9.*+!_-]+(?:\s*,\s*(?:===|==|!=|<=|>=|~=|<|>)\s*[A-Za-z0-9.*+!_-]+)*)?"  # optional version specifiers
+)
+_IMP_MOD_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.]*$")
+_FORBIDDEN_IMPORTS = frozenset({"runtime", "kernel", "l1_kernel", "l2_adapters"})
+_ANCHOR_TAG_RE = re.compile(r"<!--\s*(/?)forge:([A-Za-z0-9_-]+):entry\s*-->")
+
+
+def _ignore_cleanroom(_d: str, names: List[str]) -> Set[str]:
+    return {n for n in names if n in CLEANROOM_SKIP_NAMES or n.startswith(".") or n.endswith((".pyc", ".pyo"))}
+
+
+def _is_link(p: Path) -> bool:
+    return bool(_COMMON.is_link_or_junction(p)) if (_COMMON is not None and hasattr(_COMMON, "is_link_or_junction")) else p.is_symlink()
+
+
+def _read_link(p: Path) -> str:
+    return str(_COMMON.read_link_target(p)) if (_COMMON is not None and hasattr(_COMMON, "read_link_target")) else os.readlink(p).replace("\\", "/")
+
+
+def _unlink_link(p: Path) -> None:
+    if _COMMON is not None and hasattr(_COMMON, "remove_link_or_junction"):
+        _COMMON.remove_link_or_junction(p)
+    else:
+        p.unlink()
+
+
+def _create_dir_link(lp: Path, target_rel: Path, target_abs: Path) -> None:
+    if _COMMON is not None and hasattr(_COMMON, "create_dir_link"):
+        _COMMON.create_dir_link(lp, target_rel, target_abs)
+    else:
+        lp.symlink_to(target_rel, target_is_directory=True)
+
+
+def _safe_rename(src: Path, dst: Path) -> None:
+    if _COMMON is not None and hasattr(_COMMON, "rename_with_retry"):
+        _COMMON.rename_with_retry(src, dst)
+    else:
+        src.rename(dst)
+
+
+def _with_portable_git(ws_root: Path, env: Optional[Dict[str, str]] = None) -> Dict[str, str]:
+    if _COMMON is not None and hasattr(_COMMON, "ensure_portable_git_on_path"):
+        return _COMMON.ensure_portable_git_on_path(ws_root, env)
+    return dict(os.environ if env is None else env)
+
+
+def _packages_rel(ws_root: Path) -> str:
+    if _COMMON is not None and hasattr(_COMMON, "packages_rel_prefix"):
+        return str(_COMMON.packages_rel_prefix(ws_root))
+    return "GewuSpace/packages" if ((ws_root / "GewuSpace").exists() or (ws_root / "GewuSpace").is_symlink()) else "packages"
+
+
+def _resolve_packages_root(ws_root: Path) -> Path:
+    sdir = ws_root / "GewuSpace"
+    if _is_link(sdir):
+        raise RuntimeError("E_REGISTRY_CORRUPT: GewuSpace 目录禁止为符号链接")
+    p_root = (sdir / "packages") if sdir.is_dir() else (ws_root / "packages")
+    if _is_link(p_root):
+        raise RuntimeError(f"E_REGISTRY_CORRUPT: {_packages_rel(ws_root)} 目录禁止为符号链接")
+    return p_root
+
+
+def _pkg_lock(ws_root: Path):
+    lp = _resolve_packages_root(ws_root) / ".pkg.lock"
+    if _COMMON is not None and hasattr(_COMMON, "file_lock"):
+        return _COMMON.file_lock(lp)
+    from contextlib import nullcontext
+    return nullcontext()
+
+
+def _volumes_root(ws_root: Path, domain_id: str = "") -> Path:
+    if _COMMON is not None and hasattr(_COMMON, "resolve_volumes_root"):
+        return _COMMON.resolve_volumes_root(ws_root, os.environ, domain_id)
+    return ws_root / "volumes"
+
+
+def _is_sealed_releases_required(ws_root: Path) -> bool:
+    if _COMMON is not None and hasattr(_COMMON, "read_space_governance"):
+        try:
+            return bool(_COMMON.read_space_governance(ws_root).get("require_sealed_releases") is True)
+        except RuntimeError:
+            return True
+    return False
+
+
+def _safe_manifest_member(base_dir: Path, rel_s: str, *, err_code: str) -> Path:
+    raw = str(rel_s or "")
+    if not raw or "\\" in raw or ":" in raw or "\x00" in raw or raw.startswith("/"):
+        raise RuntimeError(f"{err_code}: 清单包含非法路径 '{rel_s}'")
+    pp = PurePosixPath(raw)
+    if pp.is_absolute() or any(pt in ("..", ".", "") for pt in pp.parts):
+        raise RuntimeError(f"{err_code}: 清单包含路径穿越段 '{rel_s}'")
+    breal = base_dir.resolve()
+    cur = base_dir
+    for pt in pp.parts:
+        cur = cur / pt
+        if _is_link(cur):
+            raise RuntimeError(f"{err_code}: 清单目标禁止符号链接 '{rel_s}'")
+    creal = cur.resolve()
+    if breal not in creal.parents:
+        raise RuntimeError(f"{err_code}: 清单路径越出受控目录围墙 '{rel_s}'")
+    return cur
+
+
+def _assert_no_symlinks_in_tree(dom_dir: Path) -> None:
+    if _is_link(dom_dir):
+        raise RuntimeError(f"E_SYMLINK_REFUSED: 业务域目录禁止为符号链接 '{dom_dir.name}'")
+    if not dom_dir.is_dir():
+        return
+    for cur, dirnames, filenames in os.walk(dom_dir, followlinks=False):
+        cur_p = Path(cur)
+        for name in [*dirnames, *filenames]:
+            cand = cur_p / name
+            if _is_link(cand):
+                rel = cand.relative_to(dom_dir).as_posix()
+                raise RuntimeError(f"E_SYMLINK_REFUSED: 业务域包内禁止包含符号链接 '{rel}'")
+
+
+def _validate_domain_id(raw: Any) -> str:
+    s = str(raw if raw is not None else "").strip()
+    if not s or not DOMAIN_ID_RE.fullmatch(s) or s in RESERVED_WS_DIRS:
+        raise RuntimeError(f"E_INVALID_DOMAIN_ID: 非法业务域标识 '{raw}'（须匹配 ^[A-Za-z][A-Za-z0-9_-]{{0,63}}$ 且不得为系统保留目录）")
+    return s
+
+
+def _safe_child_dir(expected_parent: Path, domain_id: str) -> Path:
+    did = _validate_domain_id(domain_id)
+    parent_real = expected_parent.resolve()
+    cand = expected_parent / did
+    if _is_link(cand):
+        raise RuntimeError(f"E_SYMLINK_REFUSED: 业务域目录禁止为符号链接 '{did}'")
+    cand_real = cand.resolve()
+    if cand_real.parent != parent_real:
+        raise RuntimeError(f"E_BOUNDARY_ESCAPE: 业务域路径越出预期父目录 '{did}'")
+    return cand
+
+
+def _sha16(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()[:16]
+
+
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _atomic_write_text(path: Path, content: str) -> None:
+    if _is_link(path):
+        raise RuntimeError(f"E_SYMLINK_REFUSED: 拒绝写入符号链接 '{path.name}'")
+    if _COMMON is not None and hasattr(_COMMON, "atomic_write_text"):
+        _COMMON.atomic_write_text(path, content, mode=0o644)
+        return
+    eff_mode = 0o644
+    if path.exists():
+        try:
+            cur_m = os.lstat(path).st_mode & 0o777
+            if cur_m & 0o111:
+                eff_mode = cur_m
+        except OSError:
+            pass
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=".gwpkg-", suffix=".tmp", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fp:
+            fp.write(content)
+            fp.flush()
+            os.fsync(fp.fileno())
+        os.chmod(tmp, eff_mode)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def _sanitize_out(obj: Any, ws_root: Path) -> Any:
+    if _COMMON is not None and hasattr(_COMMON, "redact_host_paths"):
+        return _COMMON.redact_host_paths(obj, ws_root=ws_root)
+    if isinstance(obj, dict): return {str(k): _sanitize_out(v, ws_root) for k, v in obj.items()}
+    if isinstance(obj, list): return [_sanitize_out(x, ws_root) for x in obj]
+    if not isinstance(obj, str): return obj
+    s = obj
+    for cand in {str(ws_root), os.path.realpath(ws_root)}:
+        if cand and cand in s: s = s.replace(cand, "<workspace>")
+    hm = os.path.expanduser("~")
+    if hm and hm != "~" and hm in s: s = s.replace(hm, "<host-home>")
+    s = re.sub(r"(?<![A-Za-z0-9_.-])/(?:Users|home|private|var/folders|tmp|Volumes|mnt|data)/[^\s\"'<>|]+", "<redacted-path>", s)
+    return re.sub(r"(?<![A-Za-z0-9_])(?:[A-Za-z]:(?:\\|/(?!/))|\\\\[^\\/\s]+\\)[^\s\"'<>|]+", "<redacted-path>", s)
+
+
+def _emit(ws_root: Path, code: int, payload: Dict[str, Any], *, compact: bool = False) -> int:
+    clean = _sanitize_out(payload, ws_root)
+    txt = json.dumps(clean, ensure_ascii=False, separators=(",", ":")) if compact else json.dumps(clean, ensure_ascii=False, indent=2)
+    sys.stdout.write(txt + "\n")
+    return code
+
+
+def _pkg_dirs(ws_root: Path) -> Tuple[Path, Path, Path, Path]:
+    p_root = _resolve_packages_root(ws_root)
+    prel = _packages_rel(ws_root)
+    arch, dis, reg = p_root / "archive", p_root / "disabled", p_root / "registry.json"
+    if _is_link(arch) or _is_link(dis):
+        raise RuntimeError(f"E_SYMLINK_REFUSED: {prel}/archive 或 disabled 目录禁止为符号链接")
+    arch.mkdir(parents=True, exist_ok=True)
+    dis.mkdir(parents=True, exist_ok=True)
+    if _is_link(reg):
+        raise RuntimeError(f"E_REGISTRY_CORRUPT: {prel}/registry.json 禁止为符号链接")
+    if reg.exists() and not reg.is_file():
+        raise RuntimeError(f"E_REGISTRY_CORRUPT: {prel}/registry.json 须为普通文件")
+    if not reg.exists():
+        _atomic_write_text(reg, json.dumps({"schema": "gewu.pkg-registry/v2", "domains": {}}, ensure_ascii=False, indent=2) + "\n")
+    return p_root, arch, dis, reg
+
+
+def _load_registry(reg_path: Path) -> Dict[str, Any]:
+    if _is_link(reg_path):
+        raise RuntimeError(f"E_REGISTRY_CORRUPT: {reg_path.name} 禁止为符号链接")
+    if not reg_path.exists():
+        return {"schema": "gewu.pkg-registry/v2", "domains": {}}
+    if not reg_path.is_file():
+        raise RuntimeError(f"E_REGISTRY_CORRUPT: {reg_path.name} 须为普通文件")
+    try:
+        d = json.loads(reg_path.read_text("utf-8-sig"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise RuntimeError(f"E_REGISTRY_CORRUPT: {reg_path.name} 损坏或无法解析，已拒绝覆写：{exc}") from exc
+    if not isinstance(d, dict) or not isinstance(d.get("domains"), dict):
+        raise RuntimeError(f"E_REGISTRY_CORRUPT: {reg_path.name} 结构非法（缺少 domains 对象），已拒绝覆写")
+    return d
+
+
+def _save_registry(reg_path: Path, data: Dict[str, Any]) -> None:
+    if reg_path.is_file() and not _is_link(reg_path):
+        try:
+            prev_txt = reg_path.read_text("utf-8")
+            prev_obj = json.loads(prev_txt)
+            if isinstance(prev_obj, dict) and isinstance(prev_obj.get("domains"), dict):
+                ws_base = reg_path.parents[2] if reg_path.parent.parent.name == "GewuSpace" else reg_path.parent.parent
+                bak_path = ws_base / ".runtime/pkg-registry.json.bak"
+                if not _is_link(bak_path) and not _is_link(bak_path.parent):
+                    _atomic_write_text(bak_path, prev_txt)
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            pass
+    _atomic_write_text(reg_path, json.dumps(data, ensure_ascii=False, indent=2, sort_keys=True) + "\n")
+
+
+def _parse_domain_hdr(dom_dir: Path) -> Dict[str, Any]:
+    dmd, dy = dom_dir / "DOMAIN.md", dom_dir / "domain.yaml"
+    lines: List[str] = []
+    if dmd.is_file() and not _is_link(dmd):
+        norm = dmd.read_text("utf-8").replace("\r\n", "\n")
+        if not norm.startswith("---\n") or "\n---\n" not in norm[4:]:
+            raise ValueError("DOMAIN.md 缺少合法的扁平 YAML 头部")
+        lines = norm[4 : norm.find("\n---\n", 4)].split("\n")
+    elif dy.is_file() and not _is_link(dy):
+        lines = dy.read_text("utf-8").splitlines()
+    else:
+        raise ValueError("域目录缺少 DOMAIN.md 或兼容 domain.yaml")
+    if _COMMON is not None and hasattr(_COMMON, "parse_flat_yaml_lines"):
+        out = _COMMON.parse_flat_yaml_lines(lines)
+    else:
+        out = {}
+        cur_list: Optional[str] = None
+        for ln in lines:
+            if not ln.strip() or ln.lstrip().startswith("#"): continue
+            st = ln.lstrip(" ")
+            if cur_list and (st.startswith("- ") or st == "-"):
+                it = st[1:].strip().strip("\"'")
+                if it: out[cur_list].append(it)
+                continue
+            cur_list = None
+            if ln[0].isspace(): continue
+            m = re.match(r"^([a-z][a-z0-9_]*)\s*:\s*(.*?)\s*$", ln)
+            if m:
+                k, v = m.group(1), m.group(2).strip()
+                if not v:
+                    out[k] = []
+                    cur_list = k
+                elif v.startswith("[") and v.endswith("]"):
+                    out[k] = [x.strip().strip("\"'") for x in v[1:-1].split(",") if x.strip().strip("\"'")]
+                else:
+                    if (v.startswith('"') and v.endswith('"')) or (v.startswith("'") and v.endswith("'")): v = v[1:-1]
+                    out[k] = v
+    if not out.get("domain_id") or not out.get("cli_alias"):
+        raise ValueError("领域头部缺少 domain_id 或 cli_alias")
+    out["domain_id"] = _validate_domain_id(out["domain_id"])
+    return out
+
+
+def _validate_pkg_spec(raw_pkg: str, source_lbl: str) -> str:
+    s = str(raw_pkg or "").strip()
+    if (
+        not s
+        or s.startswith("-")
+        or not _PKG_SPEC_RE.fullmatch(s)
+        or any(x in s for x in ("@", "://", "\\", "\n", "\r", "\x00"))
+        or "--" in s
+    ):
+        raise RuntimeError(f"E_FORBIDDEN_PIP_OPTION: {source_lbl} 包含非法或禁止的 pip 选项/外部地址声明 '{raw_pkg}'")
+    return s
+
+
+def _validate_import_mod(raw_mod: str) -> str:
+    m = str(raw_mod or "").strip()
+    if not m or not _IMP_MOD_RE.fullmatch(m) or m.split(".", 1)[0] in _FORBIDDEN_IMPORTS:
+        raise RuntimeError(f"E_INVALID_PYTHON_IMPORT: 非法或受限的 python_imports 模块名 '{raw_mod}'")
+    return m
+
+
+def _parse_pack_yaml_pkgs(pack_yaml: Path) -> List[str]:
+    if not pack_yaml.is_file() or _is_link(pack_yaml):
+        return []
+    lines = pack_yaml.read_text("utf-8", errors="ignore").replace("\r\n", "\n").splitlines()
+    if _COMMON is not None and hasattr(_COMMON, "parse_flat_yaml_lines"):
+        hdr = _COMMON.parse_flat_yaml_lines(lines)
+        raw_pkgs = hdr.get("python_packages")
+        if isinstance(raw_pkgs, str) and raw_pkgs.strip():
+            raw_pkgs = [raw_pkgs]
+        if isinstance(raw_pkgs, list):
+            return [_validate_pkg_spec(str(x), f"{pack_yaml.parent.name}/PACK.yaml") for x in raw_pkgs if str(x).strip()]
+    out: List[str] = []
+    for ln in lines:
+        m = re.match(r"^\s*python_packages\s*:\s*\[(.*)\]\s*$", ln)
+        if m:
+            for item in m.group(1).split(","):
+                s = item.strip().strip("\"'")
+                if s:
+                    out.append(_validate_pkg_spec(s, f"{pack_yaml.parent.name}/PACK.yaml"))
+    return out
+
+
+def _read_pack_semver(pack_dir: Path) -> Tuple[int, ...]:
+    py_f = pack_dir / "PACK.yaml"
+    if not py_f.is_file() or _is_link(py_f):
+        return (0, 0, 0)
+    lines = py_f.read_text("utf-8", errors="ignore").replace("\r\n", "\n").splitlines()
+    ver_s = "0.0.0"
+    if _COMMON is not None and hasattr(_COMMON, "parse_flat_yaml_lines"):
+        ver_s = str(_COMMON.parse_flat_yaml_lines(lines).get("version") or "0.0.0")
+    else:
+        for ln in lines:
+            m = re.match(r'^\s*version\s*:\s*["\']?([^"\'#\r\n]+)["\']?', ln)
+            if m:
+                ver_s = m.group(1).strip()
+                break
+    nums = [int(x) for x in re.findall(r"\d+", ver_s)[:4]]
+    while len(nums) < 3:
+        nums.append(0)
+    return tuple(nums)
+
+
+def _collect_domain_deps(dom_dir: Path, ws_root: Optional[Path] = None) -> Tuple[List[str], List[str]]:
+    hdr = _parse_domain_hdr(dom_dir)
+    raw_pkgs = hdr.get("python_packages")
+    if raw_pkgs is not None and not isinstance(raw_pkgs, list):
+        raw_pkgs = [raw_pkgs]
+    pkgs: List[str] = [_validate_pkg_spec(str(x), "DOMAIN.md:python_packages") for x in (raw_pkgs or []) if str(x).strip()]
+    raw_imps = hdr.get("python_imports")
+    if raw_imps is not None and not isinstance(raw_imps, list):
+        raw_imps = [raw_imps]
+    imps: List[str] = [_validate_import_mod(str(x)) for x in (raw_imps or []) if str(x).strip()]
+    req_f = dom_dir / "requirements.txt"
+    if req_f.is_file() and not _is_link(req_f):
+        for ln in req_f.read_text("utf-8").splitlines():
+            s = ln.split("#", 1)[0].strip()
+            if s:
+                pkgs.append(_validate_pkg_spec(s, "requirements.txt"))
+    uses_p = hdr.get("uses_packs") if isinstance(hdr.get("uses_packs"), list) else []
+    for pid_raw in uses_p:
+        pid = str(pid_raw or "").strip()
+        if not pid or "/" in pid or "\\" in pid or ".." in pid:
+            continue
+        for p_root in (dom_dir.parent / "_bundled_packs", *( [ws_root / "packs"] if ws_root is not None else [dom_dir.parent / "packs"] )):
+            py_f = p_root / pid / "PACK.yaml"
+            if py_f.is_file() and not _is_link(py_f):
+                pkgs.extend(_parse_pack_yaml_pkgs(py_f))
+                break
+    return list(dict.fromkeys(pkgs)), list(dict.fromkeys(imps))
+
+
+def _canonical_archive_name(name: str) -> str:
+    """Strip transient staging prefixes so archived zips keep the canonical <Domain>-vN.zip name recognised by init."""
+    return re.sub(r"^(?:\.stage-)+", "", str(name)) or str(name)
+
+
+def _sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as fp:
+        while True:
+            chunk = fp.read(65536)
+            if not chunk:
+                break
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _prepare_archive_zip(src: Path, arch_dir: Path) -> Tuple[Path, bool]:
+    """Pre-check archive zip slot before installing/swapping. Returns (dst_zip, already_same_content)."""
+    dst_zip = arch_dir / _canonical_archive_name(src.name)
+    if _is_link(dst_zip):
+        raise RuntimeError(f"E_SYMLINK_REFUSED: 归档路径禁止符号链接 '{dst_zip.name}'")
+    if dst_zip.exists():
+        if not dst_zip.is_file():
+            raise RuntimeError(f"E_ARCHIVE_EXISTS: 归档目标 '{dst_zip.name}' 已被非文件实体占用")
+        if src.resolve() == dst_zip.resolve() or _sha256_file(src) == _sha256_file(dst_zip):
+            return dst_zip, True
+        raise RuntimeError(
+            f"E_ARCHIVE_EXISTS: 归档包 '{dst_zip.name}' 已存在且内容摘要不同，拒绝静默覆盖历史归档"
+        )
+    return dst_zip, False
+
+
+def _copy_zip_no_overwrite(src: Path, dst: Path) -> None:
+    """Atomically create archive zip via O_CREAT|O_EXCL without overwriting existing history."""
+    if _is_link(dst):
+        raise RuntimeError(f"E_SYMLINK_REFUSED: 归档路径禁止符号链接 '{dst.name}'")
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+    if hasattr(os, "O_BINARY"):
+        flags |= os.O_BINARY
+    try:
+        fd = os.open(str(dst), flags, 0o644)
+    except FileExistsError as exc:
+        if dst.is_file() and not _is_link(dst) and _sha256_file(src) == _sha256_file(dst):
+            return
+        raise RuntimeError(f"E_ARCHIVE_EXISTS: 归档包 '{dst.name}' 已存在，拒绝覆盖历史归档") from exc
+    try:
+        with os.fdopen(fd, "wb") as out_f, src.open("rb") as in_f:
+            shutil.copyfileobj(in_f, out_f)
+            out_f.flush()
+            os.fsync(out_f.fileno())
+    except BaseException:
+        try:
+            dst.unlink()
+        except OSError:
+            pass
+        raise
+
+
+def _online_domain_dirs(ws_root: Path, *, exclude: str = "") -> List[Path]:
+    skip = set(SKIP_SCAN_DIRS) | ({exclude} if exclude else set())
+    out: List[Path] = []
+    for child in sorted(ws_root.iterdir()):
+        if child.is_dir() and not _is_link(child) and not child.name.startswith(".") and child.name not in skip:
+            if (child / "DOMAIN.md").is_file() or (child / "domain.yaml").is_file():
+                out.append(child)
+    return out
+
+
+def _venv_python(ws_root: Path) -> Optional[Path]:
+    venv = ws_root / ".runtime/install-env/venv"
+    py = venv / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    return py if (venv / "pyvenv.cfg").is_file() and py.is_file() else None
+
+
+def _check_py_syntax(py_path: Path, raw_bytes: Optional[bytes] = None) -> None:
+    """In-memory Python syntax check avoiding .pyc writes into .runtime/pycache for ephemeral temp trees."""
+    data = raw_bytes if raw_bytes is not None else py_path.read_bytes()
+    try:
+        compile(data, str(py_path), "exec")
+    except (SyntaxError, ValueError) as exc:
+        raise py_compile.PyCompileError(type(exc), exc, str(py_path)) from exc
+
+
+def _verify_runtime_firmware_files(
+    dom_dir: Path,
+    *,
+    precomputed_hashes: Optional[Dict[str, str]] = None,
+) -> Tuple[Dict[str, Any], str]:
+    rt_dir = dom_dir / "runtime"
+    if _is_link(rt_dir):
+        raise RuntimeError("E_FIRMWARE_TAMPERED: runtime/ 目录禁止符号链接")
+    rt_mf_p = rt_dir / "substrate-manifest.json"
+    if not rt_mf_p.is_file() or _is_link(rt_mf_p):
+        raise RuntimeError("E_FIRMWARE_MISSING: 缺少 runtime/substrate-manifest.json 封存清单")
+    rt_mf = json.loads(rt_mf_p.read_text("utf-8-sig"))
+    rt_files = rt_mf.get("files") or {}
+    if not isinstance(rt_files, dict) or not rt_files:
+        raise RuntimeError("E_FIRMWARE_TAMPERED: runtime/substrate-manifest.json 文件清单为空")
+    for rel_s, exp_sha in sorted(rt_files.items()):
+        fp = _safe_manifest_member(rt_dir, str(rel_s), err_code="E_FIRMWARE_TAMPERED")
+        if not fp.is_file() or _is_link(fp):
+            raise RuntimeError(f"E_FIRMWARE_TAMPERED: 缺少微内核文件 'runtime/{rel_s}'")
+        full_rel = f"runtime/{rel_s}"
+        act_sha = (
+            precomputed_hashes[full_rel]
+            if (precomputed_hashes is not None and full_rel in precomputed_hashes)
+            else _sha16(fp.read_bytes())
+        )
+        if precomputed_hashes is not None and full_rel not in precomputed_hashes:
+            precomputed_hashes[full_rel] = act_sha
+        if act_sha != str(exp_sha)[:16]:
+            raise RuntimeError(f"E_FIRMWARE_TAMPERED: 微内核文件 'runtime/{rel_s}' 哈希不匹配")
+    for entry in sorted(rt_dir.rglob("*")):
+        rrel = entry.relative_to(rt_dir)
+        if "__pycache__" in rrel.parts or rrel.as_posix() == "substrate-manifest.json":
+            continue
+        if _is_link(entry):
+            raise RuntimeError(f"E_FIRMWARE_TAMPERED: runtime/ 禁止符号链接 '{rrel.as_posix()}'")
+        if entry.is_dir():
+            continue
+        if rrel.as_posix() not in rt_files:
+            raise RuntimeError(f"E_FIRMWARE_TAMPERED: runtime/ 存在未签名文件 '{rrel.as_posix()}'")
+    fw_files_sha16 = _sha16(json.dumps({k: str(v)[:16] for k, v in rt_files.items()}, sort_keys=True).encode("utf-8"))
+    return rt_mf, fw_files_sha16
+
+
+def _firmware_files_sha16_for_dir(dom_dir: Path) -> str:
+    try:
+        _, fw_sha = _verify_runtime_firmware_files(dom_dir)
+        return fw_sha
+    except (RuntimeError, OSError, json.JSONDecodeError):
+        return ""
+
+
+def _refresh_install_receipt(ws_root: Path) -> None:
+    rcp = ws_root / ".runtime/install-env/INSTALL_RECEIPT.json"
+    if not rcp.is_file(): return
+    try: data = json.loads(rcp.read_text("utf-8"))
+    except (OSError, json.JSONDecodeError): return
+    doms_summary = []
+    agg: List[str] = []
+    for ddir in _online_domain_dirs(ws_root):
+        try:
+            hdr = _parse_domain_hdr(ddir)
+            pkgs, _ = _collect_domain_deps(ddir, ws_root=ws_root)
+            agg.extend(pkgs)
+            doms_summary.append({"directory": ddir.name, "app_id": str(hdr["domain_id"]).lower(), "cli_alias": str(hdr["cli_alias"]), "packages": pkgs})
+        except (ValueError, RuntimeError):
+            continue
+    data["domains"] = doms_summary
+    data["aggregated_packages"] = sorted(dict.fromkeys(agg))
+    data["updated_at"] = _utc_now()
+    _atomic_write_text(rcp, json.dumps(data, ensure_ascii=False, indent=2) + "\n")
+
+
+def _verify_deps_already_satisfied(
+    ws_root: Path,
+    vpy: Path,
+    pkgs: List[str],
+    imps: List[str],
+    env: Dict[str, str],
+) -> bool:
+    """Fast local offline probe (~40ms) checking whether isolated venv already satisfies pkgs + imps without network pip calls."""
+    code = (
+        "import importlib, importlib.metadata as im, json, sys\n"
+        "try:\n"
+        "    from packaging.requirements import Requirement\n"
+        "except Exception:\n"
+        "    from pip._vendor.packaging.requirements import Requirement\n"
+        "pkgs, imps = json.loads(sys.argv[1]), json.loads(sys.argv[2])\n"
+        "queue, seen = list(pkgs), set()\n"
+        "while queue:\n"
+        "    spec = queue.pop()\n"
+        "    if spec in seen: continue\n"
+        "    seen.add(spec)\n"
+        "    req = Requirement(spec)\n"
+        "    if req.marker and not req.marker.evaluate(): continue\n"
+        "    dist = im.distribution(req.name)\n"
+        "    if req.specifier and not req.specifier.contains(dist.version, prereleases=True):\n"
+        "        sys.exit(1)\n"
+        "    for ex in sorted(req.extras):\n"
+        "        for sub_r in (dist.requires or []):\n"
+        "            sr = Requirement(sub_r)\n"
+        "            if sr.marker and sr.marker.evaluate({'extra': ex}):\n"
+        "                queue.append(f'{sr.name}{sr.specifier}')\n"
+        "for m in imps:\n"
+        "    importlib.import_module(m)\n"
+    )
+    p = subprocess.run(
+        [str(vpy), "-I", "-X", "utf8", *_pycache_args(ws_root), "-c", code, json.dumps(pkgs), json.dumps(imps)],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, timeout=20, check=False,
+    )
+    return p.returncode == 0
+
+
+def _sync_isolated_venv_for_online(ws_root: Path, dom_dir: Path) -> Dict[str, Any]:
+    pkgs, imps = _collect_domain_deps(dom_dir, ws_root=ws_root)
+    vpy = _venv_python(ws_root)
+    if vpy is None:
+        return {"venv_present": False, "packages_requested": pkgs, "action": "no-isolated-venv"}
+    if not pkgs and not imps:
+        return {"venv_present": True, "packages_requested": [], "action": "stdlib-only"}
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("PIP_", "PYTHON", "DYLD_", "LD_"))}
+    env["PIP_CONFIG_FILE"] = os.devnull
+    pc_args = _pycache_args(ws_root)
+    if pkgs and _verify_deps_already_satisfied(ws_root, vpy, pkgs, imps, env):
+        return {"venv_present": True, "packages_requested": pkgs, "imports_verified": imps, "action": "already-satisfied"}
+    if pkgs:
+        idx_url = os.environ.get("GEWU_PIP_INDEX_URL", "https://pypi.tuna.tsinghua.edu.cn/simple")
+        is_win_arm64 = os.name == "nt" and platform.machine().lower() in ("arm64", "aarch64")
+        mirrors = [idx_url]
+        if not os.environ.get("GEWU_PIP_INDEX_URL"):
+            if "https://mirrors.aliyun.com/pypi/simple/" not in mirrors:
+                mirrors.append("https://mirrors.aliyun.com/pypi/simple/")
+            if is_win_arm64 and "https://pypi.org/simple" not in mirrors:
+                mirrors.append("https://pypi.org/simple")
+        base_pip = [str(vpy), "-I", "-X", "utf8", *pc_args, "-m", "pip", "install", "--disable-pip-version-check"]
+        if is_win_arm64:
+            base_pip.append("--only-binary=pymupdf")
+        last_err = ""
+        installed_ok = False
+        for m_url in mirrors:
+            p_inst = subprocess.run([*base_pip, "-i", m_url, "--", *pkgs], capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, timeout=300, check=False)
+            if p_inst.returncode == 0:
+                installed_ok = True
+                break
+            last_err = (p_inst.stderr or p_inst.stdout)[-400:].strip()
+        if not installed_ok:
+            raise RuntimeError(f"E_ENV_DEP_INSTALL_FAILED: 隔离环境安装域依赖失败：{last_err}")
+        p_chk = subprocess.run([str(vpy), "-I", "-X", "utf8", *pc_args, "-m", "pip", "check"], capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, timeout=60, check=False)
+        if p_chk.returncode != 0:
+            raise RuntimeError(f"E_ENV_DEP_CONFLICT: 隔离环境依赖冲突：{(p_chk.stdout + p_chk.stderr).strip()}")
+    if imps:
+        code = "import importlib,json,sys\nfor m in json.loads(sys.argv[1]):\n    importlib.import_module(m)\n"
+        p_imp = subprocess.run([str(vpy), "-I", "-X", "utf8", *pc_args, "-c", code, json.dumps(imps)], capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, timeout=30, check=False)
+        if p_imp.returncode != 0:
+            raise RuntimeError(f"E_ENV_IMPORT_FAILED: 隔离环境导入校验失败：{(p_imp.stderr or p_imp.stdout).strip()}")
+    return {"venv_present": True, "packages_requested": pkgs, "imports_verified": imps, "action": "installed-and-verified"}
+
+
+def _norm_pkg_name(raw: str) -> str:
+    if _COMMON is not None and hasattr(_COMMON, "normalize_pep503"):
+        return str(_COMMON.normalize_pep503(raw))
+    return re.sub(r"[-_.]+", "-", re.split(r"[<>=!~\s\[]", str(raw or "").strip(), 1)[0].strip()).lower()
+
+
+def _prune_isolated_venv_on_offline(ws_root: Path, offlined_dir: Path, *, prune_env: bool) -> Dict[str, Any]:
+    off_pkgs, _ = _collect_domain_deps(offlined_dir, ws_root=ws_root)
+    vpy = _venv_python(ws_root)
+    _refresh_install_receipt(ws_root)
+    if not prune_env or not off_pkgs or vpy is None:
+        return {"pruned": [], "action": "receipt-refreshed"}
+    still_needed: Set[str] = set()
+    needed_extras: Dict[str, Set[str]] = {}
+    for ddir in _online_domain_dirs(ws_root, exclude=offlined_dir.name):
+        p_list, _ = _collect_domain_deps(ddir, ws_root=ws_root)
+        for p in p_list:
+            np = _norm_pkg_name(p)
+            if np:
+                still_needed.add(np)
+            m_ex = re.search(r"\[([^\]]+)\]", p)
+            if m_ex and np:
+                needed_extras.setdefault(np, set()).update(x.strip().lower() for x in m_ex.group(1).split(",") if x.strip())
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("PIP_", "PYTHON", "DYLD_", "LD_"))}
+    env["PIP_CONFIG_FILE"] = os.devnull
+    if still_needed:
+        closure_code = (
+            "import importlib.metadata as im, json, re, sys\n"
+            "norm = lambda s: re.sub(r'[-_.]+', '-', re.split(r'[<>=!~\\s\\[];', s.strip(), 1)[0].strip()).lower()\n"
+            "roots, ex_map = json.loads(sys.argv[1]), json.loads(sys.argv[2])\n"
+            "q, seen = list(roots), set()\n"
+            "while q:\n"
+            "    cur = q.pop()\n"
+            "    if not cur or cur in seen: continue\n"
+            "    seen.add(cur)\n"
+            "    try: reqs = im.distribution(cur).requires or []\n"
+            "    except Exception: reqs = []\n"
+            "    want_ex = set(ex_map.get(cur) or [])\n"
+            "    for r in reqs:\n"
+            "        rn_m = re.search(r\"extra\\s*==\\s*['\\\"]([^'\\\"]+)['\\\"]\", r)\n"
+            "        if rn_m and rn_m.group(1).strip().lower() not in want_ex: continue\n"
+            "        rn = norm(r)\n"
+            "        if rn and rn not in seen: q.append(rn)\n"
+            "print(json.dumps(sorted(seen)))\n"
+        )
+        ex_json = json.dumps({k: sorted(v) for k, v in needed_extras.items()})
+        pc = subprocess.run([str(vpy), "-I", "-X", "utf8", "-B", "-c", closure_code, json.dumps(sorted(still_needed)), ex_json], capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, timeout=20, check=False)
+        if pc.returncode != 0 or not pc.stdout.strip():
+            return {"pruned": [], "action": "prune-skipped", "warning": "保留域传递依赖闭包计算未通过，已跳过卸载以防误删共享依赖"}
+        try:
+            cl_pkgs = json.loads(pc.stdout)
+        except json.JSONDecodeError:
+            return {"pruned": [], "action": "prune-skipped", "warning": "保留域传递依赖闭包输出解析失败，已跳过卸载以防误删共享依赖"}
+        if not isinstance(cl_pkgs, list):
+            return {"pruned": [], "action": "prune-skipped", "warning": "保留域传递依赖闭包结构异常，已跳过卸载以防误删共享依赖"}
+        still_needed.update(str(x) for x in cl_pkgs if str(x))
+    removable = list(dict.fromkeys(_norm_pkg_name(p) for p in off_pkgs if _norm_pkg_name(p) and _norm_pkg_name(p) not in still_needed))
+    if not removable:
+        return {"pruned": [], "action": "shared-deps-retained"}
+    pu = subprocess.run([str(vpy), "-I", "-X", "utf8", "-B", "-m", "pip", "uninstall", "-y", "--", *removable], capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, timeout=120, check=False)
+    if pu.returncode != 0:
+        return {"pruned": [], "action": "prune-failed", "warning": (pu.stderr or pu.stdout)[-300:].strip()}
+    pchk = subprocess.run([str(vpy), "-I", "-X", "utf8", "-B", "-m", "pip", "check"], capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, timeout=60, check=False)
+    if pchk.returncode != 0:
+        return {"pruned": removable, "action": "pruned-with-check-warning", "warning": (pchk.stdout + pchk.stderr)[-300:].strip()}
+    return {"pruned": removable, "action": "pruned"}
+
+
+def _pycache_args(ws_root: Path) -> List[str]:
+    """Bytecode cache outside source trees (keeps sealed runtime/ free of __pycache__); fall back to -B if unwritable."""
+    cache = ws_root / ".runtime" / "pycache"
+    try:
+        cache.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return ["-B"]
+    return ["-X", f"pycache_prefix={cache}"]
+
+
+def _zip_limits() -> Tuple[int, int, int, int]:
+    if _COMMON is not None and hasattr(_COMMON, "zip_limits"):
+        return _COMMON.zip_limits()
+    def _env_int(name: str, default: int) -> int:
+        raw = str(os.environ.get(name) or "").strip()
+        try:
+            v = int(raw) if raw else default
+            return min(default, max(1, v))
+        except ValueError:
+            return default
+    return (
+        _env_int("GEWU_ZIP_MAX_FILES", 5000),
+        _env_int("GEWU_ZIP_MAX_FILE_BYTES", 64 * 1024 * 1024),
+        _env_int("GEWU_ZIP_MAX_TOTAL_BYTES", 512 * 1024 * 1024),
+        _env_int("GEWU_ZIP_MAX_RATIO", 100),
+    )
+
+
+def _safe_extract_zip(zip_path: Path, dst_dir: Path) -> None:
+    if not zipfile.is_zipfile(zip_path):
+        raise ValueError("输入文件不是合法的 .zip 压缩包")
+    if _COMMON is not None and hasattr(_COMMON, "safe_extract_zip"):
+        _COMMON.safe_extract_zip(zip_path, dst_dir, allow_exec_scripts=True)
+        return
+    raise RuntimeError("E_COMMON_MODULE_MISSING: 缺少 GewuSpace/tools/_common.py 安全解压模块")
+
+
+def _locate_domain_in_bundle(extracted_or_dir: Path) -> Tuple[Path, Optional[Dict[str, Any]]]:
+    rel_mf = extracted_or_dir / "RELEASE-MANIFEST.json"
+    if rel_mf.is_file():
+        mf = json.loads(rel_mf.read_text("utf-8"))
+        did = _validate_domain_id(mf.get("domain_id"))
+        dom_p = _safe_child_dir(extracted_or_dir, did)
+        if not dom_p.is_dir():
+            raise RuntimeError("E_RELEASE_MANIFEST_CORRUPT: RELEASE-MANIFEST.json 指向的域目录不存在")
+        return dom_p, mf
+    if (extracted_or_dir / "DOMAIN.md").is_file() or (extracted_or_dir / "domain.yaml").is_file():
+        return extracted_or_dir, None
+    subs = [p for p in extracted_or_dir.iterdir() if p.is_dir() and ((p / "DOMAIN.md").is_file() or (p / "domain.yaml").is_file())]
+    if len(subs) == 1:
+        return subs[0], None
+    raise RuntimeError("E_DOMAIN_BUNDLE_INVALID: 未在输入路径中找到合法的格物业务域结构")
+
+
+def _check_skill_conflicts(ws_root: Path, dom_dir: Path, domain_id: str) -> None:
+    disc = ws_root / ".agents/skills"
+    sdir = dom_dir / "skills"
+    if not disc.is_dir() or not sdir.is_dir():
+        return
+    for sk_md in sorted(sdir.glob("*/SKILL.md")):
+        sname = sk_md.parent.name
+        lp = disc / sname
+        if _is_link(lp):
+            norm_t = _read_link(lp)
+            if norm_t == f"../../{domain_id}/skills/{sname}" or f"/{domain_id}/skills/" in norm_t:
+                continue
+            target_p = Path(norm_t) if Path(norm_t).is_absolute() else (disc / norm_t)
+            if target_p.exists():
+                raise RuntimeError(f"E_SKILL_CONFLICT: 技能 '.agents/skills/{sname}' 已归属其他在线域（{norm_t}），禁止劫持覆盖")
+        elif lp.exists():
+            raise RuntimeError(f"E_SKILL_CONFLICT: 技能路径 '.agents/skills/{sname}' 已被非符号链接实体占用")
+
+
+def _verify_domain_tree(
+    ws_root: Path,
+    dom_dir: Path,
+    rel_manifest: Optional[Dict[str, Any]],
+    *,
+    ignore_domain: str = "",
+    allow_online_same_domain: bool = False,
+) -> Dict[str, Any]:
+    _assert_no_symlinks_in_tree(dom_dir)
+    hdr = _parse_domain_hdr(dom_dir)
+    did, alias = str(hdr["domain_id"]), str(hdr["cli_alias"])
+    did_cf, alias_cf = did.strip().casefold(), alias.strip().casefold()
+    if dom_dir.name != did:
+        raise RuntimeError(f"E_DOMAIN_ID_MISMATCH: 目录名 '{dom_dir.name}' 与 domain_id '{did}' 不一致")
+    if alias_cf in RESERVED_CLI_ALIASES or (alias_cf == "forge" and did != "GewuForge") or did_cf in RESERVED_CLI_ALIASES:
+        raise RuntimeError(f"E_FORBIDDEN_ALIAS: 命令别名或域名 '{alias}' 为网关或母机保留命令，禁止占用")
+
+    file_hashes: Dict[str, str] = {}
+    py_bytes_cache: Dict[str, bytes] = {}
+    if rel_manifest is not None:
+        if str(rel_manifest.get("domain_id") or "") != did or (rel_manifest.get("cli_alias") and str(rel_manifest.get("cli_alias")) != alias):
+            raise RuntimeError("E_DOMAIN_ID_MISMATCH: RELEASE-MANIFEST.json 域名或别名与 DOMAIN.md 不一致")
+        fmap = rel_manifest.get("files") or {}
+        if not isinstance(fmap, dict) or not fmap:
+            raise RuntimeError("E_RELEASE_MANIFEST_TAMPERED: RELEASE-MANIFEST.json 文件清单为空或结构非法")
+        for rel_s, exp_sha in sorted(fmap.items()):
+            rel_str = str(rel_s)
+            fp = _safe_manifest_member(dom_dir, rel_str, err_code="E_RELEASE_MANIFEST_TAMPERED")
+            if not fp.is_file() or _is_link(fp):
+                raise RuntimeError(f"E_RELEASE_MANIFEST_TAMPERED: 缺少定版清单文件 '{rel_s}'")
+            raw_b = fp.read_bytes()
+            act = _sha16(raw_b)
+            if act != str(exp_sha)[:16]:
+                raise RuntimeError(f"E_RELEASE_MANIFEST_TAMPERED: 文件 '{rel_s}' 16 位哈希校验失败（{act} != {exp_sha}）")
+            rel_pts = PurePosixPath(rel_str).parts
+            if "__pycache__" not in rel_pts and not any(pt.startswith(".") for pt in rel_pts):
+                file_hashes[rel_str] = act
+            if fp.suffix == ".py" and rel_pts and rel_pts[0] in ("tools", "hooks"):
+                py_bytes_cache[rel_str] = raw_b
+        for fp in sorted(dom_dir.rglob("*")):
+            rrel = fp.relative_to(dom_dir)
+            if "__pycache__" in rrel.parts or fp.name == ".DS_Store":
+                continue
+            if _is_link(fp):
+                raise RuntimeError(f"E_SYMLINK_REFUSED: 业务域包内禁止包含符号链接 '{rrel.as_posix()}'")
+            if fp.is_file():
+                rp = rrel.as_posix()
+                if rp not in fmap:
+                    raise RuntimeError(f"E_RELEASE_MANIFEST_TAMPERED: 检出未登记的额外文件 '{rp}'")
+        bp_dir = dom_dir.parent / "_bundled_packs"
+        bp_fmap = rel_manifest.get("bundled_pack_files")
+        if bp_fmap is not None or bp_dir.exists():
+            if not isinstance(bp_fmap, dict) or not bp_dir.is_dir() or _is_link(bp_dir):
+                raise RuntimeError("E_RELEASE_MANIFEST_TAMPERED: _bundled_packs 目录与 RELEASE-MANIFEST.json bundled_pack_files 不一致")
+            _assert_no_symlinks_in_tree(bp_dir)
+            for rel_s, exp_sha in sorted(bp_fmap.items()):
+                fp = _safe_manifest_member(bp_dir, str(rel_s), err_code="E_RELEASE_MANIFEST_TAMPERED")
+                if not fp.is_file() or _is_link(fp):
+                    raise RuntimeError(f"E_RELEASE_MANIFEST_TAMPERED: 随包共享技能包文件 '_bundled_packs/{rel_s}' 缺失或哈希校验失败")
+                bp_raw = fp.read_bytes()
+                if _sha16(bp_raw) != str(exp_sha)[:16]:
+                    raise RuntimeError(f"E_RELEASE_MANIFEST_TAMPERED: 随包共享技能包文件 '_bundled_packs/{rel_s}' 缺失或哈希校验失败")
+                if fp.suffix == ".py":
+                    if "-" in fp.stem:
+                        raise RuntimeError(f"E_SCRIPT_NAMING_VIOLATION: '_bundled_packs/{rel_s}' 脚本连接符须使用 '_'")
+                    _check_py_syntax(fp, bp_raw)
+            for fp in sorted(bp_dir.rglob("*")):
+                rrel = fp.relative_to(bp_dir)
+                if "__pycache__" in rrel.parts or fp.name == ".DS_Store" or fp.is_dir():
+                    continue
+                if rrel.as_posix() not in bp_fmap:
+                    raise RuntimeError(f"E_RELEASE_MANIFEST_TAMPERED: _bundled_packs 存在未登记文件 '{rrel.as_posix()}'")
+    else:
+        for fp in sorted(dom_dir.rglob("*")):
+            rrel = fp.relative_to(dom_dir)
+            if not fp.is_file() or _is_link(fp) or "__pycache__" in rrel.parts or any(pt.startswith(".") for pt in rrel.parts):
+                continue
+            rp = rrel.as_posix()
+            raw_b = fp.read_bytes()
+            file_hashes[rp] = _sha16(raw_b)
+            if fp.suffix == ".py" and rrel.parts and rrel.parts[0] in ("tools", "hooks"):
+                py_bytes_cache[rp] = raw_b
+
+    rt_mf, fw_files_sha16 = _verify_runtime_firmware_files(dom_dir, precomputed_hashes=file_hashes)
+
+    for sub in ("tools", "hooks"):
+        sdir = dom_dir / sub
+        if sdir.is_dir():
+            for entry in sorted(sdir.rglob("*")):
+                rsub = entry.relative_to(sdir)
+                if "__pycache__" in rsub.parts or entry.name == ".DS_Store":
+                    continue
+                if any(pt.startswith(".") and pt != ".DS_Store" for pt in rsub.parts):
+                    raise RuntimeError(f"E_FORBIDDEN_DOT_SCRIPT: '{sub}/{rsub.as_posix()}' 禁止包含隐藏目录或点文件")
+            for py in sorted(sdir.rglob("*.py")):
+                if "__pycache__" in py.parts:
+                    continue
+                if _is_link(py):
+                    raise RuntimeError(f"E_SYMLINK_REFUSED: '{sub}/{py.name}' 禁止符号链接")
+                if "-" in py.stem:
+                    raise RuntimeError(f"E_SCRIPT_NAMING_VIOLATION: '{sub}/{py.name}' 脚本连接符须使用 '_'，禁止使用 '-'")
+                rp_py = py.relative_to(dom_dir).as_posix()
+                _check_py_syntax(py, py_bytes_cache.get(rp_py))
+
+    pkgs, imps = _collect_domain_deps(dom_dir, ws_root=ws_root)
+    already_online = False
+    for child in _online_domain_dirs(ws_root, exclude=ignore_domain):
+        try: ch_hdr = _parse_domain_hdr(child)
+        except ValueError: continue
+        ch_did_cf = str(ch_hdr["domain_id"]).casefold()
+        ch_al_cf = str(ch_hdr["cli_alias"]).casefold()
+        if ch_did_cf == did_cf:
+            if allow_online_same_domain:
+                already_online = True
+                continue
+            raise RuntimeError(f"E_DOMAIN_CONFLICT: 域名 '{did}' 已在线（升级请使用 ./gewu.command pkg update {did} <包>）")
+        ch_sels = {ch_did_cf, child.name.casefold(), ch_al_cf}
+        if alias_cf in ch_sels or did_cf in ch_sels:
+            raise RuntimeError(f"E_ALIAS_CONFLICT: 命令选择器 '{alias}'（域 '{did}'）与在线域 '{child.name}' 冲突")
+    dis_root = _resolve_packages_root(ws_root) / "disabled"
+    if dis_root.is_dir() and not _is_link(dis_root):
+        for dch in sorted(dis_root.iterdir()):
+            if not dch.is_dir() or _is_link(dch) or dch.name.startswith(".") or dch.name == ignore_domain or dch.resolve() == dom_dir.resolve():
+                continue
+            try: dch_hdr = _parse_domain_hdr(dch)
+            except ValueError: continue
+            dch_did_cf = str(dch_hdr["domain_id"]).casefold()
+            if dch_did_cf == did_cf:
+                continue
+            dch_sels = {dch_did_cf, dch.name.casefold(), str(dch_hdr["cli_alias"]).casefold()}
+            if alias_cf in dch_sels or did_cf in dch_sels:
+                raise RuntimeError(f"E_ALIAS_CONFLICT: 命令选择器 '{alias}'（域 '{did}'）与已下线域 '{dch.name}' 冲突")
+
+    _check_skill_conflicts(ws_root, dom_dir, did)
+    all_hashes = file_hashes
+    pack_sha16 = _sha16(json.dumps(all_hashes, ensure_ascii=False, sort_keys=True).encode("utf-8"))
+    return {
+        "domain_id": did, "cli_alias": alias, "title": str(hdr.get("title", did)),
+        "version": str((rel_manifest or {}).get("version") or "v1"),
+        "substrate_version": str(rt_mf.get("substrate_version") or "2.0.0"),
+        "firmware_files_sha16": fw_files_sha16,
+        "pack_sha256_16": pack_sha16, "verified_files": len(all_hashes),
+        "sealed_release": bool(rel_manifest is not None),
+        "manifest_integrity": bool(rel_manifest is not None),
+        "verification_mode": "manifest_sha256_16",
+        "provenance_signed": False,
+        "already_online": already_online,
+        "python_packages": pkgs, "python_imports": imps,
+    }
+
+
+def _block_tag_id(domain_id: str) -> str:
+    if domain_id == "GewuForge": return "gewu-forge"
+    if domain_id == "GewuTicket": return "gewu-ticket"
+    tag = re.sub(r"[^a-z0-9_-]", "-", domain_id.lower())
+    if tag in ("gewu-forge", "gewu-ticket"):
+        tag = f"dom-{tag}"
+    return tag
+
+
+def _validate_agents_anchors(txt: str) -> List[Tuple[str, int, int]]:
+    spans: List[Tuple[str, int, int]] = []
+    seen_tags: Set[str] = set()
+    open_tag: Optional[Tuple[str, int]] = None
+    for m in _ANCHOR_TAG_RE.finditer(txt):
+        is_close, tag_name = (m.group(1) == "/"), m.group(2)
+        if not is_close:
+            if open_tag is not None:
+                raise RuntimeError(f"E_CORRUPT_AGENTS_ANCHOR: 根 AGENTS.md 受管锚点 <!-- forge:{open_tag[0]}:entry --> 缺少结束标记（禁止跨区吞噬）")
+            if tag_name in seen_tags:
+                raise RuntimeError(f"E_CORRUPT_AGENTS_ANCHOR: 根 AGENTS.md 存在重复的受管锚点块 '{tag_name}'")
+            open_tag = (tag_name, m.start())
+        else:
+            if open_tag is None or open_tag[0] != tag_name:
+                exp = open_tag[0] if open_tag else "无起始标记"
+                raise RuntimeError(f"E_CORRUPT_AGENTS_ANCHOR: 根 AGENTS.md 结束锚点 <!-- /forge:{tag_name}:entry --> 与起始标记（{exp}）不匹配")
+            end_pos = m.end() + (1 if txt[m.end() : m.end() + 1] == "\n" else 0)
+            spans.append((tag_name, open_tag[1], end_pos))
+            seen_tags.add(tag_name)
+            open_tag = None
+    if open_tag is not None:
+        raise RuntimeError(f"E_CORRUPT_AGENTS_ANCHOR: 根 AGENTS.md 受管锚点 <!-- forge:{open_tag[0]}:entry --> 缺少结束标记")
+    return spans
+
+
+def _render_root_agents_md(ws_root: Path, domain_id: str, cli_alias: str, title: str, *, remove: bool = False) -> Optional[str]:
+    ag_path = ws_root / "AGENTS.md"
+    if _is_link(ag_path):
+        raise RuntimeError("E_SYMLINK_REFUSED: 根 AGENTS.md 禁止为符号链接")
+    if not ag_path.is_file():
+        return None
+    txt = ag_path.read_text("utf-8")
+    spans = _validate_agents_anchors(txt)
+    tag = _block_tag_id(domain_id)
+    start_mk, end_mk = f"<!-- forge:{tag}:entry -->", f"<!-- /forge:{tag}:entry -->"
+    hit = next(((s, e) for t, s, e in spans if t == tag), None)
+    if remove:
+        if hit is None:
+            return txt
+        s_pos, e_pos = hit
+        before, after = txt[:s_pos], txt[e_pos:]
+        if not after.strip():
+            return (before.rstrip(" \t\n") + "\n") if before.strip() else ""
+        if before.endswith("\n\n") and after.startswith("\n"):
+            after = after.lstrip("\n")
+        elif before.endswith("\n") and after.startswith("\n\n"):
+            after = "\n" + after.lstrip("\n")
+        return before + after
+    if hit is not None and domain_id in ("GewuForge", "GewuTicket"):
+        return txt
+    block = (
+        f"{start_mk}\n"
+        f"## {domain_id} 域入口（{title}）\n\n"
+        f"- **域入口与总纲**：[{domain_id}/AGENTS.md]({domain_id}/AGENTS.md) · [{domain_id}/DOMAIN.md]({domain_id}/DOMAIN.md)\n"
+        f"- **标准命令**：`./gewu.command {cli_alias} status | describe | search | put | query | trash | gate | tool | ops`\n"
+        f"{end_mk}\n"
+    )
+    new_txt = (txt[: hit[0]] + block + txt[hit[1] :]) if hit is not None else (txt.rstrip() + "\n\n" + block)
+    if len(new_txt.encode("utf-8")) > MAX_ROOT_AGENTS_BYTES:
+        raise RuntimeError(f"E_ROOT_AGENTS_BUDGET_EXCEEDED: 更新后根 AGENTS.md 超过 {MAX_ROOT_AGENTS_BYTES} 字节上限")
+    return new_txt
+
+
+def _update_root_agents_md(ws_root: Path, domain_id: str, cli_alias: str, title: str, *, remove: bool = False, pre_rendered: Optional[str] = None) -> None:
+    ag_path = ws_root / "AGENTS.md"
+    new_txt = pre_rendered if pre_rendered is not None else _render_root_agents_md(ws_root, domain_id, cli_alias, title, remove=remove)
+    if new_txt is not None:
+        _atomic_write_text(ag_path, new_txt)
+
+
+def _dir_link_matches(lp: Path, expected_rel_posix: str, expected_abs: Path) -> bool:
+    if not _is_link(lp):
+        return False
+    raw_t = _read_link(lp).rstrip("/")
+    if not raw_t:
+        return False
+    if raw_t == expected_rel_posix.rstrip("/") and lp.is_dir():
+        return True
+    try:
+        t_path = Path(raw_t) if Path(raw_t).is_absolute() else (lp.parent / raw_t)
+        return t_path.is_dir() and t_path.resolve() == expected_abs.resolve()
+    except OSError:
+        return False
+
+
+def _clean_tree_hashes(root_dir: Path) -> Dict[str, str]:
+    out: Dict[str, str] = {}
+    for fp in sorted(root_dir.rglob("*")):
+        rrel = fp.relative_to(root_dir)
+        if (
+            not fp.is_file()
+            or _is_link(fp)
+            or any(pt in CLEANROOM_SKIP_NAMES or pt.startswith(".") for pt in rrel.parts)
+            or fp.name.endswith((".pyc", ".pyo"))
+        ):
+            continue
+        out[rrel.as_posix()] = _sha16(fp.read_bytes())
+    return out
+
+
+def _sync_domain_skills(ws_root: Path, domain_dir: Path, *, remove: bool = False) -> None:
+    disc = ws_root / ".agents/skills"
+    disc.mkdir(parents=True, exist_ok=True)
+    dom_name = domain_dir.name
+    if remove:
+        for p in sorted(disc.iterdir()):
+            if _is_link(p):
+                target_s = _read_link(p)
+                if f"/{dom_name}/skills/" in target_s or target_s.startswith(f"../../{dom_name}/skills/"):
+                    _unlink_link(p)
+        return
+    sdir = domain_dir / "skills"
+    wanted: Set[str] = {sk_md.parent.name for sk_md in sorted(sdir.glob("*/SKILL.md"))} if sdir.is_dir() else set()
+    _check_skill_conflicts(ws_root, domain_dir, dom_name)
+    for p in sorted(disc.iterdir()):
+        if _is_link(p):
+            target_s = _read_link(p)
+            if (f"/{dom_name}/skills/" in target_s or target_s.startswith(f"../../{dom_name}/skills/")) and p.name not in wanted:
+                _unlink_link(p)
+    if sdir.is_dir():
+        for sname in sorted(wanted):
+            lp = disc / sname
+            rel_t = Path("../..") / dom_name / "skills" / sname
+            abs_t = (sdir / sname).resolve()
+            if _dir_link_matches(lp, f"../../{dom_name}/skills/{sname}", abs_t):
+                continue
+            if _is_link(lp):
+                _unlink_link(lp)
+            if not lp.exists():
+                _create_dir_link(lp, rel_t, abs_t)
+
+
+def _finalize_pack_rollback(rollback_ctx: Optional[Dict[str, Any]], *, commit: bool) -> None:
+    if not rollback_ctx:
+        return
+    if commit:
+        for _, old_p in rollback_ctx.get("packs") or []:
+            if old_p is not None and old_p.exists():
+                shutil.rmtree(old_p, ignore_errors=True)
+        return
+    for lp in reversed(rollback_ctx.get("pack_skills_added") or []):
+        if _is_link(lp):
+            try: _unlink_link(lp)
+            except OSError: pass
+    for dst_p, old_p in reversed(rollback_ctx.get("packs") or []):
+        try:
+            if dst_p.exists():
+                shutil.rmtree(dst_p, ignore_errors=True)
+            if old_p is not None and old_p.exists():
+                old_p.rename(dst_p)
+        except OSError:
+            pass
+    sdk_bk = rollback_ctx.get("tool_sdk_backup")
+    if isinstance(sdk_bk, tuple) and len(sdk_bk) == 2:
+        sdk_p, prev_txt = sdk_bk
+        try:
+            if prev_txt is None:
+                if sdk_p.is_file() and not _is_link(sdk_p):
+                    sdk_p.unlink(missing_ok=True)
+            else:
+                _atomic_write_text(sdk_p, prev_txt)
+        except OSError:
+            pass
+
+
+def _install_bundled_packs_and_sync_pack_skills(
+    ws_root: Path,
+    bundle_parent: Path,
+    domain_dir: Path,
+    *,
+    remove_for_offline: bool = False,
+    rollback_ctx: Optional[Dict[str, Any]] = None,
+) -> List[str]:
+    disc = ws_root / ".agents/skills"
+    disc.mkdir(parents=True, exist_ok=True)
+    packs_root = ws_root / "packs"
+    if (packs_root.exists() or _is_link(packs_root)) and _is_link(packs_root):
+        raise RuntimeError("E_SYMLINK_REFUSED: 工作区 packs/ 目录禁止为符号链接")
+    try:
+        hdr = _parse_domain_hdr(domain_dir)
+    except ValueError:
+        hdr = {}
+    uses_p = [str(x).strip() for x in (hdr.get("uses_packs") or []) if isinstance(x, str) and re.fullmatch(r"[a-z][a-z0-9-]{1,47}", str(x).strip())]
+    if remove_for_offline:
+        still_used: Set[str] = set()
+        for od in _online_domain_dirs(ws_root, exclude=domain_dir.name):
+            try:
+                oh = _parse_domain_hdr(od)
+                for up in (oh.get("uses_packs") or []):
+                    still_used.add(str(up).strip())
+            except ValueError:
+                continue
+        for pid in uses_p:
+            if pid not in still_used:
+                lp = disc / pid
+                if _is_link(lp):
+                    rt = _read_link(lp)
+                    if "/packs/" in rt or rt.startswith("../../packs/"):
+                        _unlink_link(lp)
+        return []
+
+    installed: List[str] = []
+    bp_dir = bundle_parent / "_bundled_packs"
+    if bp_dir.is_dir() and not _is_link(bp_dir) and bp_dir.resolve() != packs_root.resolve():
+        _assert_no_symlinks_in_tree(bp_dir)
+        packs_root.mkdir(parents=True, exist_ok=True)
+        if (bp_dir / "tool_sdk.py").is_file() and not _is_link(bp_dir / "tool_sdk.py"):
+            sdk_dst = packs_root / "tool_sdk.py"
+            if _is_link(sdk_dst):
+                raise RuntimeError("E_SYMLINK_REFUSED: packs/tool_sdk.py 禁止符号链接")
+            inc_sdk_txt = (bp_dir / "tool_sdk.py").read_text("utf-8")
+            cur_sdk_txt = sdk_dst.read_text("utf-8") if sdk_dst.is_file() else None
+            if cur_sdk_txt != inc_sdk_txt:
+                if rollback_ctx is not None and "tool_sdk_backup" not in rollback_ctx:
+                    rollback_ctx["tool_sdk_backup"] = (sdk_dst, cur_sdk_txt)
+                _atomic_write_text(sdk_dst, inc_sdk_txt)
+        for p_src in sorted(bp_dir.iterdir()):
+            if not p_src.is_dir() or p_src.name.startswith(".") or not re.fullmatch(r"[a-z][a-z0-9-]{1,47}", p_src.name):
+                continue
+            dst_p = packs_root / p_src.name
+            if (dst_p.exists() or _is_link(dst_p)) and _is_link(dst_p):
+                raise RuntimeError(f"E_SYMLINK_REFUSED: packs/{p_src.name} 禁止符号链接")
+            if dst_p.is_dir():
+                cur_ver = _read_pack_semver(dst_p)
+                inc_ver = _read_pack_semver(p_src)
+                if cur_ver > inc_ver:
+                    continue
+                if cur_ver == inc_ver and _clean_tree_hashes(dst_p) == _clean_tree_hashes(p_src):
+                    continue
+            stg_p = Path(tempfile.mkdtemp(prefix=f".pk-{p_src.name}-", dir=str(packs_root)))
+            old_p: Optional[Path] = None
+            try:
+                shutil.copytree(p_src, stg_p, dirs_exist_ok=True, symlinks=False, ignore=_ignore_cleanroom)
+                if dst_p.exists():
+                    old_p = packs_root / f".old-pk-{p_src.name}-{secrets.token_hex(3)}"
+                    _safe_rename(dst_p, old_p)
+                try:
+                    _safe_rename(stg_p, dst_p)
+                except BaseException:
+                    if old_p is not None and old_p.exists() and not dst_p.exists():
+                        try: _safe_rename(old_p, dst_p)
+                        except OSError: pass
+                    raise
+                if rollback_ctx is not None:
+                    rollback_ctx.setdefault("packs", []).append((dst_p, old_p))
+                elif old_p is not None and old_p.exists():
+                    shutil.rmtree(old_p, ignore_errors=True)
+                installed.append(p_src.name)
+            finally:
+                if stg_p.exists():
+                    shutil.rmtree(stg_p, ignore_errors=True)
+    for pid in uses_p:
+        p_skill_dir = packs_root / pid
+        if (p_skill_dir / "SKILL.md").is_file() and not _is_link(p_skill_dir):
+            lp = disc / pid
+            abs_pt = p_skill_dir.resolve()
+            if _dir_link_matches(lp, f"../../packs/{pid}", abs_pt):
+                continue
+            existed_before = lp.exists() or _is_link(lp)
+            if _is_link(lp):
+                rt = _read_link(lp)
+                tp = Path(rt) if Path(rt).is_absolute() else (disc / rt)
+                if "/packs/" in rt or rt.startswith("../../packs/") or not tp.exists():
+                    _unlink_link(lp)
+            if not lp.exists() and not _is_link(lp):
+                _create_dir_link(lp, Path("../../packs") / pid, abs_pt)
+                if rollback_ctx is not None and not existed_before:
+                    rollback_ctx.setdefault("pack_skills_added", []).append(lp)
+    return installed
+
+
+def _readonly_volume_compat_check(ws_root: Path, candidate_dom: Path, domain_id: str) -> List[str]:
+    vol_dir = _volumes_root(ws_root, domain_id) / f"{domain_id}-data"
+    if not vol_dir.is_dir(): return []
+    rt_dir = candidate_dom / "runtime"
+    for req_k in ("kernel/schema.py", "kernel/store.py", "kernel/codec.py"):
+        kp = rt_dir / req_k
+        if not kp.is_file() or _is_link(kp):
+            return [f"候选包缺少封存微内核模块 runtime/{req_k}，拒绝升级（fail-closed）"]
+    code = (
+        "import json, sys\n"
+        "from pathlib import Path\n"
+        f"rt = Path({str(rt_dir)!r})\n"
+        f"dom = Path({str(candidate_dom)!r})\n"
+        f"vol = Path({str(vol_dir)!r})\n"
+        "sys.path.insert(0, str(rt))\n"
+        "from kernel.schema import load_and_lint_domain\n"
+        "from kernel.store import IDStore\n"
+        "from kernel.codec import KERNEL_MANAGED_ORDER, COMMON_TRACE_ORDER\n"
+        "cfg, rep = load_and_lint_domain(dom, require_full_cartridge=True)\n"
+        "errs = list(rep.errors)\n"
+        "scopes = [vol] if (cfg.get('storage') or {}).get('scope_mode') == 'singleton' else [p for p in sorted(vol.iterdir()) if p.is_dir() and not p.name.startswith(('.', '_'))]\n"
+        "for sc in scopes:\n"
+        "    st = IDStore(cfg, sc, sc.name, mount_mode='ro')\n"
+        "    try:\n"
+        "        st.check_strict_root_clean()\n"
+        "        cards = st.scan_cards()\n"
+        "        for cid, c in sorted(cards.items()):\n"
+        "            if c.object_type not in st.objects:\n"
+        "                errs.append(f'{sc.name}/{cid}: 对象类型 {c.object_type} 在新版 schema 中已被移除'); continue\n"
+        "            sp = st.objects[c.object_type]\n"
+        "            asts = [str(s) for s in (sp.get('statuses') or ['active'])]\n"
+        "            if c.status not in asts:\n"
+        "                errs.append(f'{sc.name}/{cid}: 状态 {c.status} 与新版允许状态 {asts} 冲突')\n"
+        "            for rf in (sp.get('required_fields') or []):\n"
+        "                if str(rf) not in c.meta or c.meta[str(rf)] in (None, '') or (isinstance(c.meta[str(rf)], str) and not c.meta[str(rf)].strip()):\n"
+        "                    errs.append(f'{sc.name}/{cid}: 缺少新版新增必填字段 {rf}')\n"
+        "            if st.strict_fields:\n"
+        "                sf_s = {str(sc.get('sha_field')) for sc in (sp.get('sidecar_slots') or {}).values() if isinstance(sc, dict) and sc.get('sha_field')}\n"
+        "                cf_s = {str(sp['citation_field'])} if sp.get('citation_field') else set()\n"
+        "                leg = set(KERNEL_MANAGED_ORDER) | set(COMMON_TRACE_ORDER) | {str(x) for x in (sp.get('required') or [])} | {str(x) for x in (sp.get('required_fields') or [])} | {str(x) for x in (sp.get('optional') or [])} | {str(x) for x in (sp.get('optional_fields') or [])} | {str(x) for x in (sp.get('allow_empty') or [])} | set((sp.get('enums') or {}).keys()) | set((sp.get('types') or {}).keys()) | sf_s | cf_s\n"
+        "                unk = sorted(k for k in c.meta if k not in leg)\n"
+        "                if unk: errs.append(f'{sc.name}/{cid}: 存量字段 {unk} 未在新版 schema/meta.yaml 声明')\n"
+        "    except Exception as exc:\n"
+        "        errs.append(f'{sc.name}: {exc}')\n"
+        "print(json.dumps({'conflicts': errs}, ensure_ascii=False))\n"
+    )
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("PYTHON", "DYLD_", "LD_"))}
+    py = str(_venv_python(ws_root) or sys.executable)
+    proc = subprocess.run([py, "-I", "-X", "utf8", *_pycache_args(ws_root), "-c", code], capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, timeout=30, check=False)
+    if proc.returncode != 0:
+        return [proc.stderr.strip() or proc.stdout.strip() or "存量数据卷兼容性干跑异常"]
+    return list(json.loads(proc.stdout).get("conflicts") or [])
+
+
+def _load_archived_manifest(ws_root: Path, reg_ent: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    az = str(reg_ent.get("archived_zip") or "").strip()
+    if not az:
+        return None
+    zp_raw = ws_root / az
+    if _is_link(zp_raw):
+        return None
+    zp = zp_raw.resolve()
+    if not zp.is_file() or ws_root.resolve() not in zp.parents or not zipfile.is_zipfile(zp):
+        return None
+    try:
+        with zipfile.ZipFile(zp, "r") as zf:
+            if "RELEASE-MANIFEST.json" in zf.namelist():
+                zi = zf.getinfo("RELEASE-MANIFEST.json")
+                if zi.file_size > 10 * 1024 * 1024:
+                    return None
+                mf = json.loads(zf.read(zi).decode("utf-8-sig"))
+                return mf if isinstance(mf, dict) else None
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, zipfile.BadZipFile):
+        pass
+    return None
+
+
+def _load_archived_manifest_files(ws_root: Path, reg_ent: Dict[str, Any]) -> Dict[str, str]:
+    mf = _load_archived_manifest(ws_root, reg_ent)
+    files = (mf or {}).get("files") or {}
+    return {str(k): str(v)[:16] for k, v in files.items()} if isinstance(files, dict) else {}
+
+
+def _verify_disabled_reonline_sealed(ws_root: Path, dom_dir: Path, domain_id: str, prev_ent: Dict[str, Any]) -> bool:
+    """Verify an offline domain directory against its sealed archived RELEASE-MANIFEST.json.
+    Returns True if verified intact, False if no archived sealed manifest exists.
+    Raises RuntimeError(E_DISABLED_PKG_TAMPERED) if tampering is detected."""
+    mf = _load_archived_manifest(ws_root, prev_ent)
+    if mf is None:
+        return False
+    if str(mf.get("domain_id") or "") != domain_id:
+        raise RuntimeError(f"E_DISABLED_PKG_TAMPERED: 归档清单域名与待恢复离线域 '{domain_id}' 不一致")
+    fmap = mf.get("files") or {}
+    if not isinstance(fmap, dict) or not fmap:
+        raise RuntimeError("E_DISABLED_PKG_TAMPERED: 归档 RELEASE-MANIFEST.json 文件清单为空或非法")
+    for rel_s, exp_sha in sorted(fmap.items()):
+        rel_str = str(rel_s)
+        if rel_str.startswith("usecases/") and rel_str.endswith(".md"):
+            continue
+        fp = _safe_manifest_member(dom_dir, rel_str, err_code="E_DISABLED_PKG_TAMPERED")
+        if not fp.is_file() or _is_link(fp):
+            raise RuntimeError(f"E_DISABLED_PKG_TAMPERED: 离线副本缺少清单登记文件 '{rel_str}'，拒绝以已签批状态恢复上线")
+        act = _sha16(fp.read_bytes())
+        if act != str(exp_sha)[:16]:
+            raise RuntimeError(f"E_DISABLED_PKG_TAMPERED: 离线副本文件 '{rel_str}' 已被篡改（{act} != {str(exp_sha)[:16]}），拒绝恢复上线")
+    for fp in sorted(dom_dir.rglob("*")):
+        rrel = fp.relative_to(dom_dir)
+        if "__pycache__" in rrel.parts or fp.name == ".DS_Store":
+            continue
+        if _is_link(fp):
+            raise RuntimeError(f"E_DISABLED_PKG_TAMPERED: 离线副本含非法符号链接 '{rrel.as_posix()}'")
+        if fp.is_dir():
+            continue
+        if any(pt.startswith(".") for pt in rrel.parts):
+            continue
+        if rrel.parts and rrel.parts[0] == "usecases":
+            if fp.suffix.lower() != ".md":
+                raise RuntimeError(f"E_DISABLED_PKG_TAMPERED: 离线副本 usecases/ 含非 Markdown 未知文件 '{rrel.as_posix()}'")
+            continue
+        rp = rrel.as_posix()
+        if rp not in fmap:
+            raise RuntimeError(f"E_DISABLED_PKG_TAMPERED: 离线副本检出未登记注入文件 '{rp}'，拒绝恢复上线")
+    return True
+
+
+def cmd_verify(ws_root: Path, source_arg: str, *, ignore_domain: str = "") -> Tuple[int, Dict[str, Any]]:
+    src = Path(source_arg).resolve() if Path(source_arg).is_absolute() else (ws_root / source_arg).resolve()
+    if not src.exists():
+        return 2, {"ok": False, "error_code": "E_SOURCE_NOT_FOUND", "message": f"待校验目标不存在：{source_arg}"}
+    with tempfile.TemporaryDirectory(prefix="gw-pkg-ver-") as tdir:
+        is_zip = src.is_file()
+        if is_zip:
+            _safe_extract_zip(src, Path(tdir))
+            dom_dir, rel_mf = _locate_domain_in_bundle(Path(tdir))
+            if rel_mf is None:
+                raise RuntimeError("E_RELEASE_MANIFEST_MISSING: 压缩发行包缺少 RELEASE-MANIFEST.json 完整性清单")
+        else:
+            dom_dir, rel_mf = _locate_domain_in_bundle(src)
+        info = _verify_domain_tree(ws_root, dom_dir, rel_mf, ignore_domain=ignore_domain, allow_online_same_domain=True)
+    return 0, {"ok": True, "action": "verify", "data": info}
+
+
+def _resolve_verified_archive_zip_arg(
+    ws_root: Path,
+    archive_zip_arg: str,
+    rel_mf: Optional[Dict[str, Any]],
+) -> Optional[Path]:
+    raw = str(archive_zip_arg or "").strip()
+    if not raw:
+        return None
+    if rel_mf is None:
+        raise RuntimeError("E_RELEASE_MANIFEST_MISSING: --archive-zip 仅允许配合带 RELEASE-MANIFEST.json 的定版目录使用")
+    az_raw = Path(raw)
+    if _is_link(az_raw if az_raw.is_absolute() else (ws_root / az_raw)):
+        raise RuntimeError(f"E_SYMLINK_REFUSED: --archive-zip 禁止符号链接 '{raw}'")
+    az_p = az_raw.resolve() if az_raw.is_absolute() else (ws_root / az_raw).resolve()
+    if not az_p.is_file() or _is_link(az_p) or not zipfile.is_zipfile(az_p):
+        raise RuntimeError(f"E_SOURCE_NOT_FOUND: --archive-zip 指定了不存在或非法的压缩包：{raw}")
+    try:
+        with zipfile.ZipFile(az_p, "r") as zf:
+            if "RELEASE-MANIFEST.json" not in zf.namelist():
+                raise RuntimeError("E_RELEASE_MANIFEST_MISSING: --archive-zip 压缩包缺少 RELEASE-MANIFEST.json")
+            z_mf = json.loads(zf.read("RELEASE-MANIFEST.json").decode("utf-8-sig"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, zipfile.BadZipFile) as exc:
+        raise RuntimeError(f"E_RELEASE_MANIFEST_CORRUPT: 无法读取 --archive-zip 清单：{exc}") from exc
+    if z_mf != rel_mf:
+        raise RuntimeError("E_RELEASE_MANIFEST_TAMPERED: --archive-zip 压缩包清单与待部署定版目录不一致")
+    return az_p
+
+
+def cmd_online(ws_root: Path, target_arg: str, *, dev_unsealed: bool = False, archive_zip: str = "") -> Tuple[int, Dict[str, Any]]:
+    _, arch_dir, dis_dir, reg_path = _pkg_dirs(ws_root)
+    reg = _load_registry(reg_path)
+    targ_s = str(target_arg or "").strip()
+    ws_targ = Path(targ_s).resolve() if Path(targ_s).is_absolute() else (ws_root / targ_s).resolve()
+    cand_disabled = _safe_child_dir(dis_dir, targ_s) if (DOMAIN_ID_RE.fullmatch(targ_s) and targ_s not in RESERVED_WS_DIRS) else None
+    src = cand_disabled if (cand_disabled is not None and not ws_targ.exists() and cand_disabled.is_dir()) else ws_targ
+    if not src.exists():
+        return 2, {"ok": False, "error_code": "E_SOURCE_NOT_FOUND", "message": f"未找到待上线域包或离线域：{target_arg}"}
+    is_disabled_reonline = bool(cand_disabled is not None and src == cand_disabled and cand_disabled.is_dir())
+
+    with tempfile.TemporaryDirectory(prefix="gw-pkg-on-") as tdir:
+        is_zip = src.is_file()
+        if is_zip:
+            _safe_extract_zip(src, Path(tdir))
+            dom_dir, rel_mf = _locate_domain_in_bundle(Path(tdir))
+            if rel_mf is None:
+                raise RuntimeError("E_RELEASE_MANIFEST_MISSING: 压缩发行包缺少 RELEASE-MANIFEST.json 完整性清单")
+        else:
+            dom_dir, rel_mf = _locate_domain_in_bundle(src)
+        arch_zip_src = src if is_zip else _resolve_verified_archive_zip_arg(ws_root, archive_zip, rel_mf)
+        info = _verify_domain_tree(ws_root, dom_dir, rel_mf)
+        did, alias = _validate_domain_id(info["domain_id"]), info["cli_alias"]
+        prev_ent = dict(reg["domains"].get(did) or {})
+        req_sealed = _is_sealed_releases_required(ws_root)
+        if is_disabled_reonline:
+            if rel_mf is not None:
+                is_sealed = True
+            else:
+                was_sealed = bool(prev_ent.get("sealed_release", False))
+                verified_arch = _verify_disabled_reonline_sealed(ws_root, dom_dir, did, prev_ent)
+                if was_sealed and not verified_arch:
+                    raise RuntimeError("E_DISABLED_PKG_TAMPERED: 原已签批离线域缺少可核验的归档发行包，拒绝伪造已签批状态恢复上线")
+                is_sealed = bool(was_sealed and verified_arch)
+                if req_sealed and not is_sealed:
+                    raise RuntimeError("E_UNSEALED_RELEASE_FORBIDDEN: 当前空间强制要求正式签批发行包（require_sealed_releases=true），拒绝恢复未签名离线副本")
+        elif rel_mf is None:
+            if req_sealed:
+                raise RuntimeError("E_UNSEALED_RELEASE_FORBIDDEN: 当前空间强制要求正式签批发行包（require_sealed_releases=true），禁止免清单裸目录上线")
+            if not dev_unsealed:
+                raise RuntimeError("E_RELEASE_MANIFEST_REQUIRED: 免清单裸目录禁止直接上线（正式发布须经 forge certify + forge publish 产出带 RELEASE-MANIFEST.json 的发行包；本地开发调试须显式传入 --dev-unsealed）")
+            is_sealed = False
+        else:
+            is_sealed = True
+        dest_dom = _safe_child_dir(ws_root, did)
+        if dest_dom.exists() or _is_link(dest_dom):
+            raise RuntimeError(f"E_DOMAIN_TARGET_EXISTS: 目标域目录 '{did}' 已存在或为符号链接，拒绝覆盖")
+        arch_dst, arch_skip = _prepare_archive_zip(arch_zip_src, arch_dir) if arch_zip_src is not None else (None, False)
+        planned_agents = _render_root_agents_md(ws_root, did, alias, info["title"], remove=False)
+        env_sync = _sync_isolated_venv_for_online(ws_root, dom_dir)
+        orig_agents = (ws_root / "AGENTS.md").read_text("utf-8") if (ws_root / "AGENTS.md").is_file() else None
+        reg_before_online = reg_path.read_bytes() if reg_path.is_file() else None
+        stage = Path(tempfile.mkdtemp(prefix=f".on-{did}-", dir=str(ws_root)))
+        try:
+            shutil.copytree(dom_dir, stage, dirs_exist_ok=True, symlinks=True, ignore=_ignore_cleanroom)
+            _assert_no_symlinks_in_tree(stage)
+            if (src.is_dir() and (dom_dir / ".local").is_dir() and not _is_link(dom_dir / ".local")):
+                _assert_no_symlinks_in_tree(dom_dir / ".local")
+                shutil.copytree(dom_dir / ".local", stage / ".local", dirs_exist_ok=True, symlinks=False)
+            if (stage / "gewu").is_file(): os.chmod(stage / "gewu", 0o755)
+            _safe_rename(stage, dest_dom)
+        finally:
+            if stage.exists(): shutil.rmtree(stage, ignore_errors=True)
+
+        archived_zip = (
+            f"{_packages_rel(ws_root)}/archive/{arch_dst.name}"
+            if (arch_zip_src is not None and arch_dst is not None)
+            else (str(prev_ent.get("archived_zip") or "") if is_disabled_reonline else "")
+        )
+        eff_ver = info["version"] if (rel_mf is not None or not is_disabled_reonline) else str(prev_ent.get("version") or info["version"])
+        wrote_archive_zip: Optional[Path] = None
+        pack_rb: Dict[str, Any] = {}
+        try:
+            installed_packs = _install_bundled_packs_and_sync_pack_skills(ws_root, dom_dir.parent, dest_dom, rollback_ctx=pack_rb)
+            _update_root_agents_md(ws_root, did, alias, info["title"], remove=False, pre_rendered=planned_agents)
+            _sync_domain_skills(ws_root, dest_dom, remove=False)
+            seal_info = _COMMON._write_domain_assets_seal_file(ws_root, dest_dom, did) if (_COMMON is not None and hasattr(_COMMON, "_write_domain_assets_seal_file")) else {}
+            reg["domains"][did] = {
+                "domain_id": did, "cli_alias": alias, "version": eff_ver,
+                "substrate_version": info["substrate_version"],
+                "firmware_files_sha16": info["firmware_files_sha16"],
+                **({"assets_files_sha16": seal_info["assets_files_sha16"], "assets_sealed_at": seal_info["sealed_at"]} if seal_info.get("assets_files_sha16") else {}),
+                "status": "active",
+                "sealed_release": is_sealed,
+                "pack_sha256_16": info["pack_sha256_16"], "archived_zip": archived_zip,
+                **({"installed_packs": installed_packs} if installed_packs else {}),
+                "env_sync": env_sync["action"], "online_at": _utc_now(),
+            }
+            _save_registry(reg_path, reg)
+            gw = ws_root / "gewu"
+            py = str(_venv_python(ws_root) or sys.executable)
+            if gw.is_file():
+                p_smk = subprocess.run([py, "-I", "-X", "utf8", *_pycache_args(ws_root), str(gw), alias, "capabilities"], cwd=str(ws_root), env=_with_portable_git(ws_root), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20, check=False)
+                if p_smk.returncode != 0:
+                    raise RuntimeError(f"E_ONLINE_SMOKE_FAILED: 上线后网关 capabilities 冒烟失败：{p_smk.stdout or p_smk.stderr}")
+            if arch_zip_src is not None and arch_dst is not None and not arch_skip:
+                _copy_zip_no_overwrite(arch_zip_src, arch_dst)
+                wrote_archive_zip = arch_dst
+            dvol_dir = _volumes_root(ws_root, did) / f"{did}-data"
+            dvol_dir.mkdir(parents=True, exist_ok=True)
+            wt_py_on = Path(__file__).resolve().parent / "workspace_tools.py"
+            if wt_py_on.is_file() and not _is_link(wt_py_on):
+                wsp_on = importlib.util.spec_from_file_location("gewu_pkg_ws_tools_online", str(wt_py_on))
+                if wsp_on is not None and wsp_on.loader is not None:
+                    wmod_on = importlib.util.module_from_spec(wsp_on)
+                    wsp_on.loader.exec_module(wmod_on)
+                    if hasattr(wmod_on, "deploy_homepages"):
+                        wmod_on.deploy_homepages(ws_root, domain_ids=[did])
+            _refresh_install_receipt(ws_root)
+            _finalize_pack_rollback(pack_rb, commit=True)
+        except BaseException:
+            if wrote_archive_zip is not None:
+                try: wrote_archive_zip.unlink(missing_ok=True)
+                except OSError: pass
+            _finalize_pack_rollback(pack_rb, commit=False)
+            if reg_before_online is not None:
+                _atomic_write_text(reg_path, reg_before_online.decode("utf-8"))
+            shutil.rmtree(dest_dom, ignore_errors=True)
+            if orig_agents is not None: _atomic_write_text(ws_root / "AGENTS.md", orig_agents)
+            _sync_domain_skills(ws_root, dest_dom, remove=True)
+            raise
+
+        if cand_disabled is not None and src == cand_disabled and cand_disabled.is_dir():
+            shutil.rmtree(cand_disabled, ignore_errors=True)
+        return 0, {"ok": True, "action": "online", "data": reg["domains"][did]}
+
+
+def cmd_offline(ws_root: Path, domain_id: str, *, prune_env: bool = False) -> Tuple[int, Dict[str, Any]]:
+    domain_id = _validate_domain_id(domain_id)
+    _, _, dis_dir, reg_path = _pkg_dirs(ws_root)
+    reg = _load_registry(reg_path)
+    dom_dir = _safe_child_dir(ws_root, domain_id)
+    if not dom_dir.is_dir():
+        return 2, {"ok": False, "error_code": "E_DOMAIN_NOT_ONLINE", "message": f"业务域 '{domain_id}' 当前不在线"}
+    hdr = _parse_domain_hdr(dom_dir)
+    planned_rm = _render_root_agents_md(ws_root, domain_id, str(hdr["cli_alias"]), str(hdr.get("title", domain_id)), remove=True)
+    orig_agents = (ws_root / "AGENTS.md").read_text("utf-8") if (ws_root / "AGENTS.md").is_file() else None
+    reg_before_offline = reg_path.read_bytes() if reg_path.is_file() else None
+    dst_dis = _safe_child_dir(dis_dir, domain_id)
+    old_dis_backup = dis_dir / f".old-dis-{domain_id}-{os.getpid()}"
+    if old_dis_backup.exists(): shutil.rmtree(old_dis_backup)
+    moved_old_dis = False
+    moved_dom = False
+    ent: Dict[str, Any] = {}
+    try:
+        if dst_dis.exists():
+            dst_dis.rename(old_dis_backup)
+            moved_old_dis = True
+        shutil.move(str(dom_dir), str(dst_dis))
+        moved_dom = True
+        _update_root_agents_md(ws_root, domain_id, str(hdr["cli_alias"]), str(hdr.get("title", domain_id)), remove=True, pre_rendered=planned_rm)
+        _sync_domain_skills(ws_root, dom_dir, remove=True)
+        _install_bundled_packs_and_sync_pack_skills(ws_root, dst_dis.parent, dst_dis, remove_for_offline=True)
+        env_res = _prune_isolated_venv_on_offline(ws_root, dst_dis, prune_env=prune_env)
+        ent = dict(reg["domains"].get(domain_id) or {"domain_id": domain_id, "cli_alias": str(hdr["cli_alias"])})
+        ent.update({"status": "offline", "offline_at": _utc_now(), "env_sync": env_res["action"], "pruned_packages": env_res["pruned"]})
+        reg["domains"][domain_id] = ent
+        _save_registry(reg_path, reg)
+    except BaseException:
+        if reg_before_offline is not None:
+            try: _atomic_write_text(reg_path, reg_before_offline.decode("utf-8"))
+            except BaseException: pass
+        if orig_agents is not None:
+            try: _atomic_write_text(ws_root / "AGENTS.md", orig_agents)
+            except BaseException: pass
+        if moved_dom and dst_dis.exists() and not dom_dir.exists():
+            try: shutil.move(str(dst_dis), str(dom_dir))
+            except BaseException: pass
+        if moved_old_dis and old_dis_backup.exists() and not dst_dis.exists():
+            try: old_dis_backup.rename(dst_dis)
+            except BaseException: pass
+        if dom_dir.is_dir():
+            try: _sync_domain_skills(ws_root, dom_dir, remove=False)
+            except BaseException: pass
+            try: _install_bundled_packs_and_sync_pack_skills(ws_root, dom_dir.parent, dom_dir)
+            except BaseException: pass
+        raise
+    finally:
+        if moved_old_dis and old_dis_backup.exists():
+            shutil.rmtree(old_dis_backup, ignore_errors=True)
+    return 0, {"ok": True, "action": "offline", "data": {**ent, "volume_preserved": (_volumes_root(ws_root, domain_id) / f"{domain_id}-data").exists()}}
+
+
+def cmd_update(ws_root: Path, domain_id: str, source_arg: str, *, dev_unsealed: bool = False, archive_zip: str = "") -> Tuple[int, Dict[str, Any]]:
+    domain_id = _validate_domain_id(domain_id)
+    _, arch_dir, _, reg_path = _pkg_dirs(ws_root)
+    reg = _load_registry(reg_path)
+    cur_dom = _safe_child_dir(ws_root, domain_id)
+    if not cur_dom.is_dir():
+        return 2, {"ok": False, "error_code": "E_DOMAIN_NOT_ONLINE", "message": f"待升级域 '{domain_id}' 当前不在线"}
+    src = Path(source_arg).resolve() if Path(source_arg).is_absolute() else (ws_root / source_arg).resolve()
+    if not src.exists():
+        return 2, {"ok": False, "error_code": "E_SOURCE_NOT_FOUND", "message": f"升级源不存在：{source_arg}"}
+
+    with tempfile.TemporaryDirectory(prefix="gw-pkg-upd-") as tdir:
+        is_zip = src.is_file()
+        if is_zip:
+            _safe_extract_zip(src, Path(tdir))
+            new_dom, rel_mf = _locate_domain_in_bundle(Path(tdir))
+            if rel_mf is None:
+                raise RuntimeError("E_RELEASE_MANIFEST_MISSING: 升级压缩包缺少 RELEASE-MANIFEST.json 完整性清单")
+        else:
+            new_dom, rel_mf = _locate_domain_in_bundle(src)
+        arch_zip_src = src if is_zip else _resolve_verified_archive_zip_arg(ws_root, archive_zip, rel_mf)
+        info = _verify_domain_tree(ws_root, new_dom, rel_mf, ignore_domain=domain_id)
+        if info["domain_id"] != domain_id:
+            return 2, {"ok": False, "error_code": "E_DOMAIN_ID_MISMATCH", "message": f"升级包域名 '{info['domain_id']}' 与目标 '{domain_id}' 不一致"}
+        req_sealed = _is_sealed_releases_required(ws_root)
+        if rel_mf is None:
+            if req_sealed:
+                raise RuntimeError("E_UNSEALED_RELEASE_FORBIDDEN: 当前空间强制要求正式签批发行包（require_sealed_releases=true），禁止免清单裸目录升级")
+            if not dev_unsealed:
+                raise RuntimeError("E_RELEASE_MANIFEST_REQUIRED: 免清单裸目录禁止直接升级（正式升级须使用带 RELEASE-MANIFEST.json 的发行包；本地开发调试须显式传入 --dev-unsealed）")
+
+        # M-T1a & M-T2: Pre-check AGENTS.md anchor integrity, budget & archive collision BEFORE any swap or venv mutation
+        arch_dst, arch_skip = _prepare_archive_zip(arch_zip_src, arch_dir) if arch_zip_src is not None else (None, False)
+        planned_agents = _render_root_agents_md(ws_root, domain_id, info["cli_alias"], info["title"], remove=False)
+        orig_agents = (ws_root / "AGENTS.md").read_text("utf-8") if (ws_root / "AGENTS.md").is_file() else None
+        prev_reg_ent = dict(reg["domains"].get(domain_id) or {})
+        prev_stock_shas = _load_archived_manifest_files(ws_root, prev_reg_ent)
+
+        stage = Path(tempfile.mkdtemp(prefix=f".upd-{domain_id}-", dir=str(ws_root)))
+        preserved_local_dirs: List[str] = []
+        conflict_preserved_ucs: List[str] = []
+        try:
+            shutil.copytree(new_dom, stage, dirs_exist_ok=True, symlinks=True, ignore=_ignore_cleanroom)
+            _assert_no_symlinks_in_tree(stage)
+            if (stage / "gewu").is_file(): os.chmod(stage / "gewu", 0o755)
+
+            # M-T1b: Preserve domain-local dot-directories (.local/) safely without symlinks
+            old_local_dir = cur_dom / ".local"
+            if old_local_dir.is_dir() and not _is_link(old_local_dir):
+                _assert_no_symlinks_in_tree(old_local_dir)
+                shutil.copytree(old_local_dir, stage / ".local", dirs_exist_ok=True, symlinks=False)
+                preserved_local_dirs.append(".local")
+
+            # M-T1c: Preserve local usecases/*.md & save locally-edited same-name usecases instead of silent overwrite
+            preserved_ucs: List[str] = []
+            old_uc_dir = cur_dom / "usecases"
+            if old_uc_dir.is_dir() and not _is_link(old_uc_dir):
+                (stage / "usecases").mkdir(parents=True, exist_ok=True)
+                for uc in sorted(old_uc_dir.rglob("*.md")):
+                    rel_uc = uc.relative_to(old_uc_dir)
+                    if uc.name.lower() == "readme.md" or _is_link(uc) or any(pt.startswith(".") for pt in rel_uc.parts):
+                        continue
+                    if len(rel_uc.parts) > 2 or (len(rel_uc.parts) == 2 and rel_uc.parts[0] not in ("candidates", "inactive")):
+                        continue
+                    rel_uc_posix = f"usecases/{rel_uc.as_posix()}"
+                    dst_uc = stage / "usecases" / rel_uc
+                    dst_uc.parent.mkdir(parents=True, exist_ok=True)
+                    if not dst_uc.exists():
+                        shutil.copy2(uc, dst_uc)
+                        preserved_ucs.append(rel_uc_posix)
+                    else:
+                        old_sha = _sha16(uc.read_bytes())
+                        new_sha = _sha16(dst_uc.read_bytes())
+                        base_sha = prev_stock_shas.get(rel_uc_posix, "")
+                        if old_sha != new_sha and (not base_sha or old_sha != base_sha):
+                            alt_name = f"{uc.stem}-local-preserved.md"
+                            if (dst_uc.parent / alt_name).exists():
+                                alt_name = f"{uc.stem}-local-{old_sha[:6]}.md"
+                            alt_rel = (rel_uc.parent / alt_name).as_posix()
+                            shutil.copy2(uc, dst_uc.parent / alt_name)
+                            preserved_ucs.append(f"usecases/{alt_rel}")
+                            conflict_preserved_ucs.append(f"usecases/{alt_rel}")
+                uc_tool = next((p for p in (stage / "tools/usecase_store.py", ws_root / "GewuSpace/tools/std-ops/usecase_store.py") if p.is_file() and not _is_link(p)), None)
+                if preserved_ucs and uc_tool is not None:
+                    uc_env = {k: v for k, v in os.environ.items() if k in ("PATH", "SYSTEMROOT", "WINDIR", "COMSPEC", "LANG", "LC_ALL")}
+                    uc_py = str(_venv_python(ws_root) or sys.executable)
+                    subprocess.run([uc_py, "-I", "-X", "utf8", *_pycache_args(ws_root), str(uc_tool), "sync", "--domain-dir", str(stage)], env=uc_env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15, check=False)
+
+            prel_u = _packages_rel(ws_root)
+            conflicts = _readonly_volume_compat_check(ws_root, stage, domain_id)
+            if conflicts:
+                return 2, {
+                    "ok": False, "error_code": "E_UPDATE_VOLUME_INCOMPATIBLE",
+                    "message": f"新版契约与存量数据卷不兼容（共 {len(conflicts)} 处冲突），已保持原版未做变更",
+                    "conflicts": conflicts, "rolled_back": True,
+                }
+
+            # A-03: Fail closed if a residual rollback swap backup already exists; never destroy the sole fallback copy
+            swap_pref = f".old-{domain_id}-swap"
+            leftover_swaps = sorted(
+                p.name
+                for p in ws_root.iterdir()
+                if p.name == swap_pref or p.name.startswith(f"{swap_pref}-")
+            )
+            if leftover_swaps:
+                return 2, {
+                    "ok": False,
+                    "error_code": "E_UPGRADE_RECOVERY_REQUIRED",
+                    "message": f"检测到未清理的遗留旧版回滚备份（{', '.join(leftover_swaps[:3])}），为避免覆盖唯一旧版副本已中止升级，请先人工核对并恢复",
+                    "rolled_back": False,
+                    "preserved_swap_dirs": leftover_swaps,
+                }
+
+            # Only write backup zip to archive/ AFTER pre-checks & dry-run compatibility checks pass
+            ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+            bkp_zip = arch_dir / f"{domain_id}-backup-{ts}-{secrets.token_hex(3)}.zip"
+            if bkp_zip.exists() or _is_link(bkp_zip):
+                bkp_zip = arch_dir / f"{domain_id}-backup-{ts}-{secrets.token_hex(6)}.zip"
+            if bkp_zip.exists() or _is_link(bkp_zip):
+                raise RuntimeError(f"E_ARCHIVE_EXISTS: 备份归档 '{bkp_zip.name}' 已存在，拒绝覆盖")
+            bkp_tmp = Path(tdir) / f".{bkp_zip.name}.tmp"
+            with zipfile.ZipFile(bkp_tmp, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                for fp in sorted(cur_dom.rglob("*")):
+                    rrel = fp.relative_to(cur_dom)
+                    if (
+                        fp.is_file()
+                        and not _is_link(fp)
+                        and not any(pt.startswith(".") or pt in CLEANROOM_SKIP_NAMES for pt in rrel.parts)
+                        and not fp.name.endswith((".pyc", ".pyo"))
+                    ):
+                        zf.write(fp, f"{domain_id}/{rrel.as_posix()}")
+            _copy_zip_no_overwrite(bkp_tmp, bkp_zip)
+
+            # R2-#7: Sync isolated venv only AFTER the read-only volume compatibility dry-run passed
+            env_sync = _sync_isolated_venv_for_online(ws_root, new_dom)
+            ts_tag = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S") + "-" + secrets.token_hex(3)
+            old_swap = ws_root / f"{swap_pref}-{ts_tag}"
+            reg_before_swap = reg_path.read_bytes() if reg_path.is_file() else None
+            try:
+                _safe_rename(cur_dom, old_swap)
+            except OSError as mv_exc:
+                return 2, {
+                    "ok": False, "error_code": "E_UPDATE_SWAP_FAILED",
+                    "message": f"旧版域目录改名失败（{mv_exc}），已保持原版且未改写注册表",
+                    "rolled_back": True, "backup_zip": f"{prel_u}/archive/{bkp_zip.name}",
+                }
+            wrote_archive_zip: Optional[Path] = None
+            pack_rb: Dict[str, Any] = {}
+            try:
+                _safe_rename(stage, cur_dom)
+                # Registry firmware & domain assets hashes are committed once the new tree is in place (gateway verifies during smoke)
+                seal_pre = _COMMON._write_domain_assets_seal_file(ws_root, cur_dom, domain_id) if (_COMMON is not None and hasattr(_COMMON, "_write_domain_assets_seal_file")) else {}
+                reg["domains"][domain_id] = {
+                    **prev_reg_ent,
+                    "domain_id": domain_id,
+                    "cli_alias": info["cli_alias"],
+                    "substrate_version": info["substrate_version"],
+                    "firmware_files_sha16": info["firmware_files_sha16"],
+                    **({"assets_files_sha16": seal_pre["assets_files_sha16"], "assets_sealed_at": seal_pre["sealed_at"]} if seal_pre.get("assets_files_sha16") else {}),
+                    "status": "active",
+                }
+                _save_registry(reg_path, reg)
+                gw = ws_root / "gewu"
+                py = str(_venv_python(ws_root) or sys.executable)
+                if gw.is_file():
+                    ps = subprocess.run([py, "-I", "-X", "utf8", *_pycache_args(ws_root), str(gw), info["cli_alias"], "capabilities"], cwd=str(ws_root), env=_with_portable_git(ws_root), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20, check=False)
+                    if ps.returncode != 0:
+                        raise RuntimeError(ps.stdout or ps.stderr or "capabilities check failed")
+                installed_packs = _install_bundled_packs_and_sync_pack_skills(ws_root, new_dom.parent, cur_dom, rollback_ctx=pack_rb)
+                _update_root_agents_md(ws_root, domain_id, info["cli_alias"], info["title"], remove=False, pre_rendered=planned_agents)
+                _sync_domain_skills(ws_root, cur_dom, remove=False)
+                _refresh_install_receipt(ws_root)
+                archived_zip = ""
+                if arch_zip_src is not None and arch_dst is not None:
+                    if not arch_skip:
+                        _copy_zip_no_overwrite(arch_zip_src, arch_dst)
+                        wrote_archive_zip = arch_dst
+                    archived_zip = f"{prel_u}/archive/{arch_dst.name}"
+                seal_u = _COMMON._write_domain_assets_seal_file(ws_root, cur_dom, domain_id) if (_COMMON is not None and hasattr(_COMMON, "_write_domain_assets_seal_file")) else {}
+                reg["domains"][domain_id] = {
+                    "domain_id": domain_id, "cli_alias": info["cli_alias"], "version": info["version"],
+                    "substrate_version": info["substrate_version"],
+                    "firmware_files_sha16": info["firmware_files_sha16"],
+                    **({"assets_files_sha16": seal_u["assets_files_sha16"], "assets_sealed_at": seal_u["sealed_at"]} if seal_u.get("assets_files_sha16") else {}),
+                    "status": "active",
+                    "sealed_release": bool(rel_mf is not None),
+                    "pack_sha256_16": info["pack_sha256_16"], "archived_zip": archived_zip,
+                    "backup_zip": f"{prel_u}/archive/{bkp_zip.name}",
+                    "preserved_usecases": preserved_ucs,
+                    "conflict_preserved_usecases": conflict_preserved_ucs,
+                    "preserved_local_dirs": preserved_local_dirs,
+                    **({"installed_packs": installed_packs} if installed_packs else {}),
+                    "env_sync": env_sync["action"], "updated_at": _utc_now(),
+                }
+                _save_registry(reg_path, reg)
+                _finalize_pack_rollback(pack_rb, commit=True)
+            except BaseException as exc:
+                if wrote_archive_zip is not None:
+                    try: wrote_archive_zip.unlink(missing_ok=True)
+                    except OSError: pass
+                _finalize_pack_rollback(pack_rb, commit=False)
+                rb_errs: List[str] = []
+                if orig_agents is not None:
+                    try: _atomic_write_text(ws_root / "AGENTS.md", orig_agents)
+                    except BaseException as ag_exc: rb_errs.append(f"AGENTS.md:{ag_exc}")
+                if reg_before_swap is not None:
+                    try: _atomic_write_text(reg_path, reg_before_swap.decode("utf-8"))
+                    except BaseException as rg_exc: rb_errs.append(f"registry.json:{rg_exc}")
+                if cur_dom.exists(): shutil.rmtree(cur_dom, ignore_errors=True)
+                try:
+                    if not cur_dom.exists() and old_swap.exists():
+                        old_swap.rename(cur_dom)
+                except BaseException as rb_exc:
+                    return 2, {
+                        "ok": False,
+                        "error_code": "E_UPDATE_ROLLBACK_FAILED",
+                        "message": f"切换失败（{exc}）且自动回滚重命名异常（{rb_exc}）；唯一旧版副本已完整保留于 {old_swap.name}",
+                        "rolled_back": False,
+                        "preserved_swap_dir": old_swap.name,
+                        "backup_zip": f"{prel_u}/archive/{bkp_zip.name}",
+                    }
+                if old_swap.exists() or not cur_dom.is_dir() or rb_errs:
+                    return 2, {
+                        "ok": False,
+                        "error_code": "E_UPDATE_ROLLBACK_FAILED",
+                        "message": f"切换失败（{exc}）且自动回滚未完整恢复（{'; '.join(rb_errs) or '残留目录未腾空'}）；唯一旧版副本已完整保留于 {old_swap.name}",
+                        "rolled_back": False,
+                        "preserved_swap_dir": (old_swap.name if old_swap.exists() else ""),
+                        "backup_zip": f"{prel_u}/archive/{bkp_zip.name}",
+                    }
+                if cur_dom.is_dir():
+                    try: _sync_domain_skills(ws_root, cur_dom, remove=False)
+                    except BaseException: pass
+                    try: _install_bundled_packs_and_sync_pack_skills(ws_root, cur_dom.parent, cur_dom)
+                    except BaseException: pass
+                    try: _refresh_install_receipt(ws_root)
+                    except BaseException: pass
+                return 2, {"ok": False, "error_code": "E_UPDATE_SWAP_ROLLED_BACK", "message": f"切换或收尾同步失败已自动回滚：{exc}", "rolled_back": True, "backup_zip": f"{prel_u}/archive/{bkp_zip.name}"}
+        finally:
+            if stage.exists(): shutil.rmtree(stage, ignore_errors=True)
+
+        # Defer removing old_swap until smoke, AGENTS.md, skills, install receipt, archive zip & final registry all succeed
+        if old_swap.exists():
+            shutil.rmtree(old_swap, ignore_errors=True)
+        return 0, {"ok": True, "action": "update", "data": reg["domains"][domain_id]}
+
+
+def _paths_overlap(a: Path, b: Path) -> bool:
+    return a == b or a in b.parents or b in a.parents
+
+
+def _assert_delete_volume_isolation(ws_root: Path, dis_dir: Path, target_dis: Path, domain_id: str) -> Tuple[Path, bool]:
+    dis_real = dis_dir.resolve()
+    t_real = target_dis.resolve()
+    if t_real.parent != dis_real:
+        raise RuntimeError(f"E_BOUNDARY_ESCAPE: delete 严禁触碰 {_packages_rel(ws_root)}/disabled 之外的路径 '{domain_id}'")
+    emap_raw = str(os.environ.get("GEWU_VOLUME_MAP") or "").strip()
+    if emap_raw:
+        try:
+            emp = json.loads(emap_raw)
+        except json.JSONDecodeError:
+            emp = None
+        if isinstance(emp, dict):
+            raw_cand = emp.get(domain_id) if domain_id in emp else emp.get("*")
+            if isinstance(raw_cand, str) and raw_cand.strip():
+                ep_raw = Path(raw_cand.strip())
+                ep_abs = ep_raw if ep_raw.is_absolute() else (ws_root.resolve() / ep_raw)
+                for p_chk in (Path(os.path.abspath(str(ep_abs))), ep_abs.resolve()):
+                    if _paths_overlap(t_real, p_chk) or _paths_overlap(t_real, p_chk / f"{domain_id}-data"):
+                        raise RuntimeError(f"E_VOLUME_OVERLAP_FORBIDDEN: 检测到数据卷路径与待删程序包 '{domain_id}' 存在包含或重合关系，拒绝删除")
+    vol_root = _volumes_root(ws_root, domain_id)
+    dom_vol = vol_root / f"{domain_id}-data"
+    def_vol = ws_root / "volumes"
+    def_dom_vol = def_vol / f"{domain_id}-data"
+    protected: List[Path] = []
+    for cand in (vol_root, dom_vol, def_vol, def_dom_vol):
+        c_abs = Path(os.path.abspath(str(cand)))
+        c_real = cand.resolve()
+        for p in (c_abs, c_real):
+            if p not in protected:
+                protected.append(p)
+        if cand.exists() and _is_link(cand):
+            try:
+                lt = Path(_read_link(cand))
+                lt_abs = lt.resolve() if lt.is_absolute() else (cand.parent / lt).resolve()
+                if lt_abs not in protected:
+                    protected.append(lt_abs)
+            except OSError:
+                pass
+    for prot in protected:
+        if _paths_overlap(t_real, prot):
+            raise RuntimeError(f"E_VOLUME_OVERLAP_FORBIDDEN: 检测到数据卷路径与待删程序包 '{domain_id}' 存在包含或重合关系，拒绝删除")
+    for cur, dnames, fnames in os.walk(target_dis, followlinks=False):
+        cur_p = Path(cur)
+        for nm in [*dnames, *fnames]:
+            cp = cur_p / nm
+            if _is_link(cp):
+                try:
+                    c_real = cp.resolve()
+                except OSError:
+                    continue
+                if any(_paths_overlap(c_real, prot) for prot in protected):
+                    raise RuntimeError(f"E_VOLUME_OVERLAP_FORBIDDEN: 待删程序包 '{domain_id}' 内部符号链接指向数据卷路径，拒绝删除")
+    return dom_vol, dom_vol.exists()
+
+
+def cmd_delete(ws_root: Path, domain_id: str) -> Tuple[int, Dict[str, Any]]:
+    domain_id = _validate_domain_id(domain_id)
+    _, _, dis_dir, reg_path = _pkg_dirs(ws_root)
+    reg = _load_registry(reg_path)
+    online_dom = _safe_child_dir(ws_root, domain_id)
+    if online_dom.exists() or _is_link(online_dom):
+        return 2, {"ok": False, "error_code": "E_DELETE_ACTIVE_FORBIDDEN", "message": f"业务域 '{domain_id}' 当前处于在线状态，须先执行 ./gewu.command pkg offline {domain_id} 下线后方可删除程序包"}
+    target_dis = _safe_child_dir(dis_dir, domain_id)
+    if not target_dis.is_dir():
+        return 2, {"ok": False, "error_code": "E_DISABLED_PKG_NOT_FOUND", "message": f"未在 {_packages_rel(ws_root)}/disabled/ 找到已下线程序包 '{domain_id}'"}
+    dom_vol, vol_existed_before = _assert_delete_volume_isolation(ws_root, dis_dir, target_dis, domain_id)
+    shutil.rmtree(target_dis)
+    reg["domains"].pop(domain_id, None)
+    _save_registry(reg_path, reg)
+    vol_exists = dom_vol.exists()
+    vol_untouched = (not vol_existed_before) or vol_exists
+    if not vol_untouched:
+        raise RuntimeError(f"E_VOLUME_COMPROMISED: 删除程序包 '{domain_id}' 后检测到数据卷状态异常")
+    return 0, {"ok": True, "action": "delete", "data": {"deleted_domain": domain_id, "volume_untouched": vol_untouched, "volume_exists": vol_exists}}
+
+
+def cmd_init(ws_root: Path) -> Tuple[int, Dict[str, Any]]:
+    _, arch_dir, _, reg_path = _pkg_dirs(ws_root)
+    (ws_root / ".agents/skills").mkdir(parents=True, exist_ok=True)
+    _volumes_root(ws_root).mkdir(parents=True, exist_ok=True)
+    reg = _load_registry(reg_path)
+    req_sealed = _is_sealed_releases_required(ws_root)
+
+    onlined: List[str] = []
+    failed_online: List[Dict[str, str]] = []
+    for child in _online_domain_dirs(ws_root):
+        try:
+            hdr = _parse_domain_hdr(child)
+            did = str(hdr["domain_id"])
+            _assert_no_symlinks_in_tree(child)
+            _, fw_sha = _verify_runtime_firmware_files(child)
+            if did not in reg["domains"]:
+                if req_sealed:
+                    failed_online.append({
+                        "domain": did,
+                        "error": "E_UNSEALED_RELEASE_FORBIDDEN: 当前空间要求正式签批发行包（require_sealed_releases=true），拒绝自动登记未签批目录",
+                    })
+                    continue
+                reg["domains"][did] = {
+                    "domain_id": did, "cli_alias": str(hdr["cli_alias"]), "version": "v2",
+                    "firmware_files_sha16": fw_sha,
+                    "sealed_release": False,
+                    "status": "active", "online_at": _utc_now(),
+                }
+            elif fw_sha and not reg["domains"][did].get("firmware_files_sha16"):
+                reg["domains"][did]["firmware_files_sha16"] = fw_sha
+            _sync_domain_skills(ws_root, child, remove=False)
+            _install_bundled_packs_and_sync_pack_skills(ws_root, ws_root, child)
+            (_volumes_root(ws_root, did) / f"{did}-data").mkdir(parents=True, exist_ok=True)
+        except (ValueError, RuntimeError, OSError) as exc:
+            failed_online.append({"domain": child.name, "error": str(exc)})
+    _save_registry(reg_path, reg)
+
+    latest_zips: Dict[str, Tuple[int, Path]] = {}
+    for zp in sorted(arch_dir.glob("*-v*.zip")):
+        if _is_link(zp):
+            continue
+        m = re.match(r"^([A-Za-z][A-Za-z0-9_-]*)-v(\d+)\.zip$", zp.name)
+        if not m: continue
+        did, ver_num = m.group(1), int(m.group(2))
+        prev = latest_zips.get(did)
+        if prev is None or ver_num > prev[0]:
+            latest_zips[did] = (ver_num, zp)
+    for did, (_, zp) in sorted(latest_zips.items()):
+        if (ws_root / did).exists() or (reg["domains"].get(did) or {}).get("status") == "offline":
+            continue
+        try:
+            rc, pl_on = cmd_online(ws_root, str(zp))
+            if rc == 0:
+                onlined.append(did)
+            else:
+                failed_online.append({"domain": did, "error": str(pl_on.get("message") or pl_on.get("error_code") or "online failed")})
+        except (RuntimeError, ValueError, OSError) as exc:
+            failed_online.append({"domain": did, "error": str(exc)})
+    obpack_zip = ws_root / "GewuSpace/obpack.zip"
+    wt_py = Path(__file__).resolve().parent / "workspace_tools.py"
+    if not failed_online and wt_py.is_file() and not _is_link(wt_py):
+        eff_mm = str(_COMMON.resolve_effective_mount_mode(ws_root, os.environ)) if (_COMMON is not None and hasattr(_COMMON, "resolve_effective_mount_mode")) else "rw"
+        wsp = importlib.util.spec_from_file_location("gewu_pkg_ws_tools", str(wt_py))
+        if wsp is not None and wsp.loader is not None:
+            wmod = importlib.util.module_from_spec(wsp)
+            wsp.loader.exec_module(wmod)
+            try:
+                if obpack_zip.exists() or _is_link(obpack_zip):
+                    ob_overwrite = True if eff_mm == "ro" else (
+                        wmod.prompt_obpack_overwrite(ws_root, policy="ask")
+                        if hasattr(wmod, "prompt_obpack_overwrite")
+                        else True
+                    )
+                    wmod.deploy_obpack(ws_root, read_only=(eff_mm == "ro"), overwrite_existing=ob_overwrite)
+                if hasattr(wmod, "deploy_homepages"):
+                    wmod.deploy_homepages(ws_root, read_only=(eff_mm == "ro"))
+            except ValueError as exc:
+                if "禁止符号链接" in str(exc):
+                    raise RuntimeError(f"E_SYMLINK_REFUSED: {exc}") from exc
+                raise
+    _refresh_install_receipt(ws_root)
+    payload_data = {
+        "registered_domains": sorted(_load_registry(reg_path)["domains"].keys()),
+        "auto_onlined": onlined,
+        **({"failed_auto_online": failed_online} if failed_online else {}),
+    }
+    if failed_online:
+        return 2, {
+            "ok": False,
+            "error_code": "E_PKG_INIT_PARTIAL_FAILURE",
+            "action": "init",
+            "message": f"pkg init 存在 {len(failed_online)} 个业务域登记或自动上线失败",
+            "data": payload_data,
+        }
+    return 0, {"ok": True, "action": "init", "data": payload_data}
+
+
+def _default_ws_root() -> Path:
+    env_ws = os.environ.get("GEWU_WORKSPACE_ROOT")
+    if env_ws:
+        return Path(env_ws).resolve()
+    if _COMMON is not None and hasattr(_COMMON, "detect_workspace_root"):
+        return _COMMON.detect_workspace_root(Path(__file__))
+    here = Path(__file__).resolve().parent
+    return here.parent.parent.resolve() if (here.parent.parent / "gewu").is_file() else here.parent.resolve()
+
+
+def _maybe_sync_space_catalog(ws_root: Path) -> Optional[str]:
+    sp_py = Path(__file__).resolve().parent / "gewu_space.py"
+    if not sp_py.is_file() or _is_link(sp_py) or not (ws_root / "GewuSpace/SPACE.md").is_file():
+        return None
+    try:
+        sp = importlib.util.spec_from_file_location("gewu_pkg_space_sync", str(sp_py))
+        if sp and sp.loader:
+            m = importlib.util.module_from_spec(sp)
+            sp.loader.exec_module(m)
+            m.sync_catalog(ws_root)
+        return None
+    except Exception as exc:  # noqa: BLE001
+        return str(exc)
+
+
+def cmd_list(ws_root: Path) -> Tuple[int, Dict[str, Any]]:
+    prel = _packages_rel(ws_root)
+    p_root = _resolve_packages_root(ws_root)
+    reg = _load_registry(p_root / "registry.json")
+    arch_dir = p_root / "archive"
+    dis_dir = p_root / "disabled"
+    online_doms = sorted(
+        k for k, v in (reg.get("domains") or {}).items()
+        if isinstance(v, dict) and v.get("status") != "offline" and (ws_root / k).is_dir() and not _is_link(ws_root / k)
+    )
+    disabled_doms = sorted({
+        *(k for k, v in (reg.get("domains") or {}).items() if isinstance(v, dict) and v.get("status") == "offline"),
+        *([p.name for p in dis_dir.iterdir() if p.is_dir() and not _is_link(p) and not p.name.startswith(".")] if dis_dir.is_dir() else []),
+    })
+    archives = sorted(p.name for p in arch_dir.glob("*.zip") if p.is_file() and not _is_link(p)) if arch_dir.is_dir() else []
+    return 0, {
+        "ok": True,
+        "action": "list",
+        "data": {
+            "registry_file": f"{prel}/registry.json",
+            "online": online_doms,
+            "disabled": disabled_doms,
+            "archives": archives,
+            "domains": reg.get("domains") or {},
+        },
+    }
+
+
+class _ArgParseJsonError(Exception):
+    pass
+
+
+class _JsonArgumentParser(argparse.ArgumentParser):
+    def error(self, message: str) -> None:  # type: ignore[override]
+        raise _ArgParseJsonError(message)
+
+
+def _extract_compact_flag(argv: List[str]) -> bool:
+    compact = False
+    for tok in argv:
+        if tok == "--":
+            break
+        if tok == "--compact":
+            compact = True
+        elif tok.startswith("--compact="):
+            compact = tok.split("=", 1)[1].strip().lower() in ("true", "1", "yes", "on")
+    return compact
+
+
+def dispatch_pkg_verified(ws_root: Path, cleaned_argv: List[str]) -> Tuple[int, Dict[str, Any]]:
+    ap = _JsonArgumentParser(description="Gewu workspace & domain package manager (GewuSpace/tools/gewu_pkg)", add_help=False)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("init", add_help=False)
+    sub.add_parser("list", add_help=False)
+    p_v = sub.add_parser("verify", add_help=False)
+    p_v.add_argument("target")
+    p_on = sub.add_parser("online", add_help=False)
+    p_on.add_argument("target")
+    p_on.add_argument("--dev-unsealed", action="store_true")
+    p_on.add_argument("--archive-zip", default="")
+    p_of = sub.add_parser("offline", add_help=False)
+    p_of.add_argument("domain")
+    p_of.add_argument("--prune-env", action="store_true")
+    p_up = sub.add_parser("update", add_help=False)
+    p_up.add_argument("domain")
+    p_up.add_argument("source")
+    p_up.add_argument("--dev-unsealed", action="store_true")
+    p_up.add_argument("--archive-zip", default="")
+    p_dl = sub.add_parser("delete", add_help=False)
+    p_dl.add_argument("domain")
+    if not cleaned_argv or cleaned_argv[0] in ("-h", "--help", "help") or (len(cleaned_argv) >= 2 and cleaned_argv[1] in ("-h", "--help")):
+        return 0, _sanitize_out({"ok": True, "action": "help", "usage": ap.format_help().strip()}, ws_root)
+    try:
+        args = ap.parse_args(cleaned_argv)
+    except _ArgParseJsonError as exc:
+        return 2, _sanitize_out({"ok": False, "error_code": "E_ARG_PARSE", "message": str(exc), "usage": ap.format_usage().strip()}, ws_root)
+    try:
+        if args.cmd == "list":
+            code, pl = cmd_list(ws_root)
+        elif args.cmd == "verify":
+            code, pl = cmd_verify(ws_root, args.target)
+        else:
+            with _pkg_lock(ws_root):
+                if args.cmd == "init": code, pl = cmd_init(ws_root)
+                elif args.cmd == "online": code, pl = cmd_online(ws_root, args.target, dev_unsealed=bool(args.dev_unsealed), archive_zip=str(args.archive_zip or ""))
+                elif args.cmd == "offline": code, pl = cmd_offline(ws_root, args.domain, prune_env=bool(args.prune_env))
+                elif args.cmd == "update": code, pl = cmd_update(ws_root, args.domain, args.source, dev_unsealed=bool(args.dev_unsealed), archive_zip=str(args.archive_zip or ""))
+                elif args.cmd == "delete": code, pl = cmd_delete(ws_root, args.domain)
+                else: code, pl = 2, {"ok": False, "error_code": "E_UNKNOWN_CMD"}
+    except RuntimeError as exc:
+        msg = str(exc)
+        ec = msg.split(":", 1)[0].strip() if ":" in msg and msg.startswith("E_") else "E_PKG_FAILED"
+        code, pl = 2, {"ok": False, "error_code": ec, "message": msg}
+    except Exception as exc:  # noqa: BLE001
+        code, pl = 2, {"ok": False, "error_code": "E_PKG_ERROR", "message": str(exc)}
+    if code == 0 and args.cmd in ("init", "online", "offline", "update", "delete"):
+        sync_warn = _maybe_sync_space_catalog(ws_root)
+        if sync_warn:
+            pl["catalog_sync_warning"] = sync_warn
+    return code, _sanitize_out(pl, ws_root)
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    ws_root = _default_ws_root()
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    compact = _extract_compact_flag(raw_argv)
+    id_p = Path(__file__).resolve().parent / "agent_identity.py"
+    if not id_p.is_file() or _is_link(id_p):
+        return _emit(ws_root, 2, {"ok": False, "status": "GUARD: HALTED", "terminal": True, "error_code": "E_IDENTITY_MODULE_MISSING", "message": "缺少或非法篡改 GewuSpace/tools/agent_identity.py，拒绝无守卫执行 pkg 命令", "exit_code": 2}, compact=compact)
+    isp = importlib.util.spec_from_file_location("gewu_pkg_id_guard", str(id_p))
+    if not (isp and isp.loader):
+        return _emit(ws_root, 2, {"ok": False, "status": "GUARD: HALTED", "terminal": True, "error_code": "E_IDENTITY_MODULE_MISSING", "message": "无法加载 GewuSpace/tools/agent_identity.py，拒绝无守卫执行 pkg 命令", "exit_code": 2}, compact=compact)
+    imod = importlib.util.module_from_spec(isp)
+    isp.loader.exec_module(imod)
+    if not hasattr(imod, "inspect_space_tool_dispatch"):
+        return _emit(ws_root, 2, {"ok": False, "status": "GUARD: HALTED", "terminal": True, "error_code": "E_IDENTITY_MODULE_MISSING", "message": "GewuSpace/tools/agent_identity.py 缺少 inspect_space_tool_dispatch 守卫接口，拒绝执行 pkg 命令", "exit_code": 2}, compact=compact)
+    dec = imod.inspect_space_tool_dispatch(ws_root, os.environ, "pkg", raw_argv)
+    if not dec.get("allow", True):
+        return _emit(
+            ws_root,
+            2,
+            {
+                "ok": False,
+                "status": "GUARD: PARAM_FIX" if dec.get("block_recovery") else "GUARD: HALTED",
+                "terminal": not bool(dec.get("block_recovery")),
+                "error_code": str(dec.get("block_code") or "E_PKG_GUARD_BLOCKED"),
+                "message": str(dec.get("block_message") or "包管理写操作被守卫拦截"),
+                "exit_code": 2,
+                **({"recovery_argv": dec["block_recovery"]} if dec.get("block_recovery") else {}),
+            },
+            compact=compact,
+        )
+    cleaned_argv = list(dec.get("cleaned_args") if "cleaned_args" in dec else raw_argv)
+    os.environ.pop("GEWU_ADMIN_DISPATCH_NONCE", None)
+    code, pl = dispatch_pkg_verified(ws_root, cleaned_argv)
+    return _emit(ws_root, code, pl, compact=compact)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

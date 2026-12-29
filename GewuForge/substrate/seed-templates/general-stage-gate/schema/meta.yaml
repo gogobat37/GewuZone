@@ -1,0 +1,58 @@
+strict_fields: true
+
+objects:
+  source_doc:
+    prefix: "SRC"
+    partition: "source_doc"
+    statuses: [active, offline, retired]
+    allow_delete: false
+    required: [title]
+    optional: [source_file, source_sha256, tags, prior_active_status, offline_note]
+
+  policy_ref:
+    prefix: "POL"
+    role: "constraint"
+    partition: "policy_ref"
+    statuses: [active, offline, retired]
+    required: [title]
+    optional: [effective_date, tags, prior_active_status, offline_note]
+
+  finding:
+    prefix: "FND"
+    partition: "finding"
+    statuses: [open, confirmed, declined, offline, retired]
+    upstream_types: [source_doc, policy_ref]
+    lifecycle_protection: "offline_before_delete"
+    require_mermaid: true
+    required: [title, change_kind, severity, upstream_ids]
+    optional: [constraint_ids, owner, tags, prior_active_status, offline_note]
+    enums:
+      change_kind: [new, modify, deprecate]
+      severity: [high, medium, low]
+    transitions:
+      open: [confirmed, declined, offline]
+      confirmed: [open, declined, offline]
+      declined: [open, offline]
+      offline: [open, confirmed, retired]
+
+  deliverable:
+    prefix: "DLV"
+    role: "package"
+    partition: "deliverable"
+    statuses: [draft, approved, frozen, offline, retired]
+    permanent_retirement: true
+    package_policy:
+      member_fields: [member_ids]
+      freeze_rules:
+        - types: [finding]
+          lock: true
+    required: [title, member_ids]
+    optional: [summary, tags, prior_active_status, offline_note]
+    transitions:
+      draft: [approved, offline]
+      approved: [draft, frozen, offline]
+      frozen: [draft]
+      offline: [draft, retired]
+    invariants:
+      - expr: 'len(card.tables) >= 1'
+        msg: "交付结论包正文须包含至少 1 张核对明细管道表"

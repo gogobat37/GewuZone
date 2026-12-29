@@ -1,0 +1,505 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>格物 WebOS</title>
+  <script src="/webos/theme-boot.js"></script>
+  <link rel="stylesheet" href="/webos/style.css" />
+</head>
+<body data-csrf="__GEWU_CSRF__">
+  <div id="webos-shell">
+    <!-- Stitch-Inspired Calm Global Top Header -->
+    <header id="topbar">
+      <div class="tb-left">
+        <button id="btn-brand-home" class="brand-btn" title="返回业务域总览">
+          <span class="brand-mark" aria-hidden="true">
+            <span class="brand-dot"></span>
+            <span class="brand-dot"></span>
+          </span>
+          <span class="brand-name">格物</span>
+        </button>
+        <span id="brand-space-name" class="brand-space-tag hidden" title="当前空间名称（点击可在设置中修改）"></span>
+        <span id="node-pill" class="status-dot-pill" title="连接状态">●</span>
+        <span id="sse-pill" class="hidden"></span>
+
+        <nav class="top-nav" aria-label="主导航">
+          <button class="rail-nav-btn active" data-nav="domains">
+            <span class="rail-ico" aria-hidden="true">↻</span>
+            <span class="rail-txt">业务域</span>
+            <span id="badge-domains" class="rail-badge">0</span>
+          </button>
+          <button class="rail-nav-btn" data-nav="tasks">
+            <span class="rail-ico" aria-hidden="true">⚡</span>
+            <span class="rail-txt">实时任务</span>
+            <span id="badge-tasks-running" class="rail-badge hidden">0</span>
+          </button>
+          <button class="rail-nav-btn" data-nav="deliverables">
+            <span class="rail-ico" aria-hidden="true">▤</span>
+            <span class="rail-txt">交付物</span>
+            <span id="badge-deliverables" class="rail-badge hidden">0</span>
+          </button>
+          <button class="rail-nav-btn" data-nav="peer">
+            <span class="rail-ico" aria-hidden="true">◎</span>
+            <span class="rail-txt">协同广场</span>
+            <span id="badge-peer-dock" class="rail-badge hidden">0</span>
+          </button>
+        </nav>
+      </div>
+
+      <div class="tb-right">
+        <div class="popover-anchor">
+          <button id="btn-recent-menu" class="tb-pill-btn" title="最近任务与最新交付物">
+            <span>🕒</span>
+            <span class="tb-lbl">最近</span>
+          </button>
+          <div id="recent-popover" class="popover-card hidden" role="menu">
+            <div class="popover-head">
+              <strong>快速跳转</strong>
+              <button id="btn-recent-new-domain" class="btn btn-xs btn-primary">＋ 新建域</button>
+            </div>
+            <div class="popover-sec-lbl">最近任务</div>
+            <div id="rail-recent-tasks" class="popover-list"></div>
+            <div class="popover-sec-lbl" style="margin-top:12px">最新交付物</div>
+            <div id="rail-recent-deliverables" class="popover-list"></div>
+          </div>
+        </div>
+
+        <button id="btn-cmd-palette" class="icon-btn-circle" title="快速搜索与命令 (⌘K)" aria-label="搜索">⌕</button>
+
+        <button id="btn-open-pending" class="tb-pill-btn btn-pending" title="待我拍板">
+          <span aria-hidden="true">🔔</span>
+          <span class="tb-lbl-wide">待拍板</span>
+          <span id="badge-pending-total" class="count-pill hidden">0</span>
+        </button>
+
+        <button id="btn-theme-toggle" class="icon-btn-circle" title="切换浅色 / 深色主题" aria-label="切换主题">🌙</button>
+        <button id="btn-refresh-all" class="icon-btn-circle" title="刷新全工作区" aria-label="刷新">↻</button>
+        <button id="btn-toggle-drawer" class="icon-btn-circle" title="终端 (Ctrl+`)" aria-label="终端">⌘</button>
+        <button id="btn-open-settings" class="icon-btn-circle" title="设置与引擎 (⌘,)" aria-label="设置">⚙</button>
+
+        <button id="btn-toggle-center" class="icon-btn-circle" title="专注副驾模式 (⌘\)" aria-label="专注副驾">◧</button>
+        <button id="btn-toggle-copilot" class="tb-pill-btn btn-copilot-toggle active" title="展开/收起副驾 (⌘J)">✨ 副驾</button>
+      </div>
+    </header>
+
+    <!-- Spacious 2-Column Floating Card Workspace (Stitch Loop Layout) -->
+    <div id="workspace-grid">
+      <main id="center-stage">
+        <!-- Sticky Card Breadcrumb Bar inside Main Floating Panel -->
+        <div class="stage-card-topbar">
+          <nav id="breadcrumb-bar" class="breadcrumb-bar" aria-label="当前位置"></nav>
+          <div class="btn-group" style="flex-shrink:0">
+            <button id="btn-vol-reading-cycle" class="btn btn-sm hidden" title="第 1 次点击收起工具栏，第 2 次进入沉浸三栏全屏">⤢ 收起顶栏</button>
+            <button id="btn-exit-subview" class="btn btn-sm hidden">← 返回</button>
+          </div>
+        </div>
+
+        <section id="view-domains" class="stage-view active">
+          <div id="domains-stage-scroll" class="stage-scroll"></div>
+        </section>
+
+        <section id="view-tasks" class="stage-view">
+          <div class="tasks-center-layout">
+            <div class="tasks-center-main">
+              <div class="stage-head-bar" style="flex-wrap:wrap;gap:10px">
+                <div>
+                  <h2 class="stage-h1" style="font-size:19px">实时任务</h2>
+                  <div id="tasks-center-summary" class="muted-sm">统一管理在办/常驻任务与全部实时对话（含子代理与多引擎会话）</div>
+                </div>
+                <div class="btn-group" style="flex-wrap:wrap">
+                  <button type="button" class="btn btn-sm tasks-filter-btn active" data-tasks-filter="active">进行中</button>
+                  <button type="button" class="btn btn-sm tasks-filter-btn" data-tasks-filter="running">运行中</button>
+                  <button type="button" class="btn btn-sm tasks-filter-btn" data-tasks-filter="standing">常驻值守</button>
+                  <button type="button" class="btn btn-sm tasks-filter-btn" data-tasks-filter="completed">已完成</button>
+                  <button type="button" class="btn btn-sm tasks-filter-btn" data-tasks-filter="archived">📦 已归档 <span id="badge-tasks-archived" class="muted-sm"></span></button>
+                  <button type="button" class="btn btn-sm tasks-filter-btn" data-tasks-filter="sessions">💬 全部对话 <span id="badge-tasks-sessions" class="muted-sm"></span></button>
+                  <button id="btn-tasks-batch-archive" type="button" class="btn btn-sm hidden" title="一键归档所有已完成任务">🧹 归档已完成</button>
+                  <button id="btn-tasks-new-chat" type="button" class="btn btn-sm">＋ 新建对话</button>
+                  <button id="btn-tasks-new" type="button" class="btn btn-sm btn-primary">＋ 新建任务</button>
+                  <button id="btn-tasks-reload" type="button" class="icon-btn-circle sm" title="刷新实时任务与对话">↻</button>
+                </div>
+              </div>
+              <div id="tasks-center-list" class="tasks-center-list"></div>
+            </div>
+            <aside id="tasks-settings-panel" class="tasks-settings-panel">
+              <div class="muted-sm" style="padding:20px 14px">在左侧选择任务配置自动化，或切换至「💬 全部对话」管理全部会话与子代理。</div>
+            </aside>
+          </div>
+        </section>
+
+        <section id="view-deliverables" class="stage-view">
+          <div id="vol-immerse-fab" class="vol-immerse-fab hidden" role="toolbar" aria-label="沉浸阅读控制">
+            <button id="btn-fab-next-mode" type="button" class="fab-pill-btn primary" title="切换沉浸三栏全屏">⛶ 沉浸三栏</button>
+            <button id="btn-fab-os-fs" type="button" class="fab-pill-btn hidden" title="切换浏览器整屏全屏">⤢ 整屏</button>
+            <button id="btn-fab-toggle-tree" type="button" class="fab-pill-btn" title="展开/收起左侧文件树">◧ 文件树</button>
+            <button id="btn-fab-restore" type="button" class="fab-pill-btn" title="恢复标准视图 (Esc)">✕ 恢复</button>
+          </div>
+          <div class="vol-browser-layout">
+            <aside class="vol-sidebar">
+              <div class="vol-sidebar-head">
+                <div class="search-pill-wrap" style="width:100%">
+                  <span class="search-pill-ico" aria-hidden="true">⌕</span>
+                  <input id="vol-search-input" class="search-pill-input" type="text" placeholder="搜索目录或文件名…" autocomplete="off" />
+                </div>
+                <div class="vol-sidebar-tools">
+                  <label class="vol-sys-toggle" title="显示 90-system 与切片等系统目录">
+                    <input id="vol-show-system" type="checkbox" />
+                    <span>系统目录</span>
+                  </label>
+                  <div class="btn-group" style="gap:4px">
+                    <button id="btn-vol-expand-all" type="button" class="icon-btn-circle sm" title="展开/折叠目录">⇅</button>
+                    <button id="btn-vol-reload" type="button" class="icon-btn-circle sm" title="刷新数据卷目录">↻</button>
+                  </div>
+                </div>
+              </div>
+              <div id="vol-tree-list" class="vol-tree-list"></div>
+            </aside>
+            <div id="vol-tree-resizer" class="tree-resizer" role="separator" aria-orientation="vertical" title="左右拖拽调整文件树宽度（双击恢复默认）"></div>
+            <div id="vol-browser-main" class="vol-main-pane"></div>
+          </div>
+        </section>
+
+        <section id="view-peer" class="stage-view">
+          <div class="stage-head-bar">
+            <div class="row-gap" style="gap:10px;align-items:center">
+              <h1 class="hero-h1">协同广场</h1>
+              <button id="btn-peer-self-addr" type="button" class="badge badge-write peer-self-chip hidden" title="点击复制本机局域网地址"></button>
+              <button id="btn-peer-self-alias" type="button" class="badge peer-self-chip hidden" title="点击修改本机展示昵称"></button>
+            </div>
+            <div class="btn-group">
+              <button id="btn-hub-import-dom" class="btn btn-sm">⬆️ 导入域</button>
+              <button id="btn-reload-peer" class="icon-btn-circle" title="刷新协同状态">↻</button>
+            </div>
+          </div>
+          <div id="hub-import-drawer" class="inline-drawer hidden"></div>
+          <div id="peer-stage-box" class="peer-stage-wrap"></div>
+        </section>
+
+        <section id="view-skills" class="stage-view">
+          <div class="stage-head-bar">
+            <h1 class="hero-h1">技能与规范</h1>
+            <button id="btn-reload-packs" class="btn btn-sm">↻ 刷新</button>
+          </div>
+          <div class="stage-scroll">
+            <div class="stage-inner">
+              <div id="pack-dropzone" class="drop-box">
+                <div class="drop-box-ico">📦</div>
+                <p>拖拽第三方 Skill <strong>.zip</strong> 到此处上传安全体检</p>
+                <input id="pack-file-input" type="file" accept=".zip" />
+              </div>
+              <div id="pack-import-msg" class="toast-inline"></div>
+              <div id="packs-list-box"></div>
+            </div>
+          </div>
+        </section>
+      </main>
+
+      <!-- Draggable Split Resizer between Main Stage & Copilot -->
+      <div id="pane-resizer" class="pane-resizer" role="separator" aria-orientation="vertical" title="左右拖拽调整副驾宽度（双击恢复默认）">
+        <span class="pane-resizer-grip"></span>
+      </div>
+
+      <!-- Right Contextual AI Copilot Card -->
+      <aside id="right-copilot">
+        <div class="copilot-head">
+          <div class="copilot-title-wrap">
+            <button id="copilot-task-chip" type="button" class="copilot-task-chip" title="当前对话绑定的任务（点击进入任务工作台）">💬 随手对话</button>
+            <span id="chat-live-pill" class="cl-live-pill online" title="后台实时事件流已连接">● 在线</span>
+            <span id="chat-usage-pill" class="badge hidden">0%</span>
+          </div>
+          <div class="btn-group" style="gap:4px;flex-shrink:0">
+            <button id="btn-clear-chat" class="icon-btn-circle sm" title="新建随手对话（不自动创建任务）">＋</button>
+            <button id="btn-open-live-sessions" class="icon-btn-circle sm" title="在「实时任务」中管理全部对话与任务">⚡</button>
+            <button id="btn-copilot-expand" class="icon-btn-circle sm" title="专注副驾 / 展开主区 (⌘\)">◧</button>
+            <button id="btn-close-copilot" class="icon-btn-circle sm" title="收起副驾 (⌘J)">✕</button>
+          </div>
+        </div>
+
+        <div id="chat-stream" class="copilot-stream"></div>
+
+        <div class="copilot-composer">
+          <div id="chat-queue-bar" class="cl-queue-bar hidden"></div>
+          <div class="composer-box-wrap">
+            <div id="composer-popup" class="cl-popup-menu hidden"></div>
+            <div class="composer-box">
+              <div id="composer-pin-row" class="composer-pin-row hidden">
+                <div id="linked-context-bar" class="linked-bar"></div>
+              </div>
+              <textarea id="chat-input" rows="2" placeholder="输入 / 调出技能与指令，输入 @ 引用任务文件… (Enter 发送 · Shift+Enter 换行)"></textarea>
+              <div class="composer-toolbar">
+                <div class="composer-pills">
+                  <select id="model-select" class="pill-select" title="选择模型"></select>
+                  <select id="thinking-select" class="pill-select" title="思考深度"></select>
+                  <select id="perm-mode-select" class="pill-select" title="协作模式">
+                    <option value="plan">规划</option>
+                    <option value="normal" selected>共创</option>
+                    <option value="auto">自主</option>
+                  </select>
+                </div>
+                <div class="composer-btns">
+                  <div class="compact-menu-anchor">
+                    <button id="btn-compact-chat" type="button" class="icon-btn-circle sm" title="上下文管理：压缩或清空当前对话">🗜️</button>
+                    <div id="compact-action-menu" class="compact-action-menu hidden" role="menu">
+                      <button id="btn-menu-do-compact" type="button" class="compact-menu-item" role="menuitem">
+                        <span class="compact-menu-ico">🗜️</span>
+                        <span class="compact-menu-txt">
+                          <strong>压缩上下文 (/compact)</strong>
+                          <small>提炼历史摘要释放窗口，保留关键记忆继续当前任务</small>
+                        </span>
+                      </button>
+                      <button id="btn-menu-do-clear" type="button" class="compact-menu-item danger" role="menuitem">
+                        <span class="compact-menu-ico">🧹</span>
+                        <span class="compact-menu-txt">
+                          <strong>清空当前对话 (/clear)</strong>
+                          <small>清空本任务对话消息并重置上下文（保留任务交付物）</small>
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+                  <button id="btn-stop-chat" class="send-circle-btn stop hidden" title="停止当前生成" aria-label="停止当前生成"><svg width="11" height="11" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true"><rect x="1.5" y="1.5" width="9" height="9" rx="2.2"/></svg></button>
+                  <button id="btn-send-chat" class="send-circle-btn" title="发送消息">↑</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </aside>
+    </div>
+
+    <!-- Command Palette Modal (⌘K, Stitch Search & Quick Jump) -->
+    <div id="modal-cmd-palette" class="modal-backdrop hidden">
+      <div class="modal-sheet cmd-sheet">
+        <div class="cmd-search-head">
+          <span class="cmd-search-ico" aria-hidden="true">⌕</span>
+          <input id="cmd-palette-input" type="text" placeholder="搜索业务域、最近任务、交付物或快捷操作…" autocomplete="off" />
+          <button id="btn-close-cmd-palette" class="icon-btn-circle sm" title="关闭 (Esc)">✕</button>
+        </div>
+        <div id="cmd-palette-list" class="cmd-palette-list"></div>
+      </div>
+    </div>
+
+    <!-- Pending Signoffs Modal -->
+    <div id="modal-pending" class="modal-backdrop hidden">
+      <div class="modal-sheet modal-lg">
+        <div class="modal-head">
+          <h2 class="modal-title">🔔 待我拍板</h2>
+          <div class="btn-group">
+            <button id="btn-reload-gates" class="btn btn-sm">↻ 刷新</button>
+            <button id="btn-close-pending" class="icon-btn-circle sm">✕</button>
+          </div>
+        </div>
+        <div class="modal-body pending-grid">
+          <div>
+            <h3 class="sec-h">待盖章门禁</h3>
+            <div id="pending-gates-box"></div>
+            <h3 class="sec-h" style="margin-top:18px">待审工单</h3>
+            <div id="pending-tickets-box"></div>
+          </div>
+          <div>
+            <h3 class="sec-h">待裁决疑问</h3>
+            <div id="pending-questions-box"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Settings Modal -->
+    <div id="modal-settings" class="modal-backdrop hidden">
+      <div class="modal-sheet modal-lg">
+        <div class="modal-head">
+          <h2 class="modal-title">⚙️ 设置与引擎</h2>
+          <div class="btn-group">
+            <button id="btn-reload-engines" class="btn btn-sm">↻ 刷新</button>
+            <button id="btn-close-settings" class="icon-btn-circle sm">✕</button>
+          </div>
+        </div>
+        <div class="modal-body">
+          <div id="workspace-settings-slot" style="margin-bottom:14px"></div>
+          <div class="card" style="margin-bottom:14px">
+            <div class="card-title"><span>⚡ 副驾默认执行引擎</span></div>
+            <div class="card-meta">已支持本地 <strong>OpenCode / Antigravity / Codex / DeepSeek Harness / OpenClaw</strong> 实时接入，切换后副驾会自动同步该引擎的模型与思考选项。</div>
+            <div class="row-gap">
+              <select id="engine-select" title="切换副驾执行引擎" style="flex:1;max-width:440px"></select>
+            </div>
+          </div>
+          <div class="card" style="margin-bottom:16px">
+            <div class="card-title"><span>Admin Token（可选）</span></div>
+            <div class="row-gap">
+              <input id="admin-token" type="password" placeholder="常规模式留空；启用超管防护时粘贴提权令牌" autocomplete="off" style="flex:1" />
+            </div>
+          </div>
+          <div id="engines-stage-box"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- New Task Dual-Mode Modal (1 Task <-> 1 Conversation) -->
+    <div id="modal-new-task" class="modal-backdrop hidden">
+      <div class="modal-sheet" style="max-width:560px">
+        <div class="modal-head">
+          <h2 class="modal-title">＋ 新建任务（1 任务 ↔ 1 专属对话）</h2>
+          <button id="btn-close-new-task" type="button" class="icon-btn-circle sm">✕</button>
+        </div>
+        <div class="modal-body" style="display:flex;flex-direction:column;gap:12px">
+          <div style="display:grid;grid-template-columns:170px 1fr;gap:10px">
+            <label class="task-cfg-field">
+              <span>所属业务域</span>
+              <select id="nt-domain"></select>
+            </label>
+            <label class="task-cfg-field">
+              <span>任务名称（可选，留空按首句自动提炼）</span>
+              <input id="nt-title" type="text" placeholder="如：竞品架构调研 / 每日工单值守" autocomplete="off" />
+            </label>
+          </div>
+
+          <div class="nt-mode-grid">
+            <button id="nt-mode-oneshot" type="button" class="nt-mode-card active" data-nt-mode="oneshot">
+              <div class="nt-mode-head">⚡ 一次性任务 <span class="badge">默认</span></div>
+              <div class="muted-sm">适合单次研究、产品建模或临时提问；默认前台执行，完结或 7 天闲置可自动归档。</div>
+            </button>
+            <button id="nt-mode-standing" type="button" class="nt-mode-card" data-nt-mode="standing">
+              <div class="nt-mode-head">🔁 常驻 / 自动化任务</div>
+              <div class="muted-sm">自动开启后台续跑，支持按周期定时执行或监听跨域工单自动触发接力。</div>
+            </button>
+          </div>
+
+          <div id="nt-oneshot-opts" class="task-cfg-section">
+            <label class="task-cfg-title" style="cursor:pointer">
+              <span>🌙 允许后台续跑（关闭窗口或切换页面不中断本任务）</span>
+              <input id="nt-allow-bg" type="checkbox" />
+            </label>
+          </div>
+
+          <div id="nt-standing-opts" class="task-cfg-section hidden">
+            <label class="task-cfg-title" style="cursor:pointer">
+              <span>⏱ 启用周期定时执行</span>
+              <input id="nt-sched-enabled" type="checkbox" checked />
+            </label>
+            <div style="display:grid;grid-template-columns:140px 1fr;gap:8px">
+              <label class="task-cfg-field">
+                <span>定时方式</span>
+                <select id="nt-sched-mode">
+                  <option value="interval" selected>间隔分钟</option>
+                  <option value="cron">Cron 表达式</option>
+                </select>
+              </label>
+              <label id="nt-sched-iv-wrap" class="task-cfg-field">
+                <span>间隔分钟（5..10080）</span>
+                <input id="nt-sched-interval" type="number" min="5" max="10080" value="60" />
+              </label>
+              <label id="nt-sched-cron-wrap" class="task-cfg-field hidden">
+                <span>5 段 Cron（分 时 日 月 周）</span>
+                <input id="nt-sched-cron" type="text" value="0 9 * * *" placeholder="0 9 * * *" />
+              </label>
+            </div>
+            <label class="task-cfg-title" style="cursor:pointer;margin-top:4px;padding-top:8px;border-top:1px dashed var(--border)">
+              <span>🎫 启用工单触发监听（绝不自动执行 SYS）</span>
+              <input id="nt-tk-enabled" type="checkbox" />
+            </label>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+              <label class="task-cfg-field">
+                <span>来源安全策略</span>
+                <select id="nt-tk-srcmode">
+                  <option value="human_only" selected>仅人类发起/签批工单</option>
+                  <option value="allow_domains">人类 + 其他业务域接力</option>
+                </select>
+              </label>
+              <label class="task-cfg-field">
+                <span>接单动作模式</span>
+                <select id="nt-tk-actmode">
+                  <option value="reply" selected>reply（仅研判回复）</option>
+                  <option value="work">work（接单推进）</option>
+                </select>
+              </label>
+            </div>
+          </div>
+
+          <label class="task-cfg-field">
+            <span>首句指令 / 定时巡检提示词（可选，填写后创建即开始对话）</span>
+            <textarea id="nt-first-prompt" rows="2" placeholder="可直接输入你想让副驾执行的任务目标…"></textarea>
+          </label>
+
+          <div class="btn-group" style="justify-content:flex-end;gap:10px;margin-top:4px">
+            <button id="btn-nt-cancel" type="button" class="btn btn-sm">取消</button>
+            <button id="btn-nt-submit" type="button" class="btn btn-sm btn-primary">创建并进入对话</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Delete / Archive Task Confirmation Modal -->
+    <div id="modal-delete-task" class="modal-backdrop hidden">
+      <div class="modal-sheet" style="max-width:520px">
+        <div class="modal-head">
+          <h2 class="modal-title">归档或删除任务</h2>
+          <button id="btn-close-del-task" class="icon-btn-circle sm">✕</button>
+        </div>
+        <div class="modal-body" style="display:flex;flex-direction:column;gap:14px">
+          <div id="del-task-desc" class="del-task-desc"></div>
+          <div class="danger-callout">
+            <strong>📦 归档</strong>会将任务移入「已归档」并自动关闭一切后台/定时/工单触发，保留全部交付物与对话（随时可恢复）；<strong>🗑 彻底删除</strong>会物理删除该任务的数据卷目录与会话（不可恢复）。
+          </div>
+          <div class="btn-group" style="justify-content:flex-end;gap:10px;flex-wrap:wrap">
+            <button id="btn-del-task-cancel" class="btn btn-sm">取消</button>
+            <button id="btn-del-task-hide" class="btn btn-sm">📦 归档（保留数据卷）</button>
+            <button id="btn-del-task-purge" class="btn btn-sm btn-danger">🗑 彻底删除（含数据卷）</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Subagent Live Trace Inspector Modal -->
+    <div id="modal-subagent-trace" class="modal-backdrop hidden">
+      <div class="modal-sheet modal-lg">
+        <div class="modal-head">
+          <div class="row-gap" style="min-width:0">
+            <h2 id="subagent-trace-title" class="modal-title">🤖 子代理执行轨迹</h2>
+            <span id="subagent-trace-badge" class="badge badge-info mono"></span>
+          </div>
+          <div class="btn-group">
+            <button id="btn-refresh-subagent-trace" class="btn btn-sm">↻ 刷新轨迹</button>
+            <button id="btn-close-subagent-trace" class="icon-btn-circle sm">✕</button>
+          </div>
+        </div>
+        <div id="subagent-trace-body" class="modal-body trace-modal-body"></div>
+      </div>
+    </div>
+
+    <!-- Unified Stitch Input / Confirm Modal (Replaces native window.prompt & window.confirm) -->
+    <div id="modal-ui-dialog" class="modal-backdrop hidden">
+      <div class="modal-sheet dialog-sheet">
+        <div class="modal-head">
+          <h2 id="ui-dialog-title" class="modal-title">确认操作</h2>
+          <button id="btn-close-ui-dialog" class="icon-btn-circle sm" title="取消 (Esc)">✕</button>
+        </div>
+        <div class="modal-body dialog-body">
+          <div id="ui-dialog-desc" class="dialog-desc hidden"></div>
+          <input id="ui-dialog-input" class="dialog-input hidden" type="text" autocomplete="off" />
+          <div class="dialog-actions">
+            <button id="btn-ui-dialog-cancel" type="button" class="btn btn-sm">取消</button>
+            <button id="btn-ui-dialog-ok" type="button" class="btn btn-sm btn-primary">确定</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Terminal Drawer -->
+    <div id="terminal-drawer" class="drawer hidden">
+      <div class="drawer-head">
+        <span>⌘ 格物本地终端</span>
+        <button id="btn-close-drawer" class="icon-btn-circle sm">✕</button>
+      </div>
+      <pre id="term-output" class="term-out">就绪。</pre>
+      <div class="term-input-row">
+        <span class="prompt-pfx">$ ./gewu</span>
+        <input id="term-input" type="text" placeholder="research ops --mode list-scopes" />
+        <button id="btn-run-term" class="btn btn-sm btn-primary">执行</button>
+      </div>
+    </div>
+  </div>
+  <div id="toast-bar" class="toast hidden"></div>
+  <script src="/webos/vendor/marked.min.js"></script>
+  <script type="module" src="/webos/app.js"></script>
+</body>
+</html>

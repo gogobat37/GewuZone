@@ -1,0 +1,6 @@
+pack_id: "bundle-export"
+version: "1.0.0"
+io_mode: "export_only"
+python_packages: []
+entrypoints:
+  export: "scripts/bundle_export.py"

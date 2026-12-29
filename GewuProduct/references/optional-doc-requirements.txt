@@ -1,0 +1,5 @@
+# GewuProduct 可选多格式增强依赖（默认 stdlib 已原生支持 MD/TXT/DOCX/PPTX/XLSX/CSV/HTML/RTF/图片/URL）
+# 仅当需要在本地解析 PDF 或旧版 .xls 文件时，可按需安装至隔离 venv：
+pymupdf>=1.24.0
+xlrd>=2.0.1
+pillow>=10.0.0

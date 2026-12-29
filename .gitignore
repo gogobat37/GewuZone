@@ -1,0 +1,26 @@
+# Managed by GewuSpace/tools (recycle bins, runtime & package caches)
+.[Tt][Rr][Aa][Ss][Hh]/
+.[Tt][Rr][Aa][Ss][Hh][Ee][Ss]/
+.[Tt][Rr][Aa][Ss][Hh]-[0-9]*/
+$[Rr][Ee][Cc][Yy][Cc][Ll][Ee].[Bb][Ii][Nn]/
+.obsidian/
+/volumes/
+/.agents/
+/.local/
+/.runtime/
+/INSTALL_RECEIPT.json
+/INSTALL_FAILURE.json
+.DS_Store
+__pycache__/
+*.py[cod]
+/GewuSpace/packages/.pkg.lock
+/GewuSpace/packages/archive/*.zip
+/GewuSpace/packages/archive/.*.zip
+/GewuSpace/packages/disabled/*
+/packages/archive/*.zip
+/packages/disabled/*
+/packages/.pkg.lock
+.usecase.lock
+[Tt]humbs.db
+[Ee]hthumbs.db
+[Dd]esktop.ini
