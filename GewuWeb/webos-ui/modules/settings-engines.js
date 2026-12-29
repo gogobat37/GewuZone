@@ -161,248 +161,6 @@ async function loadEnginesStage({ isRetry = false } = {}) {
       }
     };
     wsHost.appendChild(wsCard);
-
-    // Modular Update Service Card (GitHub/Git server URL, scheduled/manual check, ask/auto upgrade, rollback & manual downgrade)
-    if (updRes && updRes.ok) {
-      const uCfg = updRes.config || {};
-      const uSt = updRes.state || {};
-      const uMods = Array.isArray(uSt.modules) ? uSt.modules : [];
-      const uBkps = Array.isArray(updRes.backups) ? updRes.backups.filter((b) => b.available) : [];
-      const uRevs = Array.isArray(uSt.revisions) ? uSt.revisions : [];
-      const updCnt = Number(uSt.updates_available || 0);
-      const updCard = document.createElement("div");
-      updCard.className = "card";
-      updCard.style.borderColor = updCnt > 0 ? "rgba(245, 158, 11, 0.65)" : "rgba(79, 140, 255, 0.35)";
-
-      const modRowsHtml = uMods.map((m) => {
-        const badgeCls = m.has_update ? "badge-warn" : (m.status === "up_to_date" ? "badge-write" : "badge-info");
-        const statusTxt = m.status === "update_available" ? "有新版本"
-          : (m.status === "new_module" ? "可新增"
-          : (m.status === "content_changed" ? "有更新"
-          : (m.status === "up_to_date" ? "已是最新"
-          : (m.status === "local_newer" ? "本地较新" : "待检测"))));
-        const remVer = m.remote_version ? `${escapeHtml(m.remote_version)} <span class="muted-sm mono">(${escapeHtml((m.remote_sha16 || "").slice(0, 7))})</span>` : `<span class="muted-sm">未检测</span>`;
-        const locVer = m.local_version ? `${escapeHtml(m.local_version)} <span class="muted-sm mono">(${escapeHtml((m.local_sha16 || "").slice(0, 7))})</span>` : `<span class="muted-sm">未安装</span>`;
-        return `
-          <div class="pref-row" style="gap:8px;align-items:center;flex-wrap:wrap;padding:6px 0;border-bottom:1px solid var(--border)">
-            <div style="flex:1.4;min-width:150px">
-              <strong>${escapeHtml(m.module_id)}</strong>
-              <div class="muted-sm">${escapeHtml(m.title || "")}${m.is_core ? " · 核心控制面" : ""}</div>
-            </div>
-            <div style="flex:1;min-width:120px" class="muted-sm">本地：${locVer}</div>
-            <div style="flex:1;min-width:120px" class="muted-sm">远端：${remVer}</div>
-            <span class="badge ${badgeCls}">${statusTxt}</span>
-            <div class="row-gap" style="gap:4px">
-              ${m.has_update ? `<button type="button" class="btn btn-sm btn-primary btn-upd-one" data-mod="${escapeHtml(m.module_id)}">⬆️ 升级</button>` : ""}
-              <button type="button" class="btn btn-sm btn-down-one" data-mod="${escapeHtml(m.module_id)}" title="选择远端历史提交或标签进行手工降级">⬇️ 降级</button>
-            </div>
-          </div>`;
-      }).join("");
-
-      const bkpRowsHtml = uBkps.slice(0, 8).map((b) => {
-        const mNames = (b.modules || []).map((x) => (typeof x === "string" ? x : x.module_id)).filter(Boolean).join(", ");
-        return `
-          <div class="pref-row" style="gap:8px;align-items:center;padding:5px 0;border-bottom:1px solid var(--border)">
-            <div style="flex:1">
-              <span class="mono" style="font-size:12px">${escapeHtml(b.backup_id)}</span>
-              <span class="muted-sm"> · ${escapeHtml(b.ts || "")} · ${escapeHtml(b.action || "")} [${escapeHtml(mNames || "多模块")}]</span>
-            </div>
-            <button type="button" class="btn btn-sm btn-rb-one" data-bkp="${escapeHtml(b.backup_id)}">⏪ 回滚到此版本</button>
-          </div>`;
-      }).join("");
-
-      updCard.innerHTML = `
-        <div class="card-title">
-          <span>🔄 模块版本与升级服务</span>
-          <span class="badge ${updCnt > 0 ? "badge-warn" : "badge-info"}">${updCnt > 0 ? `发现 ${updCnt} 个可更新模块` : (uSt.last_checked_at ? `已同步 ${escapeHtml(uSt.remote_commit_short || "")}` : "未检测")}</span>
-        </div>
-        <div class="form-grid" style="margin-top:8px">
-          <label class="form-field" style="grid-column:1/-1">升级服务器 URL（Git 仓库地址）
-            <input id="upd-repo-url" type="text" class="mono" value="${escapeHtml(uCfg.repo_url || "https://github.com/gogobat37/GewuZone")}" placeholder="https://github.com/gogobat37/GewuZone" />
-          </label>
-          <label class="form-field">跟踪分支
-            <input id="upd-branch" type="text" class="mono" value="${escapeHtml(uCfg.branch || "main")}" placeholder="main" />
-          </label>
-          <label class="form-field">版本检测方式
-            <select id="upd-check-mode">
-              <option value="manual" ${uCfg.check_mode !== "scheduled" ? "selected" : ""}>手工检测</option>
-              <option value="scheduled" ${uCfg.check_mode === "scheduled" ? "selected" : ""}>定时监测</option>
-            </select>
-          </label>
-          <label class="form-field">定时监测周期（分钟，5–10080）
-            <input id="upd-interval" type="number" min="5" max="10080" step="5" value="${Number(uCfg.interval_minutes || 360)}" class="mono" />
-          </label>
-          <label class="form-field">发现新版本策略
-            <select id="upd-apply-mode">
-              <option value="ask" ${uCfg.apply_mode !== "auto" ? "selected" : ""}>由用户决定是否升级（推荐）</option>
-              <option value="auto" ${uCfg.apply_mode === "auto" ? "selected" : ""}>自动升级（升级失败自动回滚）</option>
-            </select>
-          </label>
-        </div>
-        <div class="pref-row" style="margin-top:6px">
-          <span>自动升级模式允许同步更新核心控制面（GewuSpace）</span>
-          <input id="upd-auto-core" type="checkbox" ${uCfg.auto_include_core ? "checked" : ""} />
-        </div>
-        <div class="muted-sm" style="margin-top:4px">
-          上次检测：${escapeHtml(uSt.last_checked_at || "尚未检测")}${uSt.remote_commit_subject ? ` · 远端最新：${escapeHtml(uSt.remote_commit_short || "")} ${escapeHtml(uSt.remote_commit_subject)}` : ""}${uSt.last_error ? ` · <span style="color:var(--danger,#ef4444)">${escapeHtml(uSt.last_error)}</span>` : ""}
-        </div>
-        <div class="btn-group" style="margin-top:9px;flex-wrap:wrap">
-          <button id="btn-upd-save" type="button" class="btn btn-sm btn-primary">保存升级配置</button>
-          <button id="btn-upd-check" type="button" class="btn btn-sm">🔍 立即检测新版</button>
-          <button id="btn-upd-all" type="button" class="btn btn-sm" ${updCnt > 0 ? "" : "disabled"}>⬆️ 升级全部可更新模块 (${updCnt})</button>
-        </div>
-        <div id="upd-downgrade-panel" style="display:none;margin-top:10px;padding:10px;border:1px dashed var(--border);border-radius:8px">
-          <div class="row-gap" style="justify-content:space-between;margin-bottom:6px">
-            <strong id="upd-down-title">⬇️ 手工降级模块</strong>
-            <button id="btn-down-cancel" type="button" class="btn btn-sm">取消</button>
-          </div>
-          <div class="row-gap">
-            <select id="upd-down-ref" class="mono" style="flex:1"></select>
-            <button id="btn-down-confirm" type="button" class="btn btn-sm btn-primary">确认降级到此版本</button>
-          </div>
-        </div>
-        <div style="margin-top:10px">
-          <div class="muted-sm" style="margin-bottom:4px"><strong>各模块版本状态（共 ${uMods.length} 项，升级失败自动回滚）</strong></div>
-          <div>${modRowsHtml || `<div class="muted-sm">暂无模块记录</div>`}</div>
-        </div>
-        ${bkpRowsHtml ? `
-        <details style="margin-top:10px">
-          <summary class="muted-sm" style="cursor:pointer"><strong>⏪ 本地备份快照与一键回滚（${uBkps.length} 个可用快照）</strong></summary>
-          <div style="margin-top:6px">${bkpRowsHtml}</div>
-        </details>` : ""}
-      `;
-
-      updCard.querySelector("#btn-upd-save").onclick = async () => {
-        const payload = {
-          repo_url: updCard.querySelector("#upd-repo-url").value.trim(),
-          branch: updCard.querySelector("#upd-branch").value.trim() || "main",
-          check_mode: updCard.querySelector("#upd-check-mode").value,
-          interval_minutes: Number(updCard.querySelector("#upd-interval").value) || 360,
-          apply_mode: updCard.querySelector("#upd-apply-mode").value,
-          auto_include_core: updCard.querySelector("#upd-auto-core").checked,
-        };
-        const r = await apiPost("/api/update/config", payload);
-        if (r && r.ok) {
-          showToast(`已保存升级服务配置（${payload.check_mode === "scheduled" ? `每 ${payload.interval_minutes} 分钟定时监测` : "手工检测"} · ${payload.apply_mode === "auto" ? "自动升级" : "用户确认升级"}）`, 4200);
-          await loadEnginesStage();
-        } else {
-          showToast(r?.message || "保存升级配置失败", 4500);
-        }
-      };
-
-      updCard.querySelector("#btn-upd-check").onclick = async () => {
-        const btn = updCard.querySelector("#btn-upd-check");
-        btn.disabled = true;
-        btn.textContent = "检测中…";
-        try {
-          const r = await apiPost("/api/update/check", { allow_auto_apply: false });
-          if (r && r.ok) {
-            const cnt = Number(r.updates_available || 0);
-            showToast(cnt > 0 ? `检测到 ${cnt} 个模块有新版本，请查看清单并选择升级` : "所有模块均已是最新版本", 4200);
-            await loadEnginesStage();
-          } else {
-            showToast(r?.message || "检测更新失败", 5000);
-          }
-        } finally {
-          btn.disabled = false;
-          btn.textContent = "🔍 立即检测新版";
-        }
-      };
-
-      const btnAll = updCard.querySelector("#btn-upd-all");
-      if (btnAll) {
-        btnAll.onclick = async () => {
-          btnAll.disabled = true;
-          btnAll.textContent = "升级中…";
-          try {
-            const r = await apiPost("/api/update/apply", { modules: "all" });
-            showToast(r?.message || (r?.ok ? "全部模块升级完成" : "升级失败"), 5500);
-            await loadEnginesStage();
-            if (r?.ok) await Promise.allSettled([loadDesktopState(), loadDomainsOverview()]);
-          } finally {
-            btnAll.disabled = false;
-          }
-        };
-      }
-
-      updCard.querySelectorAll(".btn-upd-one").forEach((b) => {
-        b.onclick = async () => {
-          const mid = b.getAttribute("data-mod");
-          b.disabled = true;
-          b.textContent = "升级中…";
-          try {
-            const r = await apiPost("/api/update/apply", { modules: [mid] });
-            showToast(r?.message || (r?.ok ? `${mid} 升级完成` : `${mid} 升级失败`), 5000);
-            await loadEnginesStage();
-            if (r?.ok) await Promise.allSettled([loadDesktopState(), loadDomainsOverview()]);
-          } finally {
-            b.disabled = false;
-          }
-        };
-      });
-
-      const downPanel = updCard.querySelector("#upd-downgrade-panel");
-      const downSel = updCard.querySelector("#upd-down-ref");
-      const downTitle = updCard.querySelector("#upd-down-title");
-      let activeDownMod = "";
-      updCard.querySelector("#btn-down-cancel").onclick = () => {
-        downPanel.style.display = "none";
-        activeDownMod = "";
-      };
-      updCard.querySelectorAll(".btn-down-one").forEach((b) => {
-        b.onclick = async () => {
-          activeDownMod = b.getAttribute("data-mod") || "";
-          downTitle.textContent = `⬇️ 手工降级模块：${activeDownMod}`;
-          downSel.innerHTML = `<option value="">加载远端历史提交中…</option>`;
-          downPanel.style.display = "block";
-          const revRes = await apiGet(`/api/update/revisions?module=${encodeURIComponent(activeDownMod)}&limit=20`);
-          const list = (revRes && revRes.ok && Array.isArray(revRes.revisions) && revRes.revisions.length) ? revRes.revisions : uRevs;
-          if (!list.length) {
-            downSel.innerHTML = `<option value="">暂无可用历史版本（请先点击「立即检测新版」）</option>`;
-          } else {
-            downSel.innerHTML = list.map((rv) => `<option value="${escapeHtml(rv.commit)}">${escapeHtml(rv.short)} · ${escapeHtml((rv.date || "").slice(0, 10))}${rv.refs ? ` [${escapeHtml(rv.refs)}]` : ""} · ${escapeHtml((rv.subject || "").slice(0, 48))}</option>`).join("");
-          }
-        };
-      });
-      updCard.querySelector("#btn-down-confirm").onclick = async () => {
-        const ref = downSel.value;
-        if (!activeDownMod || !ref) {
-          showToast("请先选择目标历史版本", 3000);
-          return;
-        }
-        const btn = updCard.querySelector("#btn-down-confirm");
-        btn.disabled = true;
-        btn.textContent = "降级中…";
-        try {
-          const r = await apiPost("/api/update/downgrade", { modules: [activeDownMod], ref });
-          showToast(r?.message || (r?.ok ? `${activeDownMod} 已降级` : "降级失败"), 5500);
-          downPanel.style.display = "none";
-          await loadEnginesStage();
-          if (r?.ok) await Promise.allSettled([loadDesktopState(), loadDomainsOverview()]);
-        } finally {
-          btn.disabled = false;
-          btn.textContent = "确认降级到此版本";
-        }
-      };
-
-      updCard.querySelectorAll(".btn-rb-one").forEach((b) => {
-        b.onclick = async () => {
-          const bid = b.getAttribute("data-bkp");
-          b.disabled = true;
-          b.textContent = "回滚中…";
-          try {
-            const r = await apiPost("/api/update/rollback", { backup_id: bid });
-            showToast(r?.message || (r?.ok ? `已回滚至 ${bid}` : "回滚失败"), 5500);
-            await loadEnginesStage();
-            if (r?.ok) await Promise.allSettled([loadDesktopState(), loadDomainsOverview()]);
-          } finally {
-            b.disabled = false;
-          }
-        };
-      });
-
-      wsHost.appendChild(updCard);
-    }
   }
   if (box) {
 
@@ -671,6 +429,260 @@ async function loadEnginesStage({ isRetry = false } = {}) {
     system_prompt: pCard.querySelector("#pref-sysprompt").value,
   });
   box.appendChild(pCard);
+
+  // Modular Update Service Card (GitHub/Git server URL, scheduled/manual check, ask/auto upgrade, rollback & manual downgrade)
+  if (updRes && updRes.ok) {
+    const uCfg = updRes.config || {};
+    const uSt = updRes.state || {};
+    const uMods = Array.isArray(uSt.modules) ? uSt.modules : [];
+    const uBkps = Array.isArray(updRes.backups) ? updRes.backups.filter((b) => b.available) : [];
+    const uRevs = Array.isArray(uSt.revisions) ? uSt.revisions : [];
+    const updCnt = Number(uSt.updates_available || 0);
+    const updCard = document.createElement("div");
+    updCard.className = "card";
+    updCard.style.borderColor = updCnt > 0 ? "rgba(245, 158, 11, 0.65)" : "rgba(79, 140, 255, 0.35)";
+
+    const modRowsHtml = uMods.map((m) => {
+      const badgeCls = m.has_update ? "badge-warn" : (m.status === "up_to_date" ? "badge-write" : "badge-info");
+      const statusTxt = m.status === "update_available" ? "有新版本"
+        : (m.status === "new_module" ? "可新增"
+        : (m.status === "content_changed" ? "有更新"
+        : (m.status === "up_to_date" ? "已是最新"
+        : (m.status === "local_newer" ? "本地较新" : "待检测"))));
+      const remVer = m.remote_version ? `${escapeHtml(m.remote_version)} <span class="muted-sm mono">(${escapeHtml((m.remote_sha16 || "").slice(0, 7))})</span>` : `<span class="muted-sm">未检测</span>`;
+      const locVer = m.local_version ? `${escapeHtml(m.local_version)} <span class="muted-sm mono">(${escapeHtml((m.local_sha16 || "").slice(0, 7))})</span>` : `<span class="muted-sm">未安装</span>`;
+      return `
+        <div class="pref-row" style="gap:8px;align-items:center;flex-wrap:wrap;padding:6px 0;border-bottom:1px solid var(--border)">
+          <div style="flex:1.4;min-width:150px">
+            <strong>${escapeHtml(m.module_id)}</strong>
+            <div class="muted-sm">${escapeHtml(m.title || "")}${m.is_core ? " · 核心控制面" : ""}</div>
+          </div>
+          <div style="flex:1;min-width:120px" class="muted-sm">本地：${locVer}</div>
+          <div style="flex:1;min-width:120px" class="muted-sm">远端：${remVer}</div>
+          <span class="badge ${badgeCls}">${statusTxt}</span>
+          <div class="row-gap" style="gap:4px">
+            ${m.has_update ? `<button type="button" class="btn btn-sm btn-primary btn-upd-one" data-mod="${escapeHtml(m.module_id)}">⬆️ 升级</button>` : ""}
+            <button type="button" class="btn btn-sm btn-down-one" data-mod="${escapeHtml(m.module_id)}" title="选择远端历史提交或标签进行手工降级">⬇️ 降级</button>
+          </div>
+        </div>`;
+    }).join("");
+
+    const bkpRowsHtml = uBkps.slice(0, 8).map((b) => {
+      const mNames = (b.modules || []).map((x) => (typeof x === "string" ? x : x.module_id)).filter(Boolean).join(", ");
+      return `
+        <div class="pref-row" style="gap:8px;align-items:center;padding:5px 0;border-bottom:1px solid var(--border)">
+          <div style="flex:1">
+            <span class="mono" style="font-size:12px">${escapeHtml(b.backup_id)}</span>
+            <span class="muted-sm"> · ${escapeHtml(b.ts || "")} · ${escapeHtml(b.action || "")} [${escapeHtml(mNames || "多模块")}]</span>
+          </div>
+          <button type="button" class="btn btn-sm btn-rb-one" data-bkp="${escapeHtml(b.backup_id)}">⏪ 回滚到此版本</button>
+        </div>`;
+    }).join("");
+
+    updCard.innerHTML = `
+      <div class="card-title">
+        <span>🔄 模块版本与升级服务</span>
+        <span class="badge ${updCnt > 0 ? "badge-warn" : "badge-info"}">${updCnt > 0 ? `发现 ${updCnt} 个可更新模块` : (uSt.last_checked_at ? `已同步 ${escapeHtml(uSt.remote_commit_short || "")}` : "未检测")}</span>
+      </div>
+      <div class="form-grid" style="margin-top:8px">
+        <label class="form-field" style="grid-column:1/-1">升级服务器 URL（Git 仓库地址）
+          <input id="upd-repo-url" type="text" class="mono" value="${escapeHtml(uCfg.repo_url || "https://github.com/gogobat37/GewuZone")}" placeholder="https://github.com/gogobat37/GewuZone" />
+        </label>
+        <label class="form-field">跟踪分支
+          <input id="upd-branch" type="text" class="mono" value="${escapeHtml(uCfg.branch || "main")}" placeholder="main" />
+        </label>
+        <label class="form-field">版本检测方式
+          <select id="upd-check-mode">
+            <option value="manual" ${uCfg.check_mode !== "scheduled" ? "selected" : ""}>手工检测</option>
+            <option value="scheduled" ${uCfg.check_mode === "scheduled" ? "selected" : ""}>定时监测</option>
+          </select>
+        </label>
+        <label class="form-field">定时监测周期（分钟，5–10080）
+          <input id="upd-interval" type="number" min="5" max="10080" step="5" value="${Number(uCfg.interval_minutes || 360)}" class="mono" />
+        </label>
+        <label class="form-field">发现新版本策略
+          <select id="upd-apply-mode">
+            <option value="ask" ${uCfg.apply_mode !== "auto" ? "selected" : ""}>由用户决定是否升级（推荐）</option>
+            <option value="auto" ${uCfg.apply_mode === "auto" ? "selected" : ""}>自动升级（升级失败自动回滚）</option>
+          </select>
+        </label>
+      </div>
+      <div class="pref-row" style="margin-top:6px">
+        <span>自动升级模式允许同步更新核心控制面（GewuSpace）</span>
+        <input id="upd-auto-core" type="checkbox" ${uCfg.auto_include_core ? "checked" : ""} />
+      </div>
+      <div class="muted-sm" style="margin-top:4px">
+        上次检测：${escapeHtml(uSt.last_checked_at || "尚未检测")}${uSt.remote_commit_subject ? ` · 远端最新：${escapeHtml(uSt.remote_commit_short || "")} ${escapeHtml(uSt.remote_commit_subject)}` : ""}${uSt.last_error ? ` · <span style="color:var(--danger,#ef4444)">${escapeHtml(uSt.last_error)}</span>` : ""}
+      </div>
+      <div class="btn-group" style="margin-top:9px;flex-wrap:wrap">
+        <button id="btn-upd-save" type="button" class="btn btn-sm btn-primary">保存升级配置</button>
+        <button id="btn-upd-check" type="button" class="btn btn-sm">🔍 立即检测新版</button>
+        <button id="btn-upd-all" type="button" class="btn btn-sm" ${updCnt > 0 ? "" : "disabled"}>⬆️ 升级全部可更新模块 (${updCnt})</button>
+      </div>
+      <div id="upd-downgrade-panel" style="display:none;margin-top:10px;padding:10px;border:1px dashed var(--border);border-radius:8px">
+        <div class="row-gap" style="justify-content:space-between;margin-bottom:6px">
+          <strong id="upd-down-title">⬇️ 手工降级模块</strong>
+          <button id="btn-down-cancel" type="button" class="btn btn-sm">取消</button>
+        </div>
+        <div class="row-gap">
+          <select id="upd-down-ref" class="mono" style="flex:1"></select>
+          <button id="btn-down-confirm" type="button" class="btn btn-sm btn-primary">确认降级到此版本</button>
+        </div>
+      </div>
+      <div style="margin-top:10px">
+        <div class="muted-sm" style="margin-bottom:4px"><strong>各模块版本状态（共 ${uMods.length} 项，升级失败自动回滚）</strong></div>
+        <div>${modRowsHtml || `<div class="muted-sm">暂无模块记录</div>`}</div>
+      </div>
+      ${bkpRowsHtml ? `
+      <details style="margin-top:10px">
+        <summary class="muted-sm" style="cursor:pointer"><strong>⏪ 本地备份快照与一键回滚（${uBkps.length} 个可用快照）</strong></summary>
+        <div style="margin-top:6px">${bkpRowsHtml}</div>
+      </details>` : ""}
+    `;
+
+    updCard.querySelector("#btn-upd-save").onclick = async () => {
+      const payload = {
+        repo_url: updCard.querySelector("#upd-repo-url").value.trim(),
+        branch: updCard.querySelector("#upd-branch").value.trim() || "main",
+        check_mode: updCard.querySelector("#upd-check-mode").value,
+        interval_minutes: Number(updCard.querySelector("#upd-interval").value) || 360,
+        apply_mode: updCard.querySelector("#upd-apply-mode").value,
+        auto_include_core: updCard.querySelector("#upd-auto-core").checked,
+      };
+      const r = await apiPost("/api/update/config", payload);
+      if (r && r.ok) {
+        showToast(`已保存升级服务配置（${payload.check_mode === "scheduled" ? `每 ${payload.interval_minutes} 分钟定时监测` : "手工检测"} · ${payload.apply_mode === "auto" ? "自动升级" : "用户确认升级"}）`, 4200);
+        await loadEnginesStage();
+      } else {
+        showToast(r?.message || "保存升级配置失败", 4500);
+      }
+    };
+
+    updCard.querySelector("#btn-upd-check").onclick = async () => {
+      const btn = updCard.querySelector("#btn-upd-check");
+      btn.disabled = true;
+      btn.textContent = "检测中…";
+      try {
+        const r = await apiPost("/api/update/check", { allow_auto_apply: false });
+        if (r && r.ok) {
+          const cnt = Number(r.updates_available || 0);
+          showToast(cnt > 0 ? `检测到 ${cnt} 个模块有新版本，请查看清单并选择升级` : "所有模块均已是最新版本", 4200);
+          await loadEnginesStage();
+        } else {
+          showToast(r?.message || "检测更新失败", 5000);
+        }
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "🔍 立即检测新版";
+      }
+    };
+
+    const btnAll = updCard.querySelector("#btn-upd-all");
+    if (btnAll) {
+      btnAll.onclick = async () => {
+        btnAll.disabled = true;
+        btnAll.textContent = "升级中…";
+        try {
+          const r = await apiPost("/api/update/apply", { modules: "all" });
+          showToast(r?.message || (r?.ok ? "全部模块升级完成" : "升级失败"), 5500);
+          await loadEnginesStage();
+          if (r?.ok) {
+              await Promise.allSettled([loadDesktopState(), loadDomainsOverview()]);
+              if (r.needs_restart) setTimeout(() => window.location.reload(), 1200);
+            }
+        } finally {
+          btnAll.disabled = false;
+        }
+      };
+    }
+
+    updCard.querySelectorAll(".btn-upd-one").forEach((b) => {
+      b.onclick = async () => {
+        const mid = b.getAttribute("data-mod");
+        b.disabled = true;
+        b.textContent = "升级中…";
+        try {
+          const r = await apiPost("/api/update/apply", { modules: [mid] });
+          showToast(r?.message || (r?.ok ? `${mid} 升级完成` : `${mid} 升级失败`), 5000);
+          await loadEnginesStage();
+          if (r?.ok) {
+              await Promise.allSettled([loadDesktopState(), loadDomainsOverview()]);
+              if (r.needs_restart) setTimeout(() => window.location.reload(), 1200);
+            }
+        } finally {
+          b.disabled = false;
+        }
+      };
+    });
+
+    const downPanel = updCard.querySelector("#upd-downgrade-panel");
+    const downSel = updCard.querySelector("#upd-down-ref");
+    const downTitle = updCard.querySelector("#upd-down-title");
+    let activeDownMod = "";
+    updCard.querySelector("#btn-down-cancel").onclick = () => {
+      downPanel.style.display = "none";
+      activeDownMod = "";
+    };
+    updCard.querySelectorAll(".btn-down-one").forEach((b) => {
+      b.onclick = async () => {
+        activeDownMod = b.getAttribute("data-mod") || "";
+        downTitle.textContent = `⬇️ 手工降级模块：${activeDownMod}`;
+        downSel.innerHTML = `<option value="">加载远端历史提交中…</option>`;
+        downPanel.style.display = "block";
+        const revRes = await apiGet(`/api/update/revisions?module=${encodeURIComponent(activeDownMod)}&limit=20`);
+        const list = (revRes && revRes.ok && Array.isArray(revRes.revisions) && revRes.revisions.length) ? revRes.revisions : uRevs;
+        if (!list.length) {
+          downSel.innerHTML = `<option value="">暂无可用历史版本（请先点击「立即检测新版」）</option>`;
+        } else {
+          downSel.innerHTML = list.map((rv) => `<option value="${escapeHtml(rv.commit)}">${escapeHtml(rv.short)} · ${escapeHtml((rv.date || "").slice(0, 10))}${rv.refs ? ` [${escapeHtml(rv.refs)}]` : ""} · ${escapeHtml((rv.subject || "").slice(0, 48))}</option>`).join("");
+        }
+      };
+    });
+    updCard.querySelector("#btn-down-confirm").onclick = async () => {
+      const ref = downSel.value;
+      if (!activeDownMod || !ref) {
+        showToast("请先选择目标历史版本", 3000);
+        return;
+      }
+      const btn = updCard.querySelector("#btn-down-confirm");
+      btn.disabled = true;
+      btn.textContent = "降级中…";
+      try {
+        const r = await apiPost("/api/update/downgrade", { modules: [activeDownMod], ref });
+        showToast(r?.message || (r?.ok ? `${activeDownMod} 已降级` : "降级失败"), 5500);
+        downPanel.style.display = "none";
+        await loadEnginesStage();
+        if (r?.ok) {
+              await Promise.allSettled([loadDesktopState(), loadDomainsOverview()]);
+              if (r.needs_restart) setTimeout(() => window.location.reload(), 1200);
+            }
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "确认降级到此版本";
+      }
+    };
+
+    updCard.querySelectorAll(".btn-rb-one").forEach((b) => {
+      b.onclick = async () => {
+        const bid = b.getAttribute("data-bkp");
+        b.disabled = true;
+        b.textContent = "回滚中…";
+        try {
+          const r = await apiPost("/api/update/rollback", { backup_id: bid });
+          showToast(r?.message || (r?.ok ? `已回滚至 ${bid}` : "回滚失败"), 5500);
+          await loadEnginesStage();
+          if (r?.ok) {
+              await Promise.allSettled([loadDesktopState(), loadDomainsOverview()]);
+              if (r.needs_restart) setTimeout(() => window.location.reload(), 1200);
+            }
+        } finally {
+          b.disabled = false;
+        }
+      };
+    });
+
+    box.appendChild(updCard);
+  }
 }
 
 
