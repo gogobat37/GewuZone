@@ -147,6 +147,19 @@ class ApprovalConsoleServer(ThreadingHTTPServer):
             if (self.task_auto_mod is not None and self.harness is not None)
             else None
         )
+        self.update_mod = _load_sibling("gewu_web_update_svc", "update_service.py")
+        self.update_svc = (
+            self.update_mod.UpdateService(
+                self.ws_root,
+                self.runtime_root,
+                env=self.gw_env,
+                on_event=(self.event_hub.publish if self.event_hub is not None else None),
+                on_after_apply=(lambda _mods: self.refresh_domain_registry()),
+                enable_scheduler=bool(self.desktop_ui and bind_and_activate),
+            )
+            if self.update_mod is not None
+            else None
+        )
         # Auto-start embedded LAN Peer HTTP server (:18766) only when gewud is not already hosting it
         if self.desktop_ui and bind_and_activate and self.peer_mgr is not None and not (ext_gewud and int(ext_gewud.get("peer_port") or 0) > 0):
             if str(self.gw_env.get("GEWU_DISABLE_PEER_SERVER") or "").strip().lower() not in ("1", "true", "yes"):
@@ -171,6 +184,11 @@ class ApprovalConsoleServer(ThreadingHTTPServer):
             self.RequestHandlerClass = _ApprovalHandler
 
     def server_close(self) -> None:
+        if getattr(self, "update_svc", None) is not None:
+            try:
+                self.update_svc.stop_scheduler()
+            except Exception:  # noqa: BLE001
+                pass
         if getattr(self, "_owns_web_service_state", False):
             self._owns_web_service_state = False
             if getattr(self, "svc_mgr_mod", None) is not None and hasattr(self.svc_mgr_mod, "unregister_web_service_state"):
@@ -1144,6 +1162,30 @@ class _ApprovalHandler(_VOL_MOD.WebVolumesAndTasksMixin, _POST_MOD.WebPostRoutes
             self.send_header("Content-Length", str(len(zbytes)))
             self.end_headers()
             self.wfile.write(zbytes)
+            return
+
+        if parsed.path == "/api/update/status":
+            if self.server.update_svc is None:
+                self._send_json(503, {"ok": False, "error_code": "E_UPDATE_SERVICE_UNAVAILABLE", "message": "升级服务未加载"})
+                return
+            self._send_json(200, self.server.update_svc.get_status())
+            return
+
+        if parsed.path == "/api/update/revisions":
+            if self.server.update_svc is None:
+                self._send_json(503, {"ok": False, "error_code": "E_UPDATE_SERVICE_UNAVAILABLE", "message": "升级服务未加载"})
+                return
+            qs = parse_qs(parsed.query)
+            mod_q = str((qs.get("module") or [""])[0]).strip()
+            try:
+                lim_q = int((qs.get("limit") or ["20"])[0])
+            except ValueError:
+                lim_q = 20
+            try:
+                res = self.server.update_svc.list_revisions(limit=lim_q, module_id=mod_q)
+                self._send_json(200, res)
+            except Exception as exc:  # noqa: BLE001
+                self._send_json(400, {"ok": False, "error_code": "E_UPDATE_REVISIONS_FAILED", "message": str(exc)[:300]})
             return
 
         if parsed.path == "/api/pending":

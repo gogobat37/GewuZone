@@ -2309,6 +2309,17 @@ function connectSSE() {
         if (state.activeNav === "deliverables") loadVolumeBrowser({ silent: true });
         if ((state.domSubView === "detail" || state.domSubView === "task") && state.selectedDomainId) await loadDomainDetail(state.selectedDomainId);
       }
+      if (msg.type && msg.type.startsWith("update.")) {
+        if (msg.type === "update.available") {
+          const cnt = Number(msg.data?.updates_available || 0);
+          if (cnt > 0) showToast(`🔄 监测到 ${cnt} 个模块有新版本，可前往「⚙ 设置与引擎」查看并决定是否升级`, 6500);
+        } else if (msg.type === "update.applied" || msg.type === "update.rolled_back") {
+          showToast(msg.data?.message || "模块版本已更新", 5000);
+          await Promise.allSettled([loadDesktopState(), loadDomainsOverview()]);
+        } else if (msg.type === "update.failed") {
+          showToast(msg.data?.rolled_back ? `⚠️ 模块升级失败并已自动回滚：${msg.data?.error || ""}` : `⚠️ 模块升级失败：${msg.data?.error || ""}`, 6500);
+        }
+      }
       if (msg.type && msg.type.startsWith("peer.")) {
         if (msg.type === "peer.friend_request") {
           showToast(`收到来自 ${msg.data?.alias || msg.data?.node_id || "局域网节点"} 的好友申请`, 5000);

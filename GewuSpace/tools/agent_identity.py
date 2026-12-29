@@ -2226,6 +2226,9 @@ def _inspect_space_tool_dispatch_inner(ws_root: Path, env: Mapping[str, str], to
         elif sub == "service":
             svc_act = next((str(t).strip().lower() for t in cleaned_args[1:] if not str(t).startswith("-")), "status")
             is_mut = svc_act not in ("", "status", "logs", "help")
+        elif sub == "update":
+            upd_act = next((str(t).strip().lower() for t in cleaned_args[1:] if not str(t).startswith("-")), "status")
+            is_mut = upd_act not in ("", "status", "revisions", "help") and not (upd_act == "check" and "--auto" not in cleaned_args[1:])
         elif sub == "copilot-run":
             is_mut = not any(str(t) in ("--list-engines", "--list-models") for t in cleaned_args[1:])
         else:

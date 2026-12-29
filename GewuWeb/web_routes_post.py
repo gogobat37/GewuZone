@@ -73,6 +73,10 @@ _PRIVILEGED_ADMIN_PATHS = frozenset({
     "/api/tasks/automation",
     "/api/deliverables/signoff",
     "/api/workspace/preferences",
+    "/api/update/config",
+    "/api/update/apply",
+    "/api/update/downgrade",
+    "/api/update/rollback",
 })
 
 # Routes that forward adm_tok downstream into the CLI gateway (which verifies & consumes --once itself)
@@ -80,6 +84,10 @@ _CLI_DELEGATED_ADMIN_PATHS = frozenset({
     "/api/domains/create",
     "/api/deliverables/signoff",
     "/api/workspace/preferences",
+    "/api/update/config",
+    "/api/update/apply",
+    "/api/update/downgrade",
+    "/api/update/rollback",
 })
 
 
@@ -2345,6 +2353,70 @@ class WebPostRoutesMixin:
                 self.server.event_hub.publish("workbench.file_changed", {"rel_path": rel_p, "source": "g01c_web"})
                 self.server.event_hub.publish("domains.updated", {"action": "g01c_web", "domain_id": dom_id, "scope": eff_sc, "renamed_from": str(mf_web.get("renamed_from") or "")})
             self._send_json(200, {"ok": True, "scope": eff_sc, "renamed_from": str(mf_web.get("renamed_from") or ""), "rel_path": rel_p, "filename": fname, "title": page_title, "bytes": len(md_doc.encode("utf-8")), "manifest": mf_web})
+            return
+
+        if parsed.path == "/api/update/config":
+            if self.server.update_svc is None:
+                self._send_json(503, {"ok": False, "error_code": "E_UPDATE_SERVICE_UNAVAILABLE", "message": "升级服务未加载"})
+                return
+            try:
+                res = self.server.update_svc.update_config(body if isinstance(body, Mapping) else {})
+                self._send_json(200, res)
+            except ValueError as exc:
+                self._send_json(400, {"ok": False, "error_code": "E_INVALID_UPDATE_CONFIG", "message": str(exc)})
+            return
+
+        if parsed.path == "/api/update/check":
+            if self.server.update_svc is None:
+                self._send_json(503, {"ok": False, "error_code": "E_UPDATE_SERVICE_UNAVAILABLE", "message": "升级服务未加载"})
+                return
+            res = self.server.update_svc.check_updates(
+                trigger="manual",
+                allow_auto_apply=bool(body.get("allow_auto_apply")),
+            )
+            self._send_json(200 if res.get("ok") else 400, res)
+            return
+
+        if parsed.path in ("/api/update/apply", "/api/update/downgrade"):
+            if self.server.update_svc is None:
+                self._send_json(503, {"ok": False, "error_code": "E_UPDATE_SERVICE_UNAVAILABLE", "message": "升级服务未加载"})
+                return
+            is_down = parsed.path == "/api/update/downgrade"
+            raw_mods = body.get("modules")
+            if raw_mods == "all" or raw_mods == ["all"]:
+                st_now = self.server.update_svc.get_status().get("state") or {}
+                mods = [m["module_id"] for m in (st_now.get("modules") or []) if m.get("has_update")]
+            elif isinstance(raw_mods, list):
+                mods = [str(x).strip() for x in raw_mods if str(x).strip()]
+            elif body.get("module_id"):
+                mods = [str(body.get("module_id")).strip()]
+            else:
+                mods = []
+            ref = str(body.get("ref") or "").strip()
+            if is_down and not ref:
+                self._send_json(400, {"ok": False, "error_code": "E_MISSING_REF", "message": "手工降级必须指定目标历史 commit 或 tag"})
+                return
+            try:
+                res = self.server.update_svc.apply_modules(
+                    mods,
+                    target_ref=ref,
+                    action=("downgrade" if is_down else "upgrade"),
+                )
+                self._send_json(200 if res.get("ok") else 400, res)
+            except ValueError as exc:
+                self._send_json(400, {"ok": False, "error_code": "E_INVALID_UPDATE_REQUEST", "message": str(exc)})
+            return
+
+        if parsed.path == "/api/update/rollback":
+            if self.server.update_svc is None:
+                self._send_json(503, {"ok": False, "error_code": "E_UPDATE_SERVICE_UNAVAILABLE", "message": "升级服务未加载"})
+                return
+            bid = str(body.get("backup_id") or "").strip()
+            try:
+                res = self.server.update_svc.rollback(bid)
+                self._send_json(200 if res.get("ok") else 400, res)
+            except (ValueError, RuntimeError) as exc:
+                self._send_json(400, {"ok": False, "error_code": "E_ROLLBACK_FAILED", "message": str(exc)})
             return
 
         self._send_json(404, {"ok": False, "error_code": "E_NOT_FOUND", "message": "未知接口"})

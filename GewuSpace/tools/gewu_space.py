@@ -2138,10 +2138,11 @@ def dispatch_space_cli(
                     "./gewu.command space gc [--spill-ttl-hours <hours>]",
                     "./gewu.command space copilot-run [--engine <engine>] [--model <model>] [--thinking <level>] [--domain <Domain>] [--scope <Scope>] [--permission plan|normal|auto] [--title <标题>] [--session-id <sid>] [--parent-session <sid>] [--async] --prompt <内容|-> | --list-engines | --list-models [--engine <engine>]",
                     "./gewu.command space service [status | start [--port <N>] [--no-peer] | stop | restart | logs [--lines <N>]]",
+                    "./gewu.command space update [status | config [--url <url>] [--branch <br>] [--check-mode manual|scheduled] [--interval <min>] [--apply-mode ask|auto] | check [--auto] | revisions [--module <id>] | apply --modules <m1,m2|all> | downgrade --module <id> --ref <ref> | rollback --backup-id <id>]",
                     "./gewu.command space governance [--identity-mode enforce|remind|auto] [--require-badge on|off] [--acl-mode off|isolate|strict] [--human-control-level delegated|human_only|inherit [--domain <域>]] [--require-sealed on|off] [--max-cards <N>] [--max-lines <N>] [--max-egress-bytes <N>] [--tier3-roles <main,reviewer,worker|all|off>] [--by User]",
                 ],
             }
-        if sub in ("status", "doctor", "check-volumes", "verify-bundle", "init", "sync-catalog", "gc", "service", "copilot-run", "manifest-sync"):
+        if sub in ("status", "doctor", "check-volumes", "verify-bundle", "init", "sync-catalog", "gc", "service", "copilot-run", "manifest-sync", "update"):
             id_mod = _load_mod("gewu_space_identity", "agent_identity.py")
             if hasattr(id_mod, "inspect_space_tool_dispatch"):
                 dec = id_mod.inspect_space_tool_dispatch(ws_root, eff_env, "space", [sub, *rest])
@@ -2243,7 +2244,18 @@ def dispatch_space_cli(
             sp_svc.loader.exec_module(svc_mod)
             rc_sv, pl_sv = svc_mod.dispatch_service_cli(ws_root, rest, eff_env)
             return rc_sv, _CM.redact_host_paths(pl_sv, ws_root=ws_root)
-        raise RuntimeError(f"E_UNKNOWN_SPACE_OP: 未知的 space 子命令 '{sub}'（可选：status | service | copilot-run | init | sync-catalog | doctor | verify-bundle | check-volumes | manifest-sync | gc | governance | seal-domain | unlock-domain）")
+        if sub == "update":
+            upd_p = ws_root / "GewuSpace/services/update_service.py"
+            if not upd_p.is_file() or upd_p.is_symlink():
+                raise RuntimeError("E_UPDATE_SERVICE_MISSING: 缺少 GewuSpace/services/update_service.py 升级服务模块")
+            sp_upd = importlib.util.spec_from_file_location("gewu_space_upd_svc", str(upd_p))
+            if sp_upd is None or sp_upd.loader is None:
+                raise RuntimeError("E_UPDATE_SERVICE_LOAD_FAILED: 无法加载升级服务模块")
+            upd_mod = importlib.util.module_from_spec(sp_upd)
+            sp_upd.loader.exec_module(upd_mod)
+            rc_up, pl_up = upd_mod.dispatch_update_cli(ws_root, rest, eff_env)
+            return rc_up, _CM.redact_host_paths(pl_up, ws_root=ws_root)
+        raise RuntimeError(f"E_UNKNOWN_SPACE_OP: 未知的 space 子命令 '{sub}'（可选：status | service | update | copilot-run | init | sync-catalog | doctor | verify-bundle | check-volumes | manifest-sync | gc | governance | seal-domain | unlock-domain）")
     except (RuntimeError, ValueError, OSError, subprocess.SubprocessError, zipfile.BadZipFile, json.JSONDecodeError) as exc:
         ec = getattr(exc, "code", "")
         msg = str(exc)
