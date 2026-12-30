@@ -529,12 +529,14 @@ def ensure_local_volume_git(
             [sys.executable, "-I", "-X", "utf8", "-B", str(vgit_script), "init", "--volume-dir", str(dvol)],
             cwd=str(ws_root),
             env=env,
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
             encoding="utf-8",
             errors="replace",
             timeout=30,
             check=False,
+            **({"creationflags": 0x08000000} if os.name == "nt" else {}),
         )
         summary[did] = "initialized" if pr.returncode == 0 else f"skip:{pr.returncode}"
     return summary
@@ -565,13 +567,17 @@ def run_volume_git_snapshot(
     if not (dvol / ".git").is_dir():
         subprocess.run(
             [sys.executable, "-I", "-X", "utf8", "-B", str(vgit), "init", "--volume-dir", str(dvol)],
-            cwd=str(ws_root), env=env, capture_output=True, text=True, timeout=30, check=False,
+            cwd=str(ws_root), env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30, check=False,
+            **({"creationflags": 0x08000000} if os.name == "nt" else {}),
         )
     ts_tag = f"{tag_prefix}-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}-{secrets.token_hex(2)}"
     cmd = [sys.executable, "-I", "-X", "utf8", "-B", str(vgit), "commit", "--volume-dir", str(dvol), "--message", message, "--tag", ts_tag]
     if scope:
         cmd.extend(["--scope", scope])
-    pr = subprocess.run(cmd, cwd=str(ws_root), env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=45, check=False)
+    pr = subprocess.run(
+        cmd, cwd=str(ws_root), env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=45, check=False,
+        **({"creationflags": 0x08000000} if os.name == "nt" else {}),
+    )
     raw = (pr.stdout or pr.stderr or "").strip()
     try:
         obj = json.loads(raw[raw.index("{") :]) if "{" in raw else {"ok": pr.returncode == 0, "raw": raw[:400]}
@@ -587,7 +593,8 @@ def _git_vol(dvol: Path, *args: str, base_env: Optional[Mapping[str, str]] = Non
     env["GIT_OPTIONAL_LOCKS"] = "0"
     return subprocess.run(
         ["git", "-c", "core.quotepath=false", "-c", f"core.hooksPath={os.devnull}", "-c", "user.name=Gewu", "-c", "user.email=gewu@local", *args],
-        cwd=str(dvol), env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=45, check=False,
+        cwd=str(dvol), env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=45, check=False,
+        **({"creationflags": 0x08000000} if os.name == "nt" else {}),
     )
 
 

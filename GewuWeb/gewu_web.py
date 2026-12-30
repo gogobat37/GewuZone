@@ -1428,6 +1428,26 @@ def dispatch_web_cli(ws_root: Path, argv: Sequence[str], env: Optional[Mapping[s
     if exit_on_stdin_eof:
         def _stdin_watchdog() -> None:
             try:
+                if os.name == "nt":
+                    # On Windows, blocking ReadFile() on synchronous anonymous stdin pipe deadlocks
+                    # CreateProcess/DuplicateHandle in worker threads. Use non-blocking PeekNamedPipe.
+                    import ctypes
+                    import msvcrt
+
+                    k32 = ctypes.windll.kernel32
+                    h_in = msvcrt.get_osfhandle(sys.stdin.fileno())
+                    avail = ctypes.c_uint32(0)
+                    # FILE_TYPE_PIPE == 3
+                    if k32.GetFileType(ctypes.c_void_p(h_in)) == 3:
+                        while not stop_evt.wait(0.25):
+                            ok_p = k32.PeekNamedPipe(
+                                ctypes.c_void_p(h_in), None, 0, None, ctypes.byref(avail), None
+                            )
+                            if not ok_p:
+                                break
+                        if not stop_evt.is_set():
+                            srv.shutdown()
+                        return
                 while not stop_evt.is_set():
                     chunk = sys.stdin.buffer.read(1)
                     if not chunk:

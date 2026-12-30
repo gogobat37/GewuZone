@@ -150,16 +150,22 @@ def _run_gw_json(ws_root: Path, env: Mapping[str, str], args: List[str], *, admi
     call_env = dict(env)
     if admin_token.strip():
         call_env["GEWU_ADMIN_TOKEN"] = admin_token.strip()
+    run_kw: Dict[str, Any] = {
+        "cwd": str(ws_root),
+        "env": call_env,
+        "stdin": subprocess.DEVNULL,
+        "capture_output": True,
+        "text": True,
+        "encoding": "utf-8",
+        "errors": "replace",
+        "check": False,
+        "timeout": 60,
+    }
+    if os.name == "nt":
+        run_kw["creationflags"] = 0x08000000  # CREATE_NO_WINDOW
     proc = subprocess.run(
         [_runtime_python(ws_root), "-I", "-X", "utf8", "-B", str(ws_root / "gewu"), *args],
-        cwd=str(ws_root),
-        env=call_env,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        check=False,
-        timeout=60,
+        **run_kw,
     )
     raw = (proc.stdout or proc.stderr or "").strip()
     try:
