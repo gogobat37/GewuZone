@@ -1,6 +1,6 @@
-# GewuSpace & GewuForge · 格物统一空间与微内核造域工作区
+# Gewu Zone（格物域）· 统一工作空间与微内核造域底座
 
-本工作区采用**单一同构 `GewuSpace` 薄控制面架构**（不区分域空间与数据空间，空间层自身不装载业务微内核）：由 `GewuSpace/` 统一收口空间身份总纲（`SPACE.md`）、单调治理基线（`policies/governance.yaml`）、程序包注册表（`packages/`）、零实例名逻辑数据卷目录（`catalog/`）以及 Windows / Linux / macOS 跨平台宿主适配与空间运维工具（`tools/`），配合根部开放共享无状态技能包 `packs/`，共同承载 `GewuForge`、`GewuTicket`、`GewuProduct`、`GewuResearch` 等在线微内核业务域。
+本工作空间（`Workspace`）为**格物域**（`Gewu Zone / gewuz.com`）的本地运行与工程实现载体，采用**单一同构 `GewuSpace` 薄控制面架构**（不区分域空间与数据空间，空间层自身不装载业务微内核）：由 `GewuSpace/` 统一收口空间身份总纲（`SPACE.md`）、单调治理基线（`policies/governance.yaml`）、程序包注册表（`packages/`）、零实例名逻辑数据卷目录（`catalog/`）以及 Windows / Linux / macOS 跨平台宿主适配与空间运维工具（`tools/`），配合根部开放共享无状态技能包 `packs/`（通用算子 `Operator`），共同承载 `GewuForge`、`GewuTicket`、`GewuProduct`、`GewuResearch`、`GewuAudit` 等在线工作舱（底层工程称受管业务域）。对外标准名词与底层工程映射见 [白皮书-09 第 2 章](docs/格物白皮书-09-格物App桌面与多模式协同工作台.md)。
 
 系统按职责清晰分为四层：
 
@@ -13,7 +13,7 @@
 
 ## 快速开始
 
-首次克隆或解压工作区后，按 [安装手册](INSTALL.md) 初始化本地隔离运行环境，随后在工作区根目录执行（Windows 将 `./gewu.command` 替换为 `.\gewu.cmd`）：
+首次克隆或解压工作空间后，按 [安装手册](INSTALL.md) 初始化本地隔离运行环境，随后在工作空间根目录执行（Windows 将 `./gewu.command` 替换为 `.\gewu.cmd`）：
 
 ```sh
 # 1. 空间跨平台环境体检、健康诊断与在线域查询
@@ -109,5 +109,5 @@ flowchart LR
 
 | 仓库 / 区域 | 跟踪内容 | 版本与忽略规则 |
 | :--- | :--- | :--- |
-| 工作区根代码仓 | `GewuSpace/`（含 `SPACE.md`、`policies/`、`packages/registry.json`、`catalog/`、`tools/`）、`packs/`、在线业务域程序目录、根网关与说明文档 | `.gitignore` 排除 `/volumes/`、`/.agents/`、`/.local/`、`/.runtime/`、`GewuSpace/packages/.pkg.lock`、`GewuSpace/packages/disabled/*` 与 `.zip` 缓存；受管文件修改走 `SYS` 工单并按显式路径提交。 |
+| 工作空间根代码仓 | `GewuSpace/`（含 `SPACE.md`、`policies/`、`packages/registry.json`、`catalog/`、`tools/`）、`packs/`、在线业务域程序目录、根网关与说明文档 | `.gitignore` 排除 `/volumes/`、`/.agents/`、`/.local/`、`/.runtime/`、`GewuSpace/packages/.pkg.lock`、`GewuSpace/packages/disabled/*` 与 `.zip` 缓存；受管文件修改走 `SYS` 工单并按显式路径提交。 |
 | 数据卷目录（`./volumes/` 或外部数据目录） | `<Domain>-data/<Scope>/` 下的正式 `.md` 卡片、裁决记录与 `90-system/assets/<16位哈希>.<ext>` 过筛轻量配图 | 由各域 `tools/volume_git.py` 一域一仓使用临时索引独立提交；`00-dropzone/` 原始大文件、`90-system/tmp/` 工作台草稿、`90-system/logs/devlog.jsonl` 操作流水及导出包均排除在 Git 之外。 |

@@ -11,16 +11,44 @@ import { mount as mountCopilotChat } from "/webos/modules/copilot-chat.js";
 
 const CSRF = document.body.dataset.csrf || "";
 
+const _WP_PIN_KEY = "gewu:workpods:pinned";
+const _WP_HIDE_KEY = "gewu:workpods:hidden";
+const _WP_VM_KEY = "gewu:workpods:view-mode";
+
+function _loadWorkPodPrefs() {
+  let pinned = [];
+  let hidden = [];
+  let vm = "expanded";
+  try {
+    const rawP = JSON.parse(localStorage.getItem(_WP_PIN_KEY) || "[]");
+    if (Array.isArray(rawP)) pinned = rawP.map((x) => String(x || "").trim()).filter(Boolean);
+  } catch (_) {}
+  try {
+    const rawH = JSON.parse(localStorage.getItem(_WP_HIDE_KEY) || "[]");
+    if (Array.isArray(rawH)) hidden = rawH.map((x) => String(x || "").trim()).filter(Boolean);
+  } catch (_) {}
+  try {
+    const rawV = String(localStorage.getItem(_WP_VM_KEY) || "").trim();
+    if (["grid", "compact", "expanded", "all"].includes(rawV)) vm = rawV;
+  } catch (_) {}
+  return { pinned, hidden: new Set(hidden), vm };
+}
+
+const _initWpPrefs = _loadWorkPodPrefs();
+
 const state = {
   // Primary Navigation ('domains' | 'peer' | 'skills')
   activeNav: "domains",
   // Inside 'domains': 'overview' | 'detail' | 'task' | 'deliverable' | 'create_draft'
   domSubView: "overview",
-  domViewMode: "expanded", // 'expanded' | 'compact' | 'grid'
+  domViewMode: _initWpPrefs.vm, // 'expanded' | 'compact' | 'grid' | 'all'
+  domPinnedIds: _initWpPrefs.pinned,
+  domHiddenIds: _initWpPrefs.hidden,
   domFilter: "all",        // 'all' | 'pending'
   domSearch: "",
   domTab: "tasks",         // 'tasks' | 'playbook' | 'share'
   domDrawerMode: "",       // '' | 'import' | 'clone' | 'share' | 'new-task'
+  tasksSelectedKeys: new Set(),
 
   // Live Domain & Task Data
   domains: [],
@@ -1253,23 +1281,23 @@ function renderChrome() {
 
   if (state.activeNav === "domains") {
     if (state.domSubView === "overview") {
-      addCrumb("🏛️ 业务域", null);
+      addCrumb("🏛️ 工作舱", null);
     } else if (state.domSubView === "create_draft") {
-      addCrumb("🏛️ 业务域", () => goDomainsHome());
+      addCrumb("🏛️ 工作舱", () => goDomainsHome());
       addCrumb(state.createDraftStage === 2 ? "📝 新建域 · 门禁示意草稿" : "✨ 新建业务域", null);
     } else if (state.domSubView === "detail") {
       const dm = state.domDetail?.domain || state.domOverview.find((x) => x.domain_id === state.selectedDomainId);
-      addCrumb("🏛️ 业务域", () => goDomainsHome());
+      addCrumb("🏛️ 工作舱", () => goDomainsHome());
       addCrumb(`${domainIcon(dm)} ${dm?.title || state.selectedDomainId}`, null);
     } else if (state.domSubView === "task") {
       const dm = state.domDetail?.domain || state.domOverview.find((x) => x.domain_id === state.selectedDomainId);
-      addCrumb("🏛️ 业务域", () => goDomainsHome());
+      addCrumb("🏛️ 工作舱", () => goDomainsHome());
       addCrumb(`${domainIcon(dm)} ${dm?.title || state.selectedDomainId}`, () => openDomainDetail(state.selectedDomainId));
       addCrumb(`📋 ${state.activeTaskTitle || state.activeTaskScope}`, null);
     } else if (state.domSubView === "deliverable") {
       const dm = state.domDetail?.domain || state.domOverview.find((x) => x.domain_id === state.selectedDomainId);
       const fname = (state.activeFile || "").split("/").pop() || "交付物";
-      addCrumb("🏛️ 业务域", () => goDomainsHome());
+      addCrumb("🏛️ 工作舱", () => goDomainsHome());
       addCrumb(`${domainIcon(dm)} ${dm?.title || state.selectedDomainId}`, () => openDomainDetail(state.selectedDomainId));
       addCrumb(`📋 ${state.activeTaskTitle || state.activeTaskScope}`, () => returnToTaskFromDeliverable());
       addCrumb(`📄 ${fname}`, null);
@@ -1344,7 +1372,7 @@ function getAutoContextDescriptor() {
       pin: state.volSelectedPath ? `▤ ${state.volSelectedPath}` : "▤ 交付物数据卷",
       isDom: false,
       chips: [
-        { label: "🏛️ 回业务域", action: "prefill", prompt: "请帮我检查当前数据卷中有哪些待整理或待审批的交付物。" },
+        { label: "🏛️ 回工作舱", action: "prefill", prompt: "请帮我检查当前数据卷中有哪些待整理或待审批的交付物。" },
       ],
     };
   }
@@ -1447,7 +1475,7 @@ function getAutoContextDescriptor() {
     };
   }
   return {
-    pin: "🏛️ 业务域",
+    pin: "🏛️ 工作舱",
     isDom: false,
     chips: [
       { label: "✨ 新建域", action: "create_domain" },
@@ -1598,24 +1626,102 @@ function renderDomainRingHtml(d) {
   `;
 }
 
-// ================= View 1: Stitch-Style Domains Overview (Expanded/Compact/Grid + Inline Live Tasks) =================
+// ================= View 1: Stitch-Style Domains Overview (Expanded/Compact/Grid/All + Pin + Visibility) =================
+
+function _saveWorkPodPinned() {
+  try { localStorage.setItem(_WP_PIN_KEY, JSON.stringify(state.domPinnedIds || [])); } catch (_) {}
+}
+
+function _saveWorkPodHidden() {
+  try { localStorage.setItem(_WP_HIDE_KEY, JSON.stringify([...(state.domHiddenIds || [])])); } catch (_) {}
+}
+
+function _saveWorkPodViewMode(vm) {
+  try { localStorage.setItem(_WP_VM_KEY, vm); } catch (_) {}
+}
+
+function isWorkPodPinned(domainId) {
+  return (state.domPinnedIds || []).includes(domainId);
+}
+
+function isWorkPodVisibleInPrimary(domainId) {
+  return !(state.domHiddenIds && state.domHiddenIds.has(domainId));
+}
+
+function toggleWorkPodPin(domainId, label = "") {
+  if (!domainId) return;
+  const list = Array.isArray(state.domPinnedIds) ? [...state.domPinnedIds] : [];
+  const idx = list.indexOf(domainId);
+  const nowPinned = idx === -1;
+  if (nowPinned) list.unshift(domainId);
+  else list.splice(idx, 1);
+  state.domPinnedIds = list;
+  _saveWorkPodPinned();
+  showToast(nowPinned ? `已置顶工作舱「${label || domainId}」` : `已取消置顶「${label || domainId}」`, 1800);
+  renderDomainsSpace();
+}
+
+function setWorkPodVisible(domainId, visible) {
+  if (!domainId) return;
+  if (!(state.domHiddenIds instanceof Set)) state.domHiddenIds = new Set();
+  if (visible) state.domHiddenIds.delete(domainId);
+  else state.domHiddenIds.add(domainId);
+  _saveWorkPodHidden();
+  renderDomainsSpace();
+}
+
+function setAllWorkPodsVisible(visible) {
+  if (!(state.domHiddenIds instanceof Set)) state.domHiddenIds = new Set();
+  if (visible) {
+    state.domHiddenIds.clear();
+  } else {
+    state.domHiddenIds = new Set((state.domOverview || []).map((d) => d.domain_id).filter(Boolean));
+  }
+  _saveWorkPodHidden();
+  showToast(visible ? "已勾选全部工作舱在前三视图展示" : "已取消全部勾选（可在「全部」随时恢复）", 2000);
+  renderDomainsSpace();
+}
+
+function sortWorkPodsByPin(list) {
+  const pinned = state.domPinnedIds || [];
+  if (!pinned.length) return [...list];
+  const rank = new Map(pinned.map((id, i) => [id, i]));
+  return [...list].sort((a, b) => {
+    const ra = rank.has(a.domain_id) ? rank.get(a.domain_id) : Number.MAX_SAFE_INTEGER;
+    const rb = rank.has(b.domain_id) ? rank.get(b.domain_id) : Number.MAX_SAFE_INTEGER;
+    if (ra !== rb) return ra - rb;
+    return 0;
+  });
+}
+
+function _buildWorkPodPinBtnHtml(domainId, compact = false) {
+  const pinned = isWorkPodPinned(domainId);
+  const title = pinned ? "取消置顶" : "置顶此工作舱";
+  const label = compact ? (pinned ? "📌 已置顶" : "📌") : (pinned ? "取消置顶" : "📌 置顶");
+  return `<button type="button" class="dom-pin-btn${pinned ? " active" : ""}${compact && !pinned ? " is-icon" : ""}" data-pin-dom="${escapeHtml(domainId)}" title="${title}" aria-pressed="${pinned ? "true" : "false"}">${label}</button>`;
+}
 
 function renderDomainsOverview(container) {
   container.innerHTML = "";
   const inner = document.createElement("div");
   inner.className = "stage-inner";
 
-  const pendingTotal = state.domOverview.reduce((acc, d) => acc + (d.pending_signoff_count || 0), 0);
+  const vm = ["grid", "compact", "expanded", "all"].includes(state.domViewMode) ? state.domViewMode : "expanded";
+  const isAllView = vm === "all";
+  const allDoms = state.domOverview || [];
+  const visibleDoms = allDoms.filter((d) => isWorkPodVisibleInPrimary(d.domain_id));
+  const poolForCounts = isAllView ? allDoms : visibleDoms;
+  const pendingTotal = poolForCounts.reduce((acc, d) => acc + (d.pending_signoff_count || 0), 0);
 
   // Stitch-Style Clean 2-Tier Header: Row 1 = Hero Title + Search + Import + Primary CTA; Row 2 = Filter + View Switcher
   const hdr = document.createElement("div");
   hdr.className = "overview-hero-row";
   hdr.innerHTML = `
-    <h1 class="hero-h1">业务域</h1>
+    <h1 class="hero-h1">工作舱<span class="hero-en-sub">WorkPods</span></h1>
     <div class="overview-hero-actions">
       <div class="search-pill-wrap">
         <span class="search-pill-ico" aria-hidden="true">⌕</span>
-        <input id="ov-search" class="search-pill-input" type="text" placeholder="搜索业务域、任务或标签…" value="${escapeHtml(state.domSearch)}" />
+        <input id="ov-search" class="search-pill-input" type="text" placeholder="搜索工作舱、任务或标签…" value="${escapeHtml(state.domSearch)}" />
       </div>
       <button id="ov-btn-import" class="btn btn-sm">⬆️ 导入</button>
       <button id="ov-btn-create" class="btn btn-primary">＋ 新建域</button>
@@ -1627,13 +1733,14 @@ function renderDomainsOverview(container) {
   subbar.className = "overview-subbar";
   subbar.innerHTML = `
     <div class="segmented">
-      <button class="seg-btn ${state.domFilter === "all" ? "active" : ""}" data-flt="all">全部 (${state.domOverview.length})</button>
+      <button class="seg-btn ${state.domFilter === "all" ? "active" : ""}" data-flt="all">${isAllView ? "全部" : "已展示"} (${poolForCounts.length})</button>
       <button class="seg-btn ${state.domFilter === "pending" ? "active" : ""}" data-flt="pending">🔔 待拍板 (${pendingTotal})</button>
     </div>
-    <div class="segmented" title="切换视图密度">
-      <button class="seg-btn ${state.domViewMode === "grid" ? "active" : ""}" data-vm="grid">网格</button>
-      <button class="seg-btn ${state.domViewMode === "compact" ? "active" : ""}" data-vm="compact">紧凑</button>
-      <button class="seg-btn ${state.domViewMode === "expanded" ? "active" : ""}" data-vm="expanded">展开</button>
+    <div class="segmented" title="切换工作舱视图">
+      <button class="seg-btn ${vm === "grid" ? "active" : ""}" data-vm="grid">网格</button>
+      <button class="seg-btn ${vm === "compact" ? "active" : ""}" data-vm="compact">紧凑</button>
+      <button class="seg-btn ${vm === "expanded" ? "active" : ""}" data-vm="expanded">展开</button>
+      <button class="seg-btn ${vm === "all" ? "active" : ""}" data-vm="all">全部 (${allDoms.length})</button>
     </div>
   `;
   inner.appendChild(subbar);
@@ -1659,7 +1766,13 @@ function renderDomainsOverview(container) {
     if (nextIn) { nextIn.focus(); nextIn.setSelectionRange(pos, pos); }
   });
   subbar.querySelectorAll("[data-flt]").forEach((b) => { b.onclick = () => { state.domFilter = b.dataset.flt; renderDomainsOverview(container); }; });
-  subbar.querySelectorAll("[data-vm]").forEach((b) => { b.onclick = () => { state.domViewMode = b.dataset.vm; renderDomainsOverview(container); }; });
+  subbar.querySelectorAll("[data-vm]").forEach((b) => {
+    b.onclick = () => {
+      state.domViewMode = b.dataset.vm;
+      _saveWorkPodViewMode(state.domViewMode);
+      renderDomainsOverview(container);
+    };
+  });
 
   if (state.domDrawerMode === "import") {
     const dr = document.createElement("div");
@@ -1669,8 +1782,24 @@ function renderDomainsOverview(container) {
     inner.appendChild(dr);
   }
 
+  if (isAllView && allDoms.length > 0) {
+    const allBar = document.createElement("div");
+    allBar.className = "dom-all-toolbar";
+    allBar.innerHTML = `
+      <span class="muted-sm">勾选的工作舱将在「网格 / 紧凑 / 展开」视图中展示，未勾选仅在「全部」展示（已勾选 <strong>${visibleDoms.length}</strong> / ${allDoms.length}）</span>
+      <div class="btn-group" style="gap:6px;flex-shrink:0">
+        <button type="button" class="btn btn-xs" id="btn-wp-vis-all"${visibleDoms.length === allDoms.length ? " disabled" : ""}>全选展示</button>
+        <button type="button" class="btn btn-xs" id="btn-wp-vis-none"${visibleDoms.length === 0 ? " disabled" : ""}>全部取消</button>
+      </div>
+    `;
+    allBar.querySelector("#btn-wp-vis-all").onclick = () => setAllWorkPodsVisible(true);
+    allBar.querySelector("#btn-wp-vis-none").onclick = () => setAllWorkPodsVisible(false);
+    inner.appendChild(allBar);
+  }
+
   const q = state.domSearch.trim().toLowerCase();
-  const filtered = state.domOverview.filter((d) => {
+  const basePool = isAllView ? allDoms : visibleDoms;
+  const filtered = sortWorkPodsByPin(basePool.filter((d) => {
     const mTxt = !q
       || (d.title || "").toLowerCase().includes(q)
       || (d.domain_id || "").toLowerCase().includes(q)
@@ -1684,32 +1813,60 @@ function renderDomainsOverview(container) {
     if (!mTxt) return false;
     if (state.domFilter === "pending") return (d.pending_signoff_count || 0) > 0;
     return true;
-  });
+  }));
 
+  const isGridLayout = vm === "grid" || isAllView;
   const listWrap = document.createElement("div");
-  listWrap.className = state.domViewMode === "grid" ? "dom-cards-grid" : "dom-cards-stack";
+  listWrap.className = isGridLayout ? "dom-cards-grid" : "dom-cards-stack";
 
   if (!filtered.length) {
-    listWrap.innerHTML = `<div class="card" style="text-align:center;padding:36px 24px"><div class="card-meta" style="margin:0">没有匹配的业务域。点击右上角「＋ 新建域」即可用大白话创建专属工作流。</div></div>`;
+    if (!isAllView && allDoms.length > 0 && visibleDoms.length === 0 && !q && state.domFilter === "all") {
+      listWrap.className = "dom-cards-stack";
+      listWrap.innerHTML = `<div class="card" style="text-align:center;padding:36px 24px;display:flex;flex-direction:column;align-items:center;gap:12px">
+        <div class="card-meta" style="margin:0">当前未勾选要在前三视图展示的工作舱（共 ${allDoms.length} 个工作舱在「全部」中）。</div>
+        <button type="button" class="btn btn-sm btn-primary" id="btn-go-all-wp">前往「全部」勾选工作舱 →</button>
+      </div>`;
+      listWrap.querySelector("#btn-go-all-wp").onclick = () => {
+        state.domViewMode = "all";
+        _saveWorkPodViewMode("all");
+        renderDomainsOverview(container);
+      };
+    } else {
+      listWrap.className = "dom-cards-stack";
+      listWrap.innerHTML = `<div class="card" style="text-align:center;padding:36px 24px"><div class="card-meta" style="margin:0">没有匹配的工作舱。点击右上角「＋ 新建域」即可用大白话创建专属工作流。</div></div>`;
+    }
   } else {
     filtered.forEach((d) => {
+      const pinned = isWorkPodPinned(d.domain_id);
+      const visInMain = isWorkPodVisibleInPrimary(d.domain_id);
       const card = document.createElement("div");
-      card.className = "dom-ov-card" + (state.domViewMode === "grid" ? " is-grid" : "");
+      card.className = "dom-ov-card"
+        + (isGridLayout ? " is-grid" : "")
+        + (isAllView ? " is-all-mode" : "")
+        + (pinned ? " is-pinned" : "")
+        + (isAllView && !visInMain ? " is-hidden-in-main" : "");
       const pCnt = d.pending_signoff_count || 0;
       const tasks = d.tasks_preview || [];
       const doneCnt = tasks.filter((t) => !!t.all_gates_passed).length;
       const inProgCnt = Math.max(0, tasks.length - doneCnt - pCnt);
       const metaBadges = `${d.gate_count} 关${d.branch_count > 0 ? ` · ${d.branch_count} 支线` : ""}${d.loopback_count > 0 ? ` · ${d.loopback_count} 回跳` : ""}`;
 
-      if (state.domViewMode === "grid") {
+      if (isGridLayout) {
         card.style.cursor = "pointer";
+        const visChkHtml = isAllView
+          ? `<label class="dom-vis-check${visInMain ? " checked" : ""}" title="${visInMain ? "已勾选：在网格/紧凑/展开中展示（点击取消）" : "未勾选：仅在全部视图展示（点击勾选）"}"><input type="checkbox" data-vis-chk="1" ${visInMain ? "checked" : ""} /><span>${visInMain ? "前三展示" : "仅全部"}</span></label>`
+          : "";
         card.innerHTML = `
+          ${isAllView ? `<div class="dom-all-card-top">${visChkHtml}${_buildWorkPodPinBtnHtml(d.domain_id, false)}</div>` : ""}
           <div style="display:flex;align-items:center;justify-content:space-between;gap:10px">
             ${renderDomainRingHtml(d)}
-            ${pCnt > 0 ? `<span class="badge badge-sealed">🔔 ${pCnt} 待拍板</span>` : `<span class="badge">${d.is_overlay ? "自定义" : "标准域"}</span>`}
+            <div class="row-gap" style="gap:6px;flex-shrink:0">
+              ${!isAllView ? _buildWorkPodPinBtnHtml(d.domain_id, true) : ""}
+              ${pCnt > 0 ? `<span class="badge badge-sealed">🔔 ${pCnt} 待拍板</span>` : `<span class="badge">${d.is_overlay ? "自定义" : "标准域"}</span>`}
+            </div>
           </div>
           <div>
-            <div class="dom-ov-title">${escapeHtml(d.title || d.domain_id)}</div>
+            <div class="dom-ov-title">${pinned && isAllView ? `<span class="dom-pin-mark" title="已置顶">📌</span>` : ""}${escapeHtml(d.title || d.domain_id)}</div>
             <div class="dom-ov-story">${escapeHtml(d.story_summary || metaBadges)}</div>
           </div>
           <div style="margin-top:auto;padding-top:12px;border-top:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;gap:8px">
@@ -1717,12 +1874,18 @@ function renderDomainsOverview(container) {
             <span class="dom-ov-cta">进入 →</span>
           </div>
         `;
+        const pinBtn = card.querySelector("[data-pin-dom]");
+        if (pinBtn) pinBtn.onclick = (ev) => { ev.stopPropagation(); toggleWorkPodPin(d.domain_id, d.title || d.domain_id); };
+        const visLbl = card.querySelector(".dom-vis-check");
+        if (visLbl) visLbl.onclick = (ev) => ev.stopPropagation();
+        const visChk = card.querySelector("[data-vis-chk]");
+        if (visChk) visChk.onchange = (ev) => { ev.stopPropagation(); setWorkPodVisible(d.domain_id, !!visChk.checked); };
         card.onclick = () => openDomainDetail(d.domain_id);
         listWrap.appendChild(card);
         return;
       }
 
-      if (state.domViewMode === "compact") {
+      if (vm === "compact") {
         card.style.padding = "16px 20px";
         const row = document.createElement("div");
         row.className = "dom-ov-head";
@@ -1731,7 +1894,7 @@ function renderDomainsOverview(container) {
             ${renderDomainRingHtml(d)}
             <div style="min-width:0;flex:1">
               <div class="dom-ov-title-row">
-                <span class="dom-ov-title">${escapeHtml(d.title || d.domain_id)}</span>
+                <span class="dom-ov-title">${pinned ? `<span class="dom-pin-mark" title="已置顶">📌</span>` : ""}${escapeHtml(d.title || d.domain_id)}</span>
                 <span class="badge ${d.is_overlay ? "badge-write" : ""}">${d.is_overlay ? "自定义" : "标准域"}</span>
                 <span class="muted-sm">${metaBadges}</span>
               </div>
@@ -1739,18 +1902,21 @@ function renderDomainsOverview(container) {
             </div>
           </div>
           <div class="row-gap" style="flex-shrink:0">
+            ${_buildWorkPodPinBtnHtml(d.domain_id, false)}
             ${pCnt > 0 ? `<span class="badge badge-sealed">🔔 ${pCnt} 待拍板</span>` : ""}
             <span class="badge">${tasks.length} 任务</span>
             <span class="dom-ov-cta">进入域 →</span>
           </div>
         `;
+        const pinBtn = row.querySelector("[data-pin-dom]");
+        if (pinBtn) pinBtn.onclick = (ev) => { ev.stopPropagation(); toggleWorkPodPin(d.domain_id, d.title || d.domain_id); };
         row.onclick = () => openDomainDetail(d.domain_id);
         card.appendChild(row);
         listWrap.appendChild(card);
         return;
       }
 
-      // Expanded (Signature Stitch Loop Nested Card: Ring + Title + Gate Progress + Status Strip + Crisp Inner Task Rows)
+      // Expanded (Signature Stitch Loop Nested Card: Ring + Title + Pin + Gate Progress + Status Strip + Crisp Inner Task Rows)
       const head = document.createElement("div");
       head.className = "dom-ov-head";
       const gList = d.gates_summary || [];
@@ -1765,7 +1931,7 @@ function renderDomainsOverview(container) {
           ${renderDomainRingHtml(d)}
           <div style="min-width:0;flex:1">
             <div class="dom-ov-title-row">
-              <span class="dom-ov-title">${escapeHtml(d.title || d.domain_id)}</span>
+              <span class="dom-ov-title">${pinned ? `<span class="dom-pin-mark" title="已置顶">📌</span>` : ""}${escapeHtml(d.title || d.domain_id)}</span>
               ${d.is_overlay ? `<span class="badge badge-write">自定义</span>` : ""}
               <span class="muted-sm">${metaBadges}</span>
             </div>
@@ -1773,10 +1939,13 @@ function renderDomainsOverview(container) {
           </div>
         </div>
         <div class="row-gap" style="flex-shrink:0">
+          ${_buildWorkPodPinBtnHtml(d.domain_id, false)}
           <div class="mini-gates-row">${gChips}${gList.length > 4 ? `<span class="muted-sm">+${gList.length - 4}</span>` : ""}</div>
           <span class="dom-ov-cta">进入 →</span>
         </div>
       `;
+      const pinBtn = head.querySelector("[data-pin-dom]");
+      if (pinBtn) pinBtn.onclick = (ev) => { ev.stopPropagation(); toggleWorkPodPin(d.domain_id, d.title || d.domain_id); };
       head.onclick = () => openDomainDetail(d.domain_id);
       card.appendChild(head);
 
@@ -2054,14 +2223,46 @@ function populateComposerPickers() {
 
 let _pendingDeleteTask = null;
 
+function _resetDeleteTaskModalChrome() {
+  const ttl = $("del-task-modal-title");
+  if (ttl) ttl.textContent = "归档或删除任务";
+  const bHide = $("btn-del-task-hide");
+  if (bHide) {
+    bHide.classList.remove("hidden");
+    bHide.textContent = "📦 归档（保留数据卷）";
+  }
+  const bPurge = $("btn-del-task-purge");
+  if (bPurge) bPurge.textContent = "🗑 彻底删除（含数据卷）";
+}
+
 function openDeleteTaskModal({ domainId, scope, title }) {
   const modal = $("modal-delete-task");
   if (!modal || !domainId || !scope) return;
-  _pendingDeleteTask = { domainId, scope, title: title || scope };
+  _resetDeleteTaskModalChrome();
+  _pendingDeleteTask = { kind: "single", domainId, scope, title: title || scope };
   const desc = $("del-task-desc");
   if (desc) {
     desc.innerHTML = `确认删除任务 <strong>${escapeHtml(title || scope)}</strong>？<div class="muted-sm mono" style="margin-top:4px">${escapeHtml(domainId)} / ${escapeHtml(scope)}</div>`;
   }
+  modal.classList.remove("hidden");
+}
+
+function openBatchDeleteChoiceModal({ title = "批量归档或删除", descHtml = "", showArchive = true, archiveLabel = "📦 归档所选任务（保留数据卷）", purgeLabel = "🗑 彻底删除（含数据卷）", onChoose }) {
+  const modal = $("modal-delete-task");
+  if (!modal || typeof onChoose !== "function") return;
+  _resetDeleteTaskModalChrome();
+  const ttl = $("del-task-modal-title");
+  if (ttl) ttl.textContent = title;
+  const desc = $("del-task-desc");
+  if (desc) desc.innerHTML = descHtml;
+  const bHide = $("btn-del-task-hide");
+  if (bHide) {
+    bHide.classList.toggle("hidden", !showArchive);
+    bHide.textContent = archiveLabel;
+  }
+  const bPurge = $("btn-del-task-purge");
+  if (bPurge) bPurge.textContent = purgeLabel;
+  _pendingDeleteTask = { kind: "batch", onChoose };
   modal.classList.remove("hidden");
 }
 
@@ -2072,8 +2273,13 @@ function closeDeleteTaskModal() {
 
 async function confirmDeleteTask(deleteVolumeData) {
   if (!_pendingDeleteTask) return;
-  const { domainId, scope, title } = _pendingDeleteTask;
+  const pending = _pendingDeleteTask;
   closeDeleteTaskModal();
+  if (pending.kind === "batch" && typeof pending.onChoose === "function") {
+    await pending.onChoose(!!deleteVolumeData);
+    return;
+  }
+  const { domainId, scope, title } = pending;
   const r = await apiPost("/api/tasks/delete", { domain_id: domainId, scope, delete_volume_data: !!deleteVolumeData });
   if (!r.ok) {
     showToast(r.message || r.error_code || "删除任务失败", 4500);
@@ -2660,6 +2866,7 @@ function bindEvents() {
   document.querySelectorAll(".tasks-filter-btn").forEach((btn) => {
     btn.onclick = () => {
       state.tasksCenterFilter = btn.dataset.tasksFilter || "active";
+      if (state.tasksSelectedKeys instanceof Set) state.tasksSelectedKeys.clear();
       document.querySelectorAll(".tasks-filter-btn").forEach((b) => b.classList.toggle("active", b === btn));
       renderTasksCenter();
     };
@@ -2852,8 +3059,8 @@ function renderDomainsLoadingSkeleton() {
   box.innerHTML = `
     <div class="stage-inner">
       <div class="overview-hero-row">
-        <h1 class="hero-h1">业务域</h1>
-        <div class="muted-sm">正在加载工作区业务域与任务状态…</div>
+        <h1 class="hero-h1">工作舱<span class="hero-en-sub">WorkPods</span></h1>
+        <div class="muted-sm">正在加载工作区工作舱与任务状态…</div>
       </div>
       <div class="dom-cards-stack">
         <div class="dom-ov-card dom-skeleton-card"><div class="dom-skel-bar w-40"></div><div class="dom-skel-bar w-75"></div><div class="dom-skel-bar w-55"></div></div>
@@ -2901,7 +3108,7 @@ function closeCompactActionMenu() {
 // ================= Native ES Module Context Bus & On-Demand Lazy Loader =================
 const _lazyPromises = new Map();
 const ctx = {};
-Object.assign(ctx, { $, COND_FIELD_PLAIN, COND_VALUE_PLAIN, CSRF, ENGINE_SHORT_NAMES, LIVE_HARNESS_ENGINES, OBJ_PLAIN_DICT, STATUS_PLAIN_DICT, apiGet, apiPost, applySpaceNameBadge, applyTaskRenameFromResp, applyVisualSettings, applyVolReadingMode, attachCopilotTurnLinks, bindEvents, boot, closeCompactActionMenu, closeDeleteTaskModal, closeUiDialog, confirmDeleteTask, connectSSE, copyTextSafe, cycleVolReadingMode, discardEphemeralIfUntouched, domainIcon, escapeHtml, extractRubricBullets, fmtGateCode, fmtGateFull, fmtGateShortName, getActiveDocEl, getActiveDocShell, getAutoContextDescriptor, getChatDraftStorageKey, getCuratedModels, getEngineDefaultModel, getEngineModels, getEngineSavedModel, getEngineWhitelist, goDomainsHome, hydrateMarkdownEl, hydrateMarkdownView, isGatePassedStatus, isLiveHarnessEngine, isPreviewableImageExt, isPreviewableOfficeExt, isPreviewablePdfExt, isReadableTextExt, isStreamNearBottom, jumpToCopilotTurn, loadDesktopState, loadDomainsOverview, loadVaultTree, markActiveTaskTouched, objPlainInfo, openDeleteTaskModal, openDeliverableView, openDomainDetail, openFullCanvasCreateDomain, openSettingsModal, openTaskSideQuest, parseDomainScopeFromRelPath, parseMarkdownFrontmatter, populateComposerPickers, populateThinkingPicker, quickStartZeroFrictionTask, renderChrome, renderCopilotContext, renderDomainRingHtml, renderDomainsOverview, renderDomainsSpace, renderLeftRailFileTree, renderMarkdownSafe, renderRichMarkdown, restoreChatDraft, returnToTaskFromDeliverable, runTermCmd, saveChatDraft, saveWebosSettings, scrollToMarkdownHeading, setSelectVisible, setVolReadingMode, showGitSnapshotsInChat, showToast, splitFrontmatter, state, statusPlainList, switchNav, toggleCenterCollapse, toggleCopilot, translateConditionWhen, translateGateToPlain, translateHomework, translateQuestionPolicy, translateSignoff, uiConfirm, uiPrompt });
+Object.assign(ctx, { $, COND_FIELD_PLAIN, COND_VALUE_PLAIN, CSRF, ENGINE_SHORT_NAMES, LIVE_HARNESS_ENGINES, OBJ_PLAIN_DICT, STATUS_PLAIN_DICT, apiGet, apiPost, applySpaceNameBadge, applyTaskRenameFromResp, applyVisualSettings, applyVolReadingMode, attachCopilotTurnLinks, bindEvents, boot, closeCompactActionMenu, closeDeleteTaskModal, closeUiDialog, confirmDeleteTask, connectSSE, copyTextSafe, cycleVolReadingMode, discardEphemeralIfUntouched, domainIcon, escapeHtml, extractRubricBullets, fmtGateCode, fmtGateFull, fmtGateShortName, getActiveDocEl, getActiveDocShell, getAutoContextDescriptor, getChatDraftStorageKey, getCuratedModels, getEngineDefaultModel, getEngineModels, getEngineSavedModel, getEngineWhitelist, goDomainsHome, hydrateMarkdownEl, hydrateMarkdownView, isGatePassedStatus, isLiveHarnessEngine, isPreviewableImageExt, isPreviewableOfficeExt, isPreviewablePdfExt, isReadableTextExt, isStreamNearBottom, jumpToCopilotTurn, loadDesktopState, loadDomainsOverview, loadVaultTree, markActiveTaskTouched, objPlainInfo, openBatchDeleteChoiceModal, openDeleteTaskModal, openDeliverableView, openDomainDetail, openFullCanvasCreateDomain, openSettingsModal, openTaskSideQuest, parseDomainScopeFromRelPath, parseMarkdownFrontmatter, populateComposerPickers, populateThinkingPicker, quickStartZeroFrictionTask, renderChrome, renderCopilotContext, renderDomainRingHtml, renderDomainsOverview, renderDomainsSpace, renderLeftRailFileTree, renderMarkdownSafe, renderRichMarkdown, restoreChatDraft, returnToTaskFromDeliverable, runTermCmd, saveChatDraft, saveWebosSettings, scrollToMarkdownHeading, setSelectVisible, setVolReadingMode, showGitSnapshotsInChat, showToast, splitFrontmatter, state, statusPlainList, switchNav, toggleCenterCollapse, toggleCopilot, translateConditionWhen, translateGateToPlain, translateHomework, translateQuestionPolicy, translateSignoff, uiConfirm, uiPrompt });
 
 async function ensureLazyModule(modId) {
   if (!_lazyPromises.has(modId)) {

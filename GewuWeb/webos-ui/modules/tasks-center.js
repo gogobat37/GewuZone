@@ -10,6 +10,7 @@ export function mount(ctx) {
   const loadDomainDetail = (...a) => ctx.loadDomainDetail(...a);
   const loadDomainsOverview = (...a) => ctx.loadDomainsOverview(...a);
   const loadVaultTree = (...a) => ctx.loadVaultTree(...a);
+  const openBatchDeleteChoiceModal = (...a) => ctx.openBatchDeleteChoiceModal(...a);
   const openDeleteTaskModal = (...a) => ctx.openDeleteTaskModal(...a);
   const openTaskSideQuest = (...a) => ctx.openTaskSideQuest(...a);
   const refreshSessionListBar = (...a) => ctx.refreshSessionListBar(...a);
@@ -250,10 +251,331 @@ async function loadTasksCenter({ silent = false } = {}) {
 
 function openLiveSessionsView() {
   state.tasksCenterFilter = "sessions";
+  if (state.tasksSelectedKeys instanceof Set) state.tasksSelectedKeys.clear();
   document.querySelectorAll(".tasks-filter-btn").forEach((b) => {
     b.classList.toggle("active", b.dataset.tasksFilter === "sessions");
   });
   switchNav("tasks");
+}
+
+// ================= Batch Selection, Select-All, Batch Delete & Clear =================
+
+let _lastCheckedIdx = -1;
+let _batchBusy = false;
+
+function _ensureSelectedSet() {
+  if (!(state.tasksSelectedKeys instanceof Set)) state.tasksSelectedKeys = new Set();
+  return state.tasksSelectedKeys;
+}
+
+function _entryBatchKey(kind, item) {
+  return kind === "session" ? `session:${item.session_id}` : `task:${item.task_key || `${item.domain}:${item.scope}`}`;
+}
+
+function _pruneSelectedKeys(visibleKeys) {
+  const sel = _ensureSelectedSet();
+  const valid = new Set(visibleKeys);
+  for (const k of [...sel]) {
+    if (!valid.has(k)) sel.delete(k);
+  }
+  return sel;
+}
+
+function _toggleEntrySelection(visibleEntries, idx, checked, shiftKey = false) {
+  const sel = _ensureSelectedSet();
+  const ent = visibleEntries[idx];
+  if (!ent) return;
+  if (shiftKey && _lastCheckedIdx >= 0 && _lastCheckedIdx < visibleEntries.length) {
+    const lo = Math.min(_lastCheckedIdx, idx);
+    const hi = Math.max(_lastCheckedIdx, idx);
+    for (let i = lo; i <= hi; i += 1) {
+      const k = _entryBatchKey(visibleEntries[i].kind, visibleEntries[i].item);
+      if (checked) sel.add(k);
+      else sel.delete(k);
+    }
+  } else {
+    const k = _entryBatchKey(ent.kind, ent.item);
+    if (checked) sel.add(k);
+    else sel.delete(k);
+  }
+  _lastCheckedIdx = idx;
+  if (state.tasksCenterFilter === "sessions") renderConversationsCenter();
+  else renderTasksCenter();
+}
+
+async function _abortSessionIfRunning(sid) {
+  if (!sid) return;
+  if (state.activeRunsBySid.has(sid)) {
+    const runInfo = state.activeRunsBySid.get(sid);
+    if (runInfo) {
+      runInfo.stoppedByUser = true;
+      try { runInfo.ctrl.abort(); } catch (_) {}
+    }
+    state.activeRunsBySid.delete(sid);
+    syncChatBusyForCurrentSession();
+  }
+}
+
+async function _batchClearEntries(entries) {
+  if (_batchBusy || !entries.length) return;
+  const targets = [];
+  const seenSid = new Set();
+  entries.forEach((ent) => {
+    const sid = ent.kind === "session" ? ent.item.session_id : ent.item.session_id;
+    if (sid && !seenSid.has(sid)) {
+      seenSid.add(sid);
+      targets.push({ sid, isBusy: Boolean(ent.item.is_busy || ent.item.is_running || state.activeRunsBySid.has(sid)) });
+    }
+  });
+  if (!targets.length) {
+    showToast("所选项目中暂无可清空的对话上下文", 2200);
+    return;
+  }
+  const confirmed = await uiConfirm({
+    title: "批量清空对话上下文",
+    description: `确定清空所选 ${targets.length} 个对话的聊天记录？清空后将重置上下文（保留对话项与任务文件）。`,
+    confirmText: `清空 (${targets.length})`,
+    danger: true,
+  });
+  if (!confirmed) return;
+
+  _batchBusy = true;
+  let okCnt = 0;
+  let failCnt = 0;
+  try {
+    for (const t of targets) {
+      if (t.isBusy) {
+        await _abortSessionIfRunning(t.sid);
+        await apiPost("/api/harness/interrupt", { session_id: t.sid }).catch(() => {});
+      }
+      const r = await apiPost("/api/harness/clear", { session_id: t.sid });
+      if (r && r.ok) {
+        okCnt += 1;
+        if (state.queuesBySid.has(t.sid)) {
+          state.queuesBySid.delete(t.sid);
+          renderQueueBar();
+        }
+        if (state.sessionId === t.sid) {
+          if ($("chat-stream")) {
+            $("chat-stream").innerHTML = "";
+            renderEmptyChatHint();
+          }
+          updateUsageBadge(null);
+        }
+      } else {
+        failCnt += 1;
+      }
+    }
+  } finally {
+    _batchBusy = false;
+  }
+  _ensureSelectedSet().clear();
+  _lastCheckedIdx = -1;
+  showToast(failCnt > 0 ? `已清空 ${okCnt} 个对话上下文，${failCnt} 个失败` : `已清空 ${okCnt} 个对话上下文`, 2600);
+  await loadTasksCenter({ silent: true });
+}
+
+async function _executeBatchDelete(entries, { deleteVolumeData = false } = {}) {
+  if (_batchBusy || !entries.length) return;
+  _batchBusy = true;
+  let okTasks = 0;
+  let okConvs = 0;
+  let failCnt = 0;
+  let firstErr = "";
+  let clearedCurrentChat = false;
+  try {
+    for (const ent of entries) {
+      if (ent.kind === "session") {
+        const s = ent.item;
+        const sid = s.session_id;
+        if (!sid) continue;
+        if (s.is_busy || state.activeRunsBySid.has(sid)) {
+          await _abortSessionIfRunning(sid);
+          await apiPost("/api/harness/interrupt", { session_id: sid }).catch(() => {});
+        }
+        const r = await apiPost("/api/harness/sessions", { delete_session_id: sid });
+        if (r && r.ok) {
+          okConvs += 1;
+          if (state.queuesBySid.has(sid)) {
+            state.queuesBySid.delete(sid);
+            renderQueueBar();
+          }
+          if (state.sessionId === sid) {
+            state.sessionId = "";
+            clearedCurrentChat = true;
+          }
+          if (state.selectedConversationId === sid) state.selectedConversationId = "";
+        } else {
+          failCnt += 1;
+          if (!firstErr) firstErr = r?.message || r?.error_code || "删除对话失败";
+        }
+      } else {
+        const t = ent.item;
+        if (!t.domain || !t.scope) continue;
+        if (t.is_running) {
+          await apiPost("/api/tasks/stop", { domain: t.domain, scope: t.scope, session_id: t.session_id || "" }).catch(() => {});
+        }
+        const r = await apiPost("/api/tasks/delete", {
+          domain_id: t.domain,
+          scope: t.scope,
+          delete_volume_data: !!deleteVolumeData,
+        });
+        if (r && r.ok) {
+          okTasks += 1;
+          if (state.ephemeralTask && state.ephemeralTask.domainId === t.domain && state.ephemeralTask.scope === t.scope) {
+            state.ephemeralTask = null;
+          }
+          const wasActive = (state.activeTaskDomain === t.domain && state.activeTaskScope === t.scope)
+            || (state.sessionDomain === t.domain && state.sessionScope === t.scope);
+          if (wasActive && deleteVolumeData) {
+            state.sessionId = "";
+            state.sessionScope = "default";
+            state.activeTaskScope = "";
+            state.activeTaskTitle = "";
+            clearedCurrentChat = true;
+          }
+          if (state.selectedTaskCenterKey === t.task_key) state.selectedTaskCenterKey = "";
+        } else {
+          failCnt += 1;
+          if (!firstErr) firstErr = r?.message || r?.error_code || "删除任务失败";
+        }
+      }
+    }
+  } finally {
+    _batchBusy = false;
+  }
+
+  if (clearedCurrentChat) {
+    if ($("chat-stream")) {
+      $("chat-stream").innerHTML = "";
+      renderEmptyChatHint();
+    }
+    updateUsageBadge(null);
+    syncCopilotTaskChip();
+  }
+  _ensureSelectedSet().clear();
+  _lastCheckedIdx = -1;
+
+  const parts = [];
+  if (okTasks > 0) parts.push(`${deleteVolumeData ? "彻底删除" : "归档"} ${okTasks} 个任务`);
+  if (okConvs > 0) parts.push(`删除 ${okConvs} 个对话`);
+  if (failCnt > 0) parts.push(`${failCnt} 项跳过/失败${firstErr ? `（${firstErr}）` : ""}`);
+  showToast(parts.length ? `批量完成：${parts.join("，")}` : "未执行任何删除", failCnt > 0 ? 4200 : 2600);
+
+  await Promise.allSettled([
+    loadTasksCenter({ silent: true }),
+    loadVaultTree(),
+    loadDomainsOverview(),
+  ]);
+}
+
+async function _promptBatchDelete(entries, { isClearAll = false, isArchivedTab = false, isSessionsTab = false } = {}) {
+  if (!entries.length) return;
+  const taskItems = entries.filter((e) => e.kind === "task");
+  const convItems = entries.filter((e) => e.kind === "session");
+
+  if (!taskItems.length) {
+    const busyCnt = convItems.filter((e) => Boolean(e.item.is_busy || state.activeRunsBySid.has(e.item.session_id))).length;
+    const confirmed = await uiConfirm({
+      title: isClearAll ? "清空全部对话" : "批量删除对话",
+      description: `确定删除${isClearAll ? "全部" : "所选"} ${convItems.length} 个对话${busyCnt > 0 ? `（含 ${busyCnt} 个正在生成中，将先停止）` : ""}？删除后对话历史不可恢复（已落盘的任务交付物不受影响）。`,
+      confirmText: isClearAll ? `清空全部 (${convItems.length})` : `删除 (${convItems.length})`,
+      danger: true,
+    });
+    if (!confirmed) return;
+    await _executeBatchDelete(convItems, { deleteVolumeData: false });
+    return;
+  }
+
+  const runningCnt = taskItems.filter((e) => Boolean(e.item.is_running)).length
+    + convItems.filter((e) => Boolean(e.item.is_busy || state.activeRunsBySid.has(e.item.session_id))).length;
+  const scopeLabel = isClearAll ? "当前列表全部" : "所选";
+  const countDesc = [
+    taskItems.length ? `<strong>${taskItems.length}</strong> 个任务` : "",
+    convItems.length ? `<strong>${convItems.length}</strong> 个对话` : "",
+  ].filter(Boolean).join(" 与 ");
+
+  openBatchDeleteChoiceModal({
+    title: isClearAll ? (isArchivedTab ? "清空已归档任务" : "清空当前列表") : "批量归档或删除",
+    descHtml: `即将处理${scopeLabel} ${countDesc}${runningCnt > 0 ? `（含 ${runningCnt} 项运行中，将先自动停止）` : ""}。${isArchivedTab ? "<div class='muted-sm' style='margin-top:4px'>这些任务已在「已归档」中，确认后将物理删除其数据卷目录与会话（受保护的系统工单作用域会自动跳过）。</div>" : ""}`,
+    showArchive: !isArchivedTab,
+    archiveLabel: convItems.length
+      ? `📦 归档任务(${taskItems.length})并删对话(${convItems.length})`
+      : `📦 批量归档 (${taskItems.length})`,
+    purgeLabel: `🗑 彻底删除 (${entries.length}，含数据卷)`,
+    onChoose: async (deleteVolumeData) => {
+      await _executeBatchDelete(entries, { deleteVolumeData });
+    },
+  });
+}
+
+function renderTasksBatchBar(visibleEntries, { isSessionsTab = false, isArchivedTab = false } = {}) {
+  const bar = $("tasks-batch-bar");
+  if (!bar) return;
+  if (!visibleEntries.length) {
+    bar.classList.add("hidden");
+    bar.innerHTML = "";
+    _ensureSelectedSet().clear();
+    return;
+  }
+  const visibleKeys = visibleEntries.map((e) => _entryBatchKey(e.kind, e.item));
+  const sel = _pruneSelectedKeys(visibleKeys);
+  const total = visibleEntries.length;
+  const selectedEntries = visibleEntries.filter((e) => sel.has(_entryBatchKey(e.kind, e.item)));
+  const selCnt = selectedEntries.length;
+  const allSelected = selCnt > 0 && selCnt === total;
+  const partialSelected = selCnt > 0 && selCnt < total;
+  const clearableSelCnt = selectedEntries.filter((e) => Boolean(e.item?.session_id)).length;
+
+  bar.classList.remove("hidden");
+  bar.innerHTML = `
+    <div class="tasks-batch-left">
+      <label class="tasks-select-all-lbl">
+        <input id="chk-tasks-select-all" type="checkbox" ${allSelected ? "checked" : ""} />
+        <span>全选</span>
+      </label>
+      <span class="muted-sm">已选 <strong>${selCnt}</strong> / ${total}</span>
+      ${selCnt > 0 ? `<button id="btn-batch-unselect" type="button" class="btn btn-xs">取消选择</button>` : ""}
+    </div>
+    <div class="btn-group tasks-batch-right" style="gap:6px;flex-wrap:wrap">
+      ${isSessionsTab ? `
+        <button id="btn-batch-clear-sel" type="button" class="btn btn-xs"${clearableSelCnt === 0 ? " disabled" : ""} title="清空所选对话的聊天记录（保留对话项）">🧹 批量清空${clearableSelCnt > 0 ? ` (${clearableSelCnt})` : ""}</button>
+        <button id="btn-batch-del-sel" type="button" class="btn btn-xs btn-danger"${selCnt === 0 ? " disabled" : ""} title="删除所选对话">🗑 批量删除${selCnt > 0 ? ` (${selCnt})` : ""}</button>
+        <button id="btn-batch-wipe-all" type="button" class="btn btn-xs btn-ghost-danger" title="删除当前全部 ${total} 个对话">💥 清空全部</button>
+      ` : `
+        ${clearableSelCnt > 0 ? `<button id="btn-batch-clear-sel" type="button" class="btn btn-xs" title="清空所选项目的对话上下文（保留任务文件）">🧹 清空对话 (${clearableSelCnt})</button>` : ""}
+        <button id="btn-batch-del-sel" type="button" class="btn btn-xs btn-danger"${selCnt === 0 ? " disabled" : ""} title="批量归档或删除所选项目">🗑 批量删除${selCnt > 0 ? ` (${selCnt})` : ""}</button>
+        <button id="btn-batch-wipe-all" type="button" class="btn btn-xs btn-ghost-danger" title="清空当前列表中全部 ${total} 项">${isArchivedTab ? "💥 清空已归档" : "💥 一键清空"}</button>
+      `}
+    </div>
+  `;
+
+  const chkAll = bar.querySelector("#chk-tasks-select-all");
+  if (chkAll) {
+    chkAll.indeterminate = partialSelected;
+    chkAll.onchange = () => {
+      if (chkAll.checked) visibleKeys.forEach((k) => sel.add(k));
+      else sel.clear();
+      _lastCheckedIdx = -1;
+      if (isSessionsTab) renderConversationsCenter();
+      else renderTasksCenter();
+    };
+  }
+  const btnUnsel = bar.querySelector("#btn-batch-unselect");
+  if (btnUnsel) {
+    btnUnsel.onclick = () => {
+      sel.clear();
+      _lastCheckedIdx = -1;
+      if (isSessionsTab) renderConversationsCenter();
+      else renderTasksCenter();
+    };
+  }
+  const btnClr = bar.querySelector("#btn-batch-clear-sel");
+  if (btnClr) btnClr.onclick = () => _batchClearEntries(selectedEntries);
+  const btnDel = bar.querySelector("#btn-batch-del-sel");
+  if (btnDel) btnDel.onclick = () => _promptBatchDelete(selectedEntries, { isClearAll: false, isArchivedTab, isSessionsTab });
+  const btnWipe = bar.querySelector("#btn-batch-wipe-all");
+  if (btnWipe) btnWipe.onclick = () => _promptBatchDelete(visibleEntries, { isClearAll: true, isArchivedTab, isSessionsTab });
 }
 
 function _formatConvTitle(s) {
@@ -370,7 +692,7 @@ async function _openConversationInCopilot(s) {
   renderConversationsCenter();
 }
 
-function _buildConversationCard(s, { selected = false, onSelect = null } = {}) {
+function _buildConversationCard(s, { selected = false, checked = false, onToggleCheck = null, onSelect = null } = {}) {
   const isBusy = Boolean(s.is_busy || state.activeRunsBySid.has(s.session_id));
   const isPinned = Boolean(s.pinned);
   const isCurrent = state.sessionId === s.session_id;
@@ -379,7 +701,7 @@ function _buildConversationCard(s, { selected = false, onSelect = null } = {}) {
   const engLabel = ENGINE_SHORT_NAMES?.[s.engine] || s.engine || "local";
   const title = _formatConvTitle(s);
   const card = document.createElement("div");
-  card.className = "task-run-card" + (selected ? " active" : "");
+  card.className = "task-run-card" + (selected ? " active" : "") + (checked ? " is-checked" : "");
 
   const tags = [];
   if (isPinned) tags.push(`<span class="task-cap-chip" style="color:var(--accent);font-weight:600">📌 已置顶</span>`);
@@ -403,6 +725,7 @@ function _buildConversationCard(s, { selected = false, onSelect = null } = {}) {
   card.innerHTML = `
     <div class="task-run-head">
       <div class="task-run-title">
+        <label class="task-card-check" title="勾选此对话（支持 Shift 连选）"><input type="checkbox" class="task-card-chk" data-batch-chk="1" ${checked ? "checked" : ""} /></label>
         <span>${isPinned ? "📌" : (isSubagent ? "🤖" : (isFree ? "💬" : domainIcon(s.domain)))}</span>
         <span class="task-run-title-txt">${escapeHtml(title)}</span>
       </div>
@@ -415,8 +738,18 @@ function _buildConversationCard(s, { selected = false, onSelect = null } = {}) {
     <div class="muted-sm" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(preview)}</div>
   `;
 
+  const chkLbl = card.querySelector(".task-card-check");
+  if (chkLbl) chkLbl.onclick = (ev) => ev.stopPropagation();
+  const chkEl = card.querySelector("[data-batch-chk]");
+  if (chkEl && typeof onToggleCheck === "function") {
+    chkEl.onclick = (ev) => {
+      ev.stopPropagation();
+      onToggleCheck(!!chkEl.checked, !!ev.shiftKey);
+    };
+  }
+
   card.onclick = async (ev) => {
-    if (ev.target.closest("button")) return;
+    if (ev.target.closest("button") || ev.target.closest(".task-card-check")) return;
     if (typeof onSelect === "function") onSelect(s);
     await _openConversationInCopilot(s);
   };
@@ -459,10 +792,15 @@ function renderConversationsCenter() {
     sumEl.textContent = `全部对话 ${all.length}（生成中 ${busyCnt} · 托管子代理 ${subCnt}）· 点击卡片在右侧副驾实时查看与接管`;
   }
   if (!all.length) {
+    renderTasksBatchBar([], { isSessionsTab: true });
     listEl.innerHTML = `<div class="muted-sm" style="padding:32px 16px;text-align:center">暂无活跃或历史对话，点击上方「＋ 新建对话」或直接在右侧副驾发消息即可开始。</div>`;
     renderConversationDetailPanel(null);
     return;
   }
+  const convEntries = all.map((s) => ({ kind: "session", item: s }));
+  renderTasksBatchBar(convEntries, { isSessionsTab: true });
+  const selSet = _ensureSelectedSet();
+
   if (!state.selectedConversationId || !all.some((x) => x.session_id === state.selectedConversationId)) {
     state.selectedConversationId = (state.sessionId && all.some((x) => x.session_id === state.sessionId))
       ? state.sessionId
@@ -471,9 +809,12 @@ function renderConversationsCenter() {
   state.selectedCenterKind = "session";
 
   listEl.innerHTML = "";
-  all.forEach((s) => {
+  convEntries.forEach((ent, idx) => {
+    const s = ent.item;
     listEl.appendChild(_buildConversationCard(s, {
       selected: state.selectedConversationId === s.session_id,
+      checked: selSet.has(_entryBatchKey("session", s)),
+      onToggleCheck: (chk, shift) => _toggleEntrySelection(convEntries, idx, chk, shift),
       onSelect: () => renderConversationsCenter(),
     }));
   });
@@ -585,7 +926,7 @@ function renderConversationDetailPanel(s) {
   $("btn-ccfg-del").onclick = () => _deleteConversationFromCenter(s);
 }
 
-function _buildTaskCard(t, { selected = false } = {}) {
+function _buildTaskCard(t, { selected = false, checked = false, onToggleCheck = null } = {}) {
   const dispKey = t.is_running ? (t.run_state || "running") : t.status;
   const stInfo = _TASK_STATUS_META[dispKey] || _TASK_STATUS_META[t.status] || _TASK_STATUS_META.idle;
   const cfg = t.config || {};
@@ -594,7 +935,7 @@ function _buildTaskCard(t, { selected = false } = {}) {
   const isArch = t.lifecycle === "archived";
   const isStanding = t.task_mode === "standing";
   const card = document.createElement("div");
-  card.className = "task-run-card" + (selected ? " active" : "");
+  card.className = "task-run-card" + (selected ? " active" : "") + (checked ? " is-checked" : "");
   const activeRun = t.active_run || null;
   const lastRun = t.last_run || null;
 
@@ -646,6 +987,7 @@ function _buildTaskCard(t, { selected = false } = {}) {
   card.innerHTML = `
     <div class="task-run-head">
       <div class="task-run-title">
+        <label class="task-card-check" title="勾选此任务（支持 Shift 连选）"><input type="checkbox" class="task-card-chk" data-batch-chk="1" ${checked ? "checked" : ""} /></label>
         <span>${domainIcon(t.domain)}</span>
         <span class="task-run-title-txt">${escapeHtml(t.title || t.scope)}</span>
       </div>
@@ -657,8 +999,17 @@ function _buildTaskCard(t, { selected = false } = {}) {
     <div class="task-run-tags">${tags.join("")}</div>
     <div class="muted-sm" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(subNote)}</div>
   `;
+  const chkLbl = card.querySelector(".task-card-check");
+  if (chkLbl) chkLbl.onclick = (ev) => ev.stopPropagation();
+  const chkEl = card.querySelector("[data-batch-chk]");
+  if (chkEl && typeof onToggleCheck === "function") {
+    chkEl.onclick = (ev) => {
+      ev.stopPropagation();
+      onToggleCheck(!!chkEl.checked, !!ev.shiftKey);
+    };
+  }
   card.onclick = async (ev) => {
-    if (ev.target.closest("button")) return;
+    if (ev.target.closest("button") || ev.target.closest(".task-card-check")) return;
     state.selectedCenterKind = "task";
     state.selectedTaskCenterKey = t.task_key;
     state.activeTaskDomain = t.domain;
@@ -771,6 +1122,7 @@ function renderTasksCenter() {
   }
 
   if (!entries.length) {
+    renderTasksBatchBar([], { isSessionsTab: false, isArchivedTab: flt === "archived" });
     const emptyMsg = flt === "archived"
       ? "暂无已归档任务（已完成或闲置满 7 天的一次性任务会收纳于此，保留文件并可随时恢复）"
       : (flt === "running"
@@ -780,6 +1132,9 @@ function renderTasksCenter() {
     renderTaskSettingsPanel();
     return;
   }
+
+  renderTasksBatchBar(entries, { isSessionsTab: false, isArchivedTab: flt === "archived" });
+  const selSet = _ensureSelectedSet();
 
   // Ensure a valid selection exists across the mixed stream
   const hasSelTask = state.selectedCenterKind !== "session" && shownTasks.some((x) => x.task_key === state.selectedTaskCenterKey);
@@ -795,14 +1150,19 @@ function renderTasksCenter() {
   }
 
   listEl.innerHTML = "";
-  entries.forEach((ent) => {
+  entries.forEach((ent, idx) => {
+    const isChk = selSet.has(_entryBatchKey(ent.kind, ent.item));
     if (ent.kind === "task") {
       listEl.appendChild(_buildTaskCard(ent.item, {
         selected: state.selectedCenterKind !== "session" && state.selectedTaskCenterKey === ent.item.task_key,
+        checked: isChk,
+        onToggleCheck: (chk, shift) => _toggleEntrySelection(entries, idx, chk, shift),
       }));
     } else {
       listEl.appendChild(_buildConversationCard(ent.item, {
         selected: state.selectedCenterKind === "session" && state.selectedConversationId === ent.item.session_id,
+        checked: isChk,
+        onToggleCheck: (chk, shift) => _toggleEntrySelection(entries, idx, chk, shift),
         onSelect: () => renderTasksCenter(),
       }));
     }

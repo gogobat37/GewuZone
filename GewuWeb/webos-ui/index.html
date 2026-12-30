@@ -12,7 +12,7 @@
     <!-- Stitch-Inspired Calm Global Top Header -->
     <header id="topbar">
       <div class="tb-left">
-        <button id="btn-brand-home" class="brand-btn" title="返回业务域总览">
+        <button id="btn-brand-home" class="brand-btn" title="返回工作舱总览">
           <span class="brand-mark" aria-hidden="true">
             <span class="brand-dot"></span>
             <span class="brand-dot"></span>
@@ -24,9 +24,9 @@
         <span id="sse-pill" class="hidden"></span>
 
         <nav class="top-nav" aria-label="主导航">
-          <button class="rail-nav-btn active" data-nav="domains">
+          <button class="rail-nav-btn active" data-nav="domains" title="工作舱 · WorkPods">
             <span class="rail-ico" aria-hidden="true">↻</span>
-            <span class="rail-txt">业务域</span>
+            <span class="rail-txt">工作舱</span>
             <span id="badge-domains" class="rail-badge">0</span>
           </button>
           <button class="rail-nav-btn" data-nav="tasks">
@@ -120,6 +120,7 @@
                   <button id="btn-tasks-reload" type="button" class="icon-btn-circle sm" title="刷新实时任务与对话">↻</button>
                 </div>
               </div>
+              <div id="tasks-batch-bar" class="tasks-batch-bar hidden"></div>
               <div id="tasks-center-list" class="tasks-center-list"></div>
             </div>
             <aside id="tasks-settings-panel" class="tasks-settings-panel">
@@ -272,7 +273,7 @@
       <div class="modal-sheet cmd-sheet">
         <div class="cmd-search-head">
           <span class="cmd-search-ico" aria-hidden="true">⌕</span>
-          <input id="cmd-palette-input" type="text" placeholder="搜索业务域、最近任务、交付物或快捷操作…" autocomplete="off" />
+          <input id="cmd-palette-input" type="text" placeholder="搜索工作舱、最近任务、交付物或快捷操作…" autocomplete="off" />
           <button id="btn-close-cmd-palette" class="icon-btn-circle sm" title="关闭 (Esc)">✕</button>
         </div>
         <div id="cmd-palette-list" class="cmd-palette-list"></div>
@@ -432,7 +433,7 @@
     <div id="modal-delete-task" class="modal-backdrop hidden">
       <div class="modal-sheet" style="max-width:520px">
         <div class="modal-head">
-          <h2 class="modal-title">归档或删除任务</h2>
+          <h2 id="del-task-modal-title" class="modal-title">归档或删除任务</h2>
           <button id="btn-close-del-task" class="icon-btn-circle sm">✕</button>
         </div>
         <div class="modal-body" style="display:flex;flex-direction:column;gap:14px">

@@ -509,7 +509,7 @@ function renderCmdPalette(query = "") {
     { ico: "🔔", title: "打开待我拍板中心", sub: "审批与裁决", run: () => openPendingModal() },
     { ico: "⚙️", title: "打开设置与引擎", sub: "⌘,", run: () => openSettingsModal() },
     { ico: "⌘", title: "切换本地终端", sub: "Ctrl+`", run: () => $("terminal-drawer")?.classList.toggle("hidden") },
-    { ico: "🏛️", title: "前往业务域总览", sub: "页面", run: () => goDomainsHome() },
+    { ico: "🏛️", title: "前往工作舱总览", sub: "WorkPods · 页面", run: () => goDomainsHome() },
     { ico: "📋", title: "前往实时任务中心", sub: "页面", run: () => switchNav("tasks") },
     { ico: "▤", title: "前往交付物（浏览数据卷）", sub: "页面", run: () => switchNav("deliverables") },
     { ico: "🌐", title: "前往协同广场", sub: "页面", run: () => switchNav("peer") },
@@ -525,7 +525,7 @@ function renderCmdPalette(query = "") {
       sub: `${d.gate_count} 关 · ${(d.tasks_preview || []).length} 任务`,
       run: () => openDomainDetail(d.domain_id),
     }));
-  if (domItems.length) groups.push({ label: "业务域", items: domItems });
+  if (domItems.length) groups.push({ label: "工作舱 · WorkPods", items: domItems });
 
   const taskItems = (state.recentTasks || [])
     .filter((t) => !q || (t.title || "").toLowerCase().includes(q) || (t.scope || "").toLowerCase().includes(q) || (t.domain || "").toLowerCase().includes(q))
