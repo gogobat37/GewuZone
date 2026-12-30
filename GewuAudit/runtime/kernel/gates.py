@@ -94,6 +94,31 @@ def _clone_cards_shallow(cards: Mapping[str, CardRecord]) -> Dict[str, CardRecor
     return {cid: c.clone() for cid, c in cards.items()}
 
 
+@contextmanager
+def _safe_temp_dir(prefix: str = "gw-", dir: Optional[str] = None) -> Iterator[str]:
+    """Windows sandbox ACL-safe temp dir: cleanup errors never abort gate evaluation."""
+    tdir = tempfile.mkdtemp(prefix=prefix, dir=dir)
+    try:
+        yield tdir
+    finally:
+        try:
+            shutil.rmtree(tdir)
+        except OSError:
+            if not os.path.islink(tdir):
+                try: os.chmod(tdir, 0o700)
+                except OSError: pass
+            try:
+                for r_dir, dnames, fnames in os.walk(tdir, followlinks=False):
+                    for nm, mode in (*((d, 0o700) for d in dnames), *((f, 0o600) for f in fnames)):
+                        fp = os.path.join(r_dir, nm)
+                        if not os.path.islink(fp):
+                            try: os.chmod(fp, mode)
+                            except OSError: pass
+            except OSError: pass
+            try: shutil.rmtree(tdir, ignore_errors=True)
+            except OSError: pass
+
+
 class GateEngine:
     """Declarative 3-scale gate engine: deterministic rules, RO snapshot hooks, IoC blind review & freeze."""
 
@@ -985,7 +1010,7 @@ class GateEngine:
         staged_files: Optional[Mapping[str, bytes]] = None,
         staged_dirs: Optional[Mapping[str, Mapping[str, bytes]]] = None,
     ) -> Iterator[Path]:
-        with tempfile.TemporaryDirectory(prefix="gw-ro-snap-") as sdir_tmp:
+        with _safe_temp_dir(prefix="gw-ro-snap-") as sdir_tmp:
             snap = Path(sdir_tmp) / "scope"
             if self.store.scope_root.is_dir():
                 sr_root = self.store.scope_root
@@ -1120,7 +1145,7 @@ class GateEngine:
             if (prebuilt_snap is not None and staged_overrides is None and not staged_files and not staged_dirs)
             else self._prepare_ro_snapshot(staged_overrides=staged_overrides, staged_files=staged_files, staged_dirs=staged_dirs)
         )
-        with snap_ctx as snap, tempfile.TemporaryDirectory(prefix="gw-ro-hook-") as tdir:
+        with snap_ctx as snap, _safe_temp_dir(prefix="gw-ro-hook-") as tdir:
             env = {k: os.environ[k] for k in ("PATH", "SYSTEMROOT", "WINDIR", "COMSPEC", "LANG", "LC_ALL") if k in os.environ}
             env.update(
                 {

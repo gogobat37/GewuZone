@@ -17,6 +17,7 @@ Pure Python 3.9+ stdlib + OpenSSL Ed25519 + zstd (zlib fallback):
 from __future__ import annotations
 
 import base64
+from contextlib import contextmanager
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -26,8 +27,47 @@ import re
 import shutil
 import subprocess
 import tempfile
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Dict, Iterator, List, Mapping, Optional, Sequence, Tuple
 import zlib
+
+
+@contextmanager
+def _safe_temp_dir(prefix: str = "gw-", dir: Optional[str] = None) -> Iterator[str]:
+    """Windows sandbox ACL-safe temporary directory: cleanup errors never abort callers."""
+    tdir = tempfile.mkdtemp(prefix=prefix, dir=dir)
+    try:
+        yield tdir
+    finally:
+        try:
+            shutil.rmtree(tdir)
+        except OSError:
+            try:
+                if not os.path.islink(tdir):
+                    os.chmod(tdir, 0o700)
+            except OSError:
+                pass
+            try:
+                for r_dir, dnames, fnames in os.walk(tdir, followlinks=False):
+                    for dn in dnames:
+                        dp = os.path.join(r_dir, dn)
+                        if not os.path.islink(dp):
+                            try:
+                                os.chmod(dp, 0o700)
+                            except OSError:
+                                pass
+                    for fn in fnames:
+                        fp = os.path.join(r_dir, fn)
+                        if not os.path.islink(fp):
+                            try:
+                                os.chmod(fp, 0o600)
+                            except OSError:
+                                pass
+            except OSError:
+                pass
+            try:
+                shutil.rmtree(tdir, ignore_errors=True)
+            except OSError:
+                pass
 
 CAPSULE_SCHEMA = "gewu.capsule/v1"
 CHUNK_SIZE = 4 * 1024 * 1024
@@ -199,7 +239,7 @@ def sign_bytes(priv_key_path: Path, payload: bytes) -> str:
     openssl_bin = shutil.which("openssl")
     if not openssl_bin:
         raise RuntimeError("E_OPENSSL_MISSING")
-    with tempfile.TemporaryDirectory(prefix="gewu-sign-") as td:
+    with _safe_temp_dir(prefix="gewu-sign-") as td:
         in_f = Path(td) / "msg.bin"
         sig_f = Path(td) / "sig.bin"
         in_f.write_bytes(payload)
@@ -226,7 +266,7 @@ def verify_bytes(pub_key_pem: str, payload: bytes, sig_b64: str) -> bool:
         sig_raw = base64.b64decode(sig_b64, validate=True)
     except ValueError:
         return False
-    with tempfile.TemporaryDirectory(prefix="gewu-vfy-") as td:
+    with _safe_temp_dir(prefix="gewu-vfy-") as td:
         pub_f = Path(td) / "pub.pem"
         in_f = Path(td) / "msg.bin"
         sig_f = Path(td) / "sig.bin"
@@ -720,7 +760,7 @@ def apply_pack_capsule(
     build_env: bool = True,
 ) -> Dict[str, Any]:
     """Reassemble pack capsule -> force import (`draft` + `GewuAudit`) -> approve if requested & clean."""
-    with tempfile.TemporaryDirectory(prefix="gewu-peer-pack-") as td:
+    with _safe_temp_dir(prefix="gewu-peer-pack-") as td:
         stage_dir = Path(td) / _safe_slug(str(manifest.get("pack_id") or "pack"))
         stage_dir.mkdir(parents=True, exist_ok=True)
         for ent in (manifest.get("files") or []):

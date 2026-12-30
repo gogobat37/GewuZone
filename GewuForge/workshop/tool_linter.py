@@ -1,8 +1,48 @@
 """Static AST, security & dual-layer anti-bloat budget linter for domain tools/*.py and hooks/*.py (kernel-04 §2.3)."""
 from __future__ import annotations
-import ast, concurrent.futures, hashlib, io, json, os, re, subprocess, sys, tempfile, tokenize
+from contextlib import contextmanager
+import ast, concurrent.futures, hashlib, io, json, os, re, shutil, subprocess, sys, tempfile, tokenize
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
+from typing import Any, Dict, Iterator, List, Optional, Sequence, Set, Tuple
+
+
+@contextmanager
+def _safe_temp_dir(prefix: str = "gw-", dir: Optional[str] = None) -> Iterator[str]:
+    """Windows sandbox ACL-safe temporary directory: cleanup errors never abort callers."""
+    tdir = tempfile.mkdtemp(prefix=prefix, dir=dir)
+    try:
+        yield tdir
+    finally:
+        try:
+            shutil.rmtree(tdir)
+        except OSError:
+            try:
+                if not os.path.islink(tdir):
+                    os.chmod(tdir, 0o700)
+            except OSError:
+                pass
+            try:
+                for r_dir, dnames, fnames in os.walk(tdir, followlinks=False):
+                    for dn in dnames:
+                        dp = os.path.join(r_dir, dn)
+                        if not os.path.islink(dp):
+                            try:
+                                os.chmod(dp, 0o700)
+                            except OSError:
+                                pass
+                    for fn in fnames:
+                        fp = os.path.join(r_dir, fn)
+                        if not os.path.islink(fp):
+                            try:
+                                os.chmod(fp, 0o600)
+                            except OSError:
+                                pass
+            except OSError:
+                pass
+            try:
+                shutil.rmtree(tdir, ignore_errors=True)
+            except OSError:
+                pass
 
 MAX_TOOL_LINES = 150
 MAX_STD_EFFECTIVE_LINES = 150
@@ -886,7 +926,7 @@ def _record_help_probe_ok(key: str) -> None:
 
 def _exec_single_help_probe(py_path: Path, rel_label: str) -> List[str]:
     errs: List[str] = []
-    with tempfile.TemporaryDirectory(prefix="gw-hlp-") as probe_tmp:
+    with _safe_temp_dir(prefix="gw-hlp-") as probe_tmp:
         env = {k: os.environ[k] for k in _PROBE_ENV_KEEP if k in os.environ}
         env.update({
             "HOME": probe_tmp,
@@ -910,6 +950,25 @@ def _exec_single_help_probe(py_path: Path, rel_label: str) -> List[str]:
                 timeout=10,
                 check=False,
             )
+            if proc.returncode != 0 and "No module named 'tool_sdk'" in (proc.stderr or ""):
+                sdk_dir = Path(__file__).resolve().parents[1] / "substrate" / "tool-catalog"
+                if (sdk_dir / "tool_sdk.py").is_file() and not (sdk_dir / "tool_sdk.py").is_symlink():
+                    proc = subprocess.run(
+                        [
+                            sys.executable, "-I", "-X", "utf8", "-B", "-c",
+                            "import runpy, sys; sys.path.insert(0, sys.argv[1]); sys.argv = [sys.argv[2], '--help']; runpy.run_path(sys.argv[0], run_name='__main__')",
+                            str(sdk_dir), str(py_path.resolve()),
+                        ],
+                        cwd=probe_tmp,
+                        stdin=subprocess.DEVNULL,
+                        capture_output=True,
+                        text=True,
+                        encoding="utf-8",
+                        errors="replace",
+                        env=env,
+                        timeout=10,
+                        check=False,
+                    )
             if proc.returncode != 0:
                 errs.append(f"{rel_label}: 执行 --help 返回非零退出码 {proc.returncode}")
         except subprocess.TimeoutExpired:

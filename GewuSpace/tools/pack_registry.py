@@ -17,6 +17,7 @@ Batch 3 (SYS-Track-B) control-plane module (Python 3.9+ stdlib only):
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 from datetime import datetime, timezone
 import hashlib
 import importlib.util
@@ -29,7 +30,46 @@ import subprocess
 import sys
 import tempfile
 import zipfile
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Dict, Iterator, List, Mapping, Optional, Sequence, Tuple
+
+
+@contextmanager
+def _safe_temp_dir(prefix: str = "gw-", dir: Optional[str] = None) -> Iterator[str]:
+    """Windows sandbox ACL-safe temporary directory: cleanup errors never abort callers."""
+    tdir = tempfile.mkdtemp(prefix=prefix, dir=dir)
+    try:
+        yield tdir
+    finally:
+        try:
+            shutil.rmtree(tdir)
+        except OSError:
+            try:
+                if not os.path.islink(tdir):
+                    os.chmod(tdir, 0o700)
+            except OSError:
+                pass
+            try:
+                for r_dir, dnames, fnames in os.walk(tdir, followlinks=False):
+                    for dn in dnames:
+                        dp = os.path.join(r_dir, dn)
+                        if not os.path.islink(dp):
+                            try:
+                                os.chmod(dp, 0o700)
+                            except OSError:
+                                pass
+                    for fn in fnames:
+                        fp = os.path.join(r_dir, fn)
+                        if not os.path.islink(fp):
+                            try:
+                                os.chmod(fp, 0o600)
+                            except OSError:
+                                pass
+            except OSError:
+                pass
+            try:
+                shutil.rmtree(tdir, ignore_errors=True)
+            except OSError:
+                pass
 
 PACK_SCHEMA_V2 = "gewu.pack/v2"
 PACK_API_SCHEMA = "gewu.pack-registry/v1"
@@ -604,7 +644,7 @@ def import_pack(
     if not source_path.exists() or _is_link(source_path):
         return 2, {"schema": PACK_API_SCHEMA, "ok": False, "action": "import", "error_code": "E_SOURCE_NOT_FOUND", "message": f"未找到技能包来源：{source_path.name}"}
 
-    with tempfile.TemporaryDirectory(prefix="gewu-pack-stage-") as tmp_s:
+    with _safe_temp_dir(prefix="gewu-pack-stage-") as tmp_s:
         stage = Path(tmp_s) / "pkg"
         if source_path.is_file() and zipfile.is_zipfile(source_path):
             if cm is not None and hasattr(cm, "safe_extract_zip"):

@@ -15,6 +15,26 @@ def _is_link(p: Path) -> bool:
     except OSError: return False
 
 
+@contextlib.contextmanager
+def _safe_temp_dir(prefix: str = "gw-vgit-") -> Iterator[str]:
+    tdir = tempfile.mkdtemp(prefix=prefix)
+    try:
+        yield tdir
+    finally:
+        try:
+            shutil.rmtree(tdir)
+        except OSError:
+            with contextlib.suppress(OSError):
+                for r_dir, dnames, fnames in os.walk(tdir, followlinks=False):
+                    for nm, mode in (*((d, 0o700) for d in dnames), *((f, 0o600) for f in fnames)):
+                        fp = os.path.join(r_dir, nm)
+                        if not os.path.islink(fp):
+                            with contextlib.suppress(OSError):
+                                os.chmod(fp, mode)
+            with contextlib.suppress(OSError):
+                shutil.rmtree(tdir, ignore_errors=True)
+
+
 def _assert_writable() -> None:
     if os.environ.get("GEWU_MOUNT_MODE", "").strip().lower() == "ro": raise RuntimeError("E_READONLY_MOUNT: 只读挂载模式（ro）禁止初始化或提交数据卷 Git")
 
@@ -222,7 +242,7 @@ def commit_volume(vdir: Path, message: str, *, scope: Optional[str], tag: Option
         live = set(_filter_ign(vdir, _trackable(vdir, (vdir / sc) if sc else vdir, excl))) | ({".gitignore"} if ((vdir / ".gitignore").is_file() and (not sc or not head)) else set())
         tracked = ([os.fsdecode(x) for x in _git(vdir, "ls-tree", "-r", "-z", "--name-only", head, *(["--", f"{sc}/"] if sc else [])).stdout.split(b"\0") if x] if head else [])
         deleted = [t for t in tracked if t != ".gitignore" and t not in live]
-        with tempfile.TemporaryDirectory(prefix="gw-vgit-") as tmp:
+        with _safe_temp_dir(prefix="gw-vgit-") as tmp:
             idx = Path(tmp) / "index"
             if head: _git(vdir, "read-tree", head, idx=idx)
             if live: _git(vdir, "add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul", idx=idx, stdin_b=b"".join(os.fsencode(f) + b"\0" for f in sorted(live)))

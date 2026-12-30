@@ -1,11 +1,11 @@
 """GewuForge workshop diagnostic trial, signal attribution, optimize & pack promotion module (split from engine.py)."""
 from __future__ import annotations
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from dataclasses import replace as dc_replace
 from datetime import datetime, timezone
 import hashlib, importlib.util, json, os, re, secrets, shutil, stat, subprocess, sys, tempfile, threading, time, types, zipfile
 from pathlib import Path, PurePosixPath
-from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Set, Tuple
+from typing import Any, Callable, Dict, Iterator, List, Mapping, Optional, Sequence, Set, Tuple
 
 from kernel.codec import sha256_16
 from kernel.cli import KernelRuntime, _check_vbase_path, resolve_volume_and_scope, sanitize_paths, verify_kernel_admin_if_initialized
@@ -13,6 +13,45 @@ from kernel.gates import GateEngine
 from kernel.graph import COLD_STATUSES, CausalGraph
 from kernel.schema import load_and_lint_domain as _rt_load_and_lint_domain
 from kernel.store import IDStore, KernelError, assert_within_fence, atomic_write_text, file_lock, is_link_or_junction, scope_write_lock, utc_now_iso, verify_substrate_manifest
+
+
+@contextmanager
+def _safe_temp_dir(prefix: str = "gw-", dir: Optional[str] = None) -> Iterator[str]:
+    """Windows sandbox ACL-safe temporary directory: cleanup errors never abort callers."""
+    tdir = tempfile.mkdtemp(prefix=prefix, dir=dir)
+    try:
+        yield tdir
+    finally:
+        try:
+            shutil.rmtree(tdir)
+        except OSError:
+            try:
+                if not os.path.islink(tdir):
+                    os.chmod(tdir, 0o700)
+            except OSError:
+                pass
+            try:
+                for r_dir, dnames, fnames in os.walk(tdir, followlinks=False):
+                    for dn in dnames:
+                        dp = os.path.join(r_dir, dn)
+                        if not os.path.islink(dp):
+                            try:
+                                os.chmod(dp, 0o700)
+                            except OSError:
+                                pass
+                    for fn in fnames:
+                        fp = os.path.join(r_dir, fn)
+                        if not os.path.islink(fp):
+                            try:
+                                os.chmod(fp, 0o600)
+                            except OSError:
+                                pass
+            except OSError:
+                pass
+            try:
+                shutil.rmtree(tdir, ignore_errors=True)
+            except OSError:
+                pass
 
 
 
@@ -184,7 +223,13 @@ def _synthesize_cards_batch(objects: Dict[str, Dict[str, Any]], gates_by_id: Dic
     for idx, ot in enumerate(order):
         sp, prior = objects[ot], order[:idx]
         sts = [str(s) for s in (sp.get("statuses") or ["active"])]
-        tst = conv_st.get(ot, sts[0])
+        if ot in conv_st:
+            tst = conv_st[ot]
+        elif sp.get("role") != "package":
+            _ss = [str(s) for s in (sp.get("settled_statuses") or []) if str(s) not in _forb_init]
+            tst = _ss[0] if _ss else sts[0]
+        else:
+            tst = sts[0]
         if tst == "frozen" and len(sts) > 1: tst = "approved" if "approved" in sts else sts[0]
         t_sts[ot] = tst
         trs_map = sp.get("transitions") or {}
@@ -1526,7 +1571,7 @@ def cmd_promote_pack(*, runtime: Any, argv: Sequence[str], stdin_text: str = "")
     if io_mode not in ("read_only", "workbench_transform", "export_only"):
         raise KernelError("E_INVALID_IO_MODE", f"非法 --io-mode {io_mode!r}（可选：read_only | workbench_transform | export_only）")
 
-    with tempfile.TemporaryDirectory(prefix=f"gw-prom-{pack_id}-") as tdir:
+    with _safe_temp_dir(prefix=f"gw-prom-{pack_id}-") as tdir:
         if (substrate_dir / "tool-catalog/tool_sdk.py").is_file():
             shutil.copy2(substrate_dir / "tool-catalog/tool_sdk.py", Path(tdir) / "tool_sdk.py")
         stg_pack = Path(tdir) / pack_id

@@ -3,7 +3,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 import copy
 from datetime import datetime, timezone
-import errno, hashlib, json, os, re, stat, subprocess, tempfile, threading, time, zipfile
+import errno, hashlib, json, os, re, shutil, stat, subprocess, tempfile, threading, time, zipfile
 from pathlib import Path, PurePosixPath
 from typing import Any, Dict, Iterator, List, Mapping, Optional, Sequence, Set, Tuple
 
@@ -82,6 +82,45 @@ def _parse_tier3_roles(raw: Any) -> List[str]:
         if rl not in norm:
             norm.append(rl)
     return ["*"] if "*" in norm else norm
+
+
+@contextmanager
+def safe_temp_dir(prefix: str = "gw-", dir: Optional[str] = None) -> Iterator[str]:
+    """Windows sandbox ACL-safe temporary directory: cleanup errors never abort callers."""
+    tdir = tempfile.mkdtemp(prefix=prefix, dir=dir)
+    try:
+        yield tdir
+    finally:
+        try:
+            shutil.rmtree(tdir)
+        except OSError:
+            try:
+                if not os.path.islink(tdir):
+                    os.chmod(tdir, 0o700)
+            except OSError:
+                pass
+            try:
+                for r_dir, dnames, fnames in os.walk(tdir, followlinks=False):
+                    for dn in dnames:
+                        dp = os.path.join(r_dir, dn)
+                        if not os.path.islink(dp):
+                            try:
+                                os.chmod(dp, 0o700)
+                            except OSError:
+                                pass
+                    for fn in fnames:
+                        fp = os.path.join(r_dir, fn)
+                        if not os.path.islink(fp):
+                            try:
+                                os.chmod(fp, 0o600)
+                            except OSError:
+                                pass
+            except OSError:
+                pass
+            try:
+                shutil.rmtree(tdir, ignore_errors=True)
+            except OSError:
+                pass
 
 
 def detect_workspace_root(from_path: Path) -> Path:

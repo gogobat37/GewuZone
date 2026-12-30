@@ -11,6 +11,7 @@ Implements Track V (SYS-d47033f1) for Whitepaper Books 07 & 08:
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
 from datetime import datetime, timezone
 import hashlib
 import importlib.util
@@ -24,7 +25,46 @@ import subprocess
 import sys
 import tempfile
 import time
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Dict, Iterator, List, Mapping, Optional, Sequence, Tuple
+
+
+@contextmanager
+def _safe_temp_dir(prefix: str = "gw-", dir: Optional[str] = None) -> Iterator[str]:
+    """Windows sandbox ACL-safe temporary directory: cleanup errors never abort callers."""
+    tdir = tempfile.mkdtemp(prefix=prefix, dir=dir)
+    try:
+        yield tdir
+    finally:
+        try:
+            shutil.rmtree(tdir)
+        except OSError:
+            try:
+                if not os.path.islink(tdir):
+                    os.chmod(tdir, 0o700)
+            except OSError:
+                pass
+            try:
+                for r_dir, dnames, fnames in os.walk(tdir, followlinks=False):
+                    for dn in dnames:
+                        dp = os.path.join(r_dir, dn)
+                        if not os.path.islink(dp):
+                            try:
+                                os.chmod(dp, 0o700)
+                            except OSError:
+                                pass
+                    for fn in fnames:
+                        fp = os.path.join(r_dir, fn)
+                        if not os.path.islink(fp):
+                            try:
+                                os.chmod(fp, 0o600)
+                            except OSError:
+                                pass
+            except OSError:
+                pass
+            try:
+                shutil.rmtree(tdir, ignore_errors=True)
+            except OSError:
+                pass
 
 _HOST_ABS_RE = re.compile(
     r"(?<![A-Za-z0-9_.-])/(?:Users|home|root|private|var|tmp|opt|etc|Volumes|mnt|data|srv|usr|Library)/[^\s\"'<>|，。：、）】》」』]+"
@@ -169,6 +209,8 @@ def _stage_benchmark_workspace(src_ws: Path, dst_ws: Path) -> Tuple[Path, Path]:
         if sf.is_file() and not sf.is_symlink():
             shutil.copy2(sf, dst_ws / top_f)
     shutil.copytree(src_ws / "GewuSpace/tools", dst_ws / "GewuSpace/tools", symlinks=False)
+    if (src_ws / "GewuSpace/services").is_dir():
+        shutil.copytree(src_ws / "GewuSpace/services", dst_ws / "GewuSpace/services", symlinks=False)
     if (src_ws / "packs").is_dir():
         shutil.copytree(src_ws / "packs", dst_ws / "packs", symlinks=False)
 
@@ -1645,7 +1687,7 @@ def run_gdb_benchmark(
         client_harness=eff_fp_client,
     )
 
-    with tempfile.TemporaryDirectory(prefix="gewu-gdb-v1-") as td:
+    with _safe_temp_dir(prefix="gewu-gdb-v1-") as td:
         tmp_ws = Path(td).resolve()
         _stage_benchmark_workspace(ws_res, tmp_ws)
         bh = _BenchHarness(tmp_ws, ws_res)

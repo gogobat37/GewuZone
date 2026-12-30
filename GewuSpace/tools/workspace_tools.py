@@ -1,5 +1,6 @@
 """Prepare local workspace gitignore, per-domain volume Git, ticket scope, Obsidian config pack deployment, and isolated Node/Playwright browser."""
 import argparse
+from contextlib import contextmanager
 import hashlib
 import importlib.util
 import json
@@ -49,6 +50,23 @@ def _is_link(path: Path) -> bool:
     if cm is not None and hasattr(cm, "is_link_or_junction"):
         return bool(cm.is_link_or_junction(path))
     return path.is_symlink()
+
+
+@contextmanager
+def _safe_temp_dir(prefix: str = "gw-", dir=None):
+    cm = _load_common()
+    if cm is not None and hasattr(cm, "safe_temp_dir"):
+        with cm.safe_temp_dir(prefix=prefix, dir=dir) as td:
+            yield td
+        return
+    tdir = tempfile.mkdtemp(prefix=prefix, dir=dir)
+    try:
+        yield tdir
+    finally:
+        try:
+            shutil.rmtree(tdir, ignore_errors=True)
+        except OSError:
+            pass
 
 
 def _effective_mount_mode(root: Path) -> str:
@@ -605,7 +623,7 @@ def deploy_obpack(root, check_only=False, read_only=False, overwrite_existing=Tr
             result["status"] = "skipped-existing"
             result["skipped_targets"] = skipped_disps
             return result
-        with tempfile.TemporaryDirectory(prefix="gewu-obpack-stage-") as td:
+        with _safe_temp_dir(prefix="gewu-obpack-stage-") as td:
             stage_dir = Path(td)
             try:
                 file_cnt, members = _safe_extract_obpack_zip(zip_path, stage_dir)
@@ -691,7 +709,7 @@ def deploy_homepages(root, check_only=False, read_only=False, domain_ids=None):
     seeded = []
     present = []
     pending = []
-    with tempfile.TemporaryDirectory(prefix="gewu-hp-stage-") as td:
+    with _safe_temp_dir(prefix="gewu-hp-stage-") as td:
         pack_map = _load_homepages_pack(root, Path(td))
         for did in sorted(dict.fromkeys(online_ids)):
             dom_dir = root / did

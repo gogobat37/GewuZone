@@ -7,7 +7,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import tool_sdk  # type: ignore
-TEXT_PARTS, TEXT_EXTS, UNMANAGED = frozenset({"20-library", "30-artifacts", "40-memory"}), frozenset({".md", ".json", ".canvas"}), frozenset({"00-dropzone", "05-dropzone", "10-journal", "50-workbench", "60-workbench"})
+TEXT_PARTS, TEXT_EXTS, UNMANAGED = frozenset({"20-library", "30-artifacts", "40-memory", "G02-source", "G04-figures", "G05-atoms", "G06-moc", "G07-artifacts"}), frozenset({".md", ".json", ".canvas"}), frozenset({"00-dropzone", "05-dropzone", "G01-dropzone", "10-journal", "50-workbench", "60-workbench", "M01-decision", "M02-workbench"})
 IMG_EXTS, CARD_ID_RE = frozenset({".png", ".jpg", ".jpeg", ".webp", ".svg", ".gif", ".bmp", ".avif"}), re.compile(r"^((?:PRJ|INQ|SRC|ATM|MOC|FIG|SLP|ART|PRD|REF|STG|SCN|REQ|GRP|PG|DAT|CMP|THM|DLV)-(?:[0-9]{3,}|[0-9a-f]{6,12}))\b")
 FENCE_RE, OBS_EMB_RE, MD_LNK_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$"), re.compile(r"!\[\[([^\]|#\n]+)(?:#[^\]|\n]*)?(?:\|([^\]\n]*))?\]\]"), re.compile(r"(!?\[[^\]]*\]\(\s*)([^)\s\"']+)(\s+(?:\"[^\"]*\"|'[^']*'))?(\s*\))")
 _safe_fn, _safe_stem, _mentions = (lambda s: re.sub(r"[()\s\"'<>[\]#?]+", "-", s).strip("-") or s), (lambda s: re.sub(r'[\\/:*?"<>|\x00-\x1f]+', "-", s.strip()).strip("-.")[:80] or "unassigned"), (lambda txt, fn: (fn in txt) or ((q := urllib.parse.quote(fn)) != fn and q in txt))
@@ -59,11 +59,11 @@ def _scan_volume(sroot: Path, sdir: str, edir: str) -> Tuple[Dict[str, Dict[str,
             if in_unm or ext == ".canvas":
                 if (in_unm and ext in (".md", ".canvas", ".html", ".htm")) or (not in_unm and ext == ".canvas"): udocs[rel] = {"stem": _safe_stem(fp.stem), "fp": fp, "txt": fp.read_text("utf-8", errors="ignore")}
             elif in_txt and ("20-assets" in rparts or ext not in TEXT_EXTS): part_bins.append(fp)
-            elif ext == ".md" and "slices" not in rparts and "21-slices" not in rparts and "30-slices" not in rparts:
+            elif ext == ".md" and "slices" not in rparts and "21-slices" not in rparts and "30-slices" not in rparts and "G03-slices" not in rparts:
                 raw = fp.read_text("utf-8", errors="ignore").replace("\r\n", "\n")
                 if not raw.startswith("---\n") or "\n---\n" not in raw[4:] or not (m_id := re.search(r'^id:\s*["\']?([A-Za-z0-9_-]+)["\']?\s*$', (fm := raw[4:(ei := raw.find("\n---\n", 4))]), re.M)): continue
                 cid, m_ot, m_pj = m_id.group(1), re.search(r'^object_type:\s*["\']?([a-z0-9_]+)["\']?\s*$', fm, re.M), re.search(r'^project_id:\s*["\']?([^"\'\r\n]+)["\']?\s*$', fm, re.M)
-                has_sl, is_frz = ("slices_dir=" in fm or (sroot / f"40-memory/21-slices/{cid}/index.json").is_file() or any(sroot.glob(f"50-projects/*/G01-文献入库/slices/{cid}/index.json")) or any(sroot.glob(f"50-projects/*/G01-文献入库/21-slices/{cid}/index.json")) or any(sroot.glob(f"50-projects/*/40-memory/21-slices/{cid}/index.json"))), bool(re.search(r'^(?:status:\s*["\']?frozen["\']?|frozen_by_package:\s*["\']?[A-Za-z])', fm, re.M))
+                has_sl, is_frz = ("slices_dir=" in fm or (sroot / f"G03-slices/{cid}/index.json").is_file() or (sroot / f"40-memory/21-slices/{cid}/index.json").is_file() or any(sroot.glob(f"50-projects/*/G01-文献入库/slices/{cid}/index.json")) or any(sroot.glob(f"50-projects/*/G01-文献入库/21-slices/{cid}/index.json")) or any(sroot.glob(f"50-projects/*/40-memory/21-slices/{cid}/index.json"))), bool(re.search(r'^(?:status:\s*["\']?frozen["\']?|frozen_by_package:\s*["\']?[A-Za-z])', fm, re.M))
                 cards[cid] = {"id": cid, "stem": fp.stem, "rel": rel, "fp": fp, "otype": (m_ot.group(1) if m_ot else ""), "pid": (m_pj.group(1).strip() if m_pj else ""), "has_ad": ("assets_dir=" in fm), "frozen": is_frz, "body": raw[ei + 5:].split("\n<!-- gewu:auto:start -->", 1)[0], "has_slices": has_sl}
     return cards, udocs, part_bins, a20_dirs
 def _rewrite_body(body: str, rel_up: str, sdir: str, stem: str, fmap: Dict[str, str], drops: Set[str], keep_obs: bool = False, wiki_img: bool = False) -> str:

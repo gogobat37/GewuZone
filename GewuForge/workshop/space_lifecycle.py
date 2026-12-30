@@ -5,6 +5,7 @@ while its engineering evolution is governed by GewuForge inside vol://GewuForge/
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 import hashlib
 import hmac
 import importlib.util
@@ -19,11 +20,50 @@ import subprocess
 import sys
 import tempfile
 import zipfile
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Set, Tuple
+from typing import Any, Dict, Iterator, List, Mapping, Optional, Sequence, Set, Tuple
 
 from kernel.codec import sha256_16
 from kernel.gates import GateEngine
 from kernel.store import IDStore, KernelError, assert_within_fence, atomic_write_text, utc_now_iso
+
+
+@contextmanager
+def _safe_temp_dir(prefix: str = "gw-", dir: Optional[str] = None) -> Iterator[str]:
+    """Windows sandbox ACL-safe temporary directory: cleanup errors never abort callers."""
+    tdir = tempfile.mkdtemp(prefix=prefix, dir=dir)
+    try:
+        yield tdir
+    finally:
+        try:
+            shutil.rmtree(tdir)
+        except OSError:
+            try:
+                if not os.path.islink(tdir):
+                    os.chmod(tdir, 0o700)
+            except OSError:
+                pass
+            try:
+                for r_dir, dnames, fnames in os.walk(tdir, followlinks=False):
+                    for dn in dnames:
+                        dp = os.path.join(r_dir, dn)
+                        if not os.path.islink(dp):
+                            try:
+                                os.chmod(dp, 0o700)
+                            except OSError:
+                                pass
+                    for fn in fnames:
+                        fp = os.path.join(r_dir, fn)
+                        if not os.path.islink(fp):
+                            try:
+                                os.chmod(fp, 0o600)
+                            except OSError:
+                                pass
+            except OSError:
+                pass
+            try:
+                shutil.rmtree(tdir, ignore_errors=True)
+            except OSError:
+                pass
 
 SPACE_TARGET_ID = "GewuSpace"
 _SEMVER_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+(?:[.-][A-Za-z0-9]+)*$")
@@ -338,7 +378,7 @@ def lint_space_pkg(
         errors.append(exc.message)
         file_hashes = {}
 
-    with tempfile.TemporaryDirectory(prefix="gw-pyc-") as _pyc_td:
+    with _safe_temp_dir(prefix="gw-pyc-") as _pyc_td:
         std_ops_rels = tuple(sorted(p.relative_to(space_pkg).as_posix() for p in (space_pkg / "GewuSpace/tools/std-ops").glob("*.py"))) if (space_pkg / "GewuSpace/tools/std-ops").is_dir() else ()
         for py_rel in (*_PY_CHECK_RELS, *std_ops_rels):
             pf = space_pkg / py_rel
@@ -660,7 +700,7 @@ def trial_space(*, runtime: Any, engine_mod: Any, opts: Dict[str, Any]) -> Dict[
             and not k.startswith(("GEWU_", "PYTHON", "DYLD_", "LD_", "OPENCODE_", "CLAUDE_", "CODEX_", "CURSOR_", "ANTIGRAVITY_", "WINDSURF_", "TRAE_", "CLINE_", "ROO_CODE_", "GEMINI_CLI_", "COPILOT_AGENT_", "GH_COPILOT_", "AIDER_", "OPENHANDS_", "QODER_", "LINGMA_", "QWEN_CODE_", "CODEBUDDY_", "COMATE_", "KIMI_CLI_", "KIMI_CODE_", "KIMI_AGENT", "DEEPSEEK_CLI_", "DEEPSEEK_AGENT", "CODEGEEX_", "AUTOGLM_", "CODEARTS_", "CATPAW_", "IFLYCODE_"))
         }
         probes: List[Dict[str, Any]] = []
-        with tempfile.TemporaryDirectory(prefix="gw-space-trial-") as td:
+        with _safe_temp_dir(prefix="gw-space-trial-") as td:
             tws = Path(td).resolve()
             shutil.copytree(sp_pkg, tws, dirs_exist_ok=True, symlinks=False)
             atomic_write_text(tws / "AGENTS.md", "# GewuSpace Standalone Trial\n\n独立运行时试车空间。\n")
@@ -1133,7 +1173,7 @@ def upgrade_space(*, runtime: Any, engine_mod: Any, opts: Dict[str, Any]) -> Dic
         except Exception as exc:  # noqa: BLE001
             raise KernelError("E_GOVERNANCE_CORRUPT", f"读取目标空间 governance.yaml 失败：{exc}", halt=True) from exc
 
-    with tempfile.TemporaryDirectory(prefix="gw-sp-upg-") as td:
+    with _safe_temp_dir(prefix="gw-sp-upg-") as td:
         tdir = Path(td)
         if is_zip:
             pkg_mod._safe_extract_zip(src_path, tdir)

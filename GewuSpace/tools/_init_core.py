@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
 from datetime import datetime, timezone
 import hashlib
 import importlib.util
@@ -17,7 +18,23 @@ import sys
 import tempfile
 import urllib.request
 import zipfile
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Iterator, List, Optional, Tuple
+
+
+@contextmanager
+def _safe_temp_dir(prefix: str = "gw-", dir: Optional[str] = None) -> Iterator[str]:
+    if _COMMON is not None and hasattr(_COMMON, "safe_temp_dir"):
+        with _COMMON.safe_temp_dir(prefix=prefix, dir=dir) as td:
+            yield td
+        return
+    tdir = tempfile.mkdtemp(prefix=prefix, dir=dir)
+    try:
+        yield tdir
+    finally:
+        try:
+            shutil.rmtree(tdir, ignore_errors=True)
+        except OSError:
+            pass
 
 
 def _load_common():
@@ -901,7 +918,7 @@ def install_portable_mingit(root: Path, host_arch: str) -> str:
     git_dir = root / ".runtime/install-env/git"
     git_exe = git_dir / "cmd/git.exe"
     notice(f"▶ 未检测到本机 Git，正在从国内镜像下载便携版 MinGit {MINGIT_VERSION} ({host_arch}) 到工作区...", "warn", allow_color=False)
-    with tempfile.TemporaryDirectory(prefix="gewu-git-dl-") as td:
+    with _safe_temp_dir(prefix="gewu-git-dl-") as td:
         archive = Path(td) / fname
         downloaded = False
         for base in MINGIT_MIRRORS:

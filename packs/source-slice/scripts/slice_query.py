@@ -61,8 +61,8 @@ def _match_text(text: str, q: str, mode: str, is_regex: bool) -> bool:
 
 
 def _parse_cards_ro(sroot: Path, sdir: str, edir: str, cold_dir: str = "_inactive") -> Dict[str, Dict[str, Any]]:
-    skip_top = {sdir.split("/")[0], edir.split("/")[0], "00-index", "00-dropzone", "05-dropzone", "10-journal", "50-workbench", "60-workbench", "K02-workbench", "_shadows", "_rehearsals"}
-    skip_seg = {"release", "reviews", "50-workbench", "60-workbench", "K02-workbench", "S10-system", "K01-decision", "G01a-dropzone", "10-origin", "20-assets", "slices", "30-slices", "35-slice-tags", "40-figures", "45-figure-tags", "21-slices", "97-attic", "evidence", *({cold_dir} if cold_dir else set())}
+    skip_top = {sdir.split("/")[0], edir.split("/")[0], "00-index", "00-dropzone", "05-dropzone", "G01-dropzone", "G03-slices", "G04-figures", "M01-decision", "M02-workbench", "10-journal", "50-workbench", "60-workbench", "K02-workbench", "_shadows", "_rehearsals"}
+    skip_seg = {"release", "reviews", "50-workbench", "60-workbench", "K02-workbench", "M01-decision", "M02-workbench", "S10-system", "K01-decision", "G01-dropzone", "G01a-dropzone", "G03-slices", "G04-figures", "10-origin", "20-assets", "slices", "30-slices", "35-slice-tags", "40-figures", "45-figure-tags", "21-slices", "97-attic", "evidence", *({cold_dir} if cold_dir else set())}
     cards: Dict[str, Dict[str, Any]] = {}
     for fp in (sorted(sroot.rglob("*.md")) if sroot.is_dir() else ()):
         if not fp.is_file() or fp.is_symlink(): continue

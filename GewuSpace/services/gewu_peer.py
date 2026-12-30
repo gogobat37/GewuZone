@@ -18,6 +18,7 @@ Batch 5 (SYS-Track-D, Python 3.9+ stdlib only):
 from __future__ import annotations
 
 import base64
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 import hashlib
 import http.client
@@ -35,8 +36,47 @@ import sys
 import tempfile
 import threading
 import time
-from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, Iterator, List, Mapping, Optional, Sequence, Tuple
 from urllib.parse import parse_qs, urlparse
+
+
+@contextmanager
+def _safe_temp_dir(prefix: str = "gw-", dir: Optional[str] = None) -> Iterator[str]:
+    """Windows sandbox ACL-safe temporary directory: cleanup errors never abort callers."""
+    tdir = tempfile.mkdtemp(prefix=prefix, dir=dir)
+    try:
+        yield tdir
+    finally:
+        try:
+            shutil.rmtree(tdir)
+        except OSError:
+            try:
+                if not os.path.islink(tdir):
+                    os.chmod(tdir, 0o700)
+            except OSError:
+                pass
+            try:
+                for r_dir, dnames, fnames in os.walk(tdir, followlinks=False):
+                    for dn in dnames:
+                        dp = os.path.join(r_dir, dn)
+                        if not os.path.islink(dp):
+                            try:
+                                os.chmod(dp, 0o700)
+                            except OSError:
+                                pass
+                    for fn in fnames:
+                        fp = os.path.join(r_dir, fn)
+                        if not os.path.islink(fp):
+                            try:
+                                os.chmod(fp, 0o600)
+                            except OSError:
+                                pass
+            except OSError:
+                pass
+            try:
+                shutil.rmtree(tdir, ignore_errors=True)
+            except OSError:
+                pass
 
 PEER_SCHEMA = "gewu.peer/v1"
 RELAY_SCHEMA = "gewu.relay/v1"
@@ -2105,7 +2145,7 @@ class PeerManager:
     def _run_pack_pre_audit(self, manifest: Mapping[str, Any]) -> Dict[str, Any]:
         if str(manifest.get("kind") or "") != "pack" or self.pack_mod is None:
             return {"scanned": False}
-        with tempfile.TemporaryDirectory(prefix="gewu-inbox-aud-") as td:
+        with _safe_temp_dir(prefix="gewu-inbox-aud-") as td:
             sd = Path(td) / "pack"
             sd.mkdir(parents=True, exist_ok=True)
             for ent in (manifest.get("files") or []):

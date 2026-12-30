@@ -1,5 +1,5 @@
 {
-  "assets_files_sha16": "a5ebc911223f81fa",
+  "assets_files_sha16": "d19cd3977587ce5d",
   "domain_id": "GewuAudit",
   "file_count": 19,
   "files": {
@@ -18,11 +18,11 @@
     "skills/audit-remediate/SKILL.md": "8f8efbef0faf8018",
     "skills/audit-run/SKILL.md": "ee07c7476e79e4b8",
     "tools/audit_checks_compliance.py": "4a8a19a1a65a6b56",
-    "tools/audit_checks_copilot.py": "53f27569dd1ea067",
+    "tools/audit_checks_copilot.py": "93215a76d0bd3b5b",
     "tools/audit_checks_naming.py": "a8e9737211c26451",
     "tools/audit_checks_security.py": "c1bd57bf58cbf9a8",
     "tools/audit_runner.py": "67463264df97a5b1"
   },
   "schema": "gewu.domain-assets-seal/v1",
-  "sealed_at": "2026-12-29T05:05:19Z"
+  "sealed_at": "2026-12-30T08:56:43Z"
 }

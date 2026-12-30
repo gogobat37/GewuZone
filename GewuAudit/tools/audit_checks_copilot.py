@@ -2,11 +2,14 @@
 """Pure read-only runtime forensics for WebOS copilot ledger (`--profile copilot-forensics`)."""
 from __future__ import annotations
 
-import argparse, hashlib, json, re
+import argparse, hashlib, json, re, sys
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Set, Tuple
 
+_TOOLS_DIR = Path(__file__).resolve().parent
+if str(_TOOLS_DIR) not in sys.path:
+    sys.path.insert(0, str(_TOOLS_DIR))
 import audit_checks_security as _sec
 
 _UNMANAGED_SEGS = frozenset({"M02-workbench", "00-dropzone", "G01-dropzone", "05-dropzone", "60-exports", "M03-exports", "70-exports", "tmp", ".gewu"})
