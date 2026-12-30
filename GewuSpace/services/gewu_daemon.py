@@ -22,7 +22,10 @@ from collections import OrderedDict
 from contextlib import contextmanager
 from datetime import datetime, timezone
 import errno
-import fcntl
+try:
+    import fcntl
+except ImportError:  # Windows has no fcntl; domain_exclusive_lock uses msvcrt
+    fcntl = None  # type: ignore[assignment]
 import fnmatch
 import hmac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -452,11 +455,39 @@ class VolumeSealGuard:
         lock_file = self.locks_dir / f"{domain_id}.lock"
         with tlock:
             with lock_file.open("a+b") as lfp:
-                fcntl.flock(lfp.fileno(), fcntl.LOCK_EX)
-                try:
-                    yield
-                finally:
-                    fcntl.flock(lfp.fileno(), fcntl.LOCK_UN)
+                if os.name == "nt":
+                    import msvcrt
+                    lfp.seek(0, os.SEEK_END)
+                    if lfp.tell() == 0:
+                        lfp.write(b"0")
+                        lfp.flush()
+                    locked = False
+                    for attempt in range(6):
+                        try:
+                            lfp.seek(0)
+                            msvcrt.locking(lfp.fileno(), msvcrt.LK_LOCK, 1)
+                            locked = True
+                            break
+                        except OSError:
+                            if attempt == 5:
+                                raise
+                            time.sleep(0.05 * (attempt + 1))
+                    try:
+                        yield
+                    finally:
+                        if locked:
+                            try:
+                                lfp.seek(0)
+                                msvcrt.locking(lfp.fileno(), msvcrt.LK_UNLCK, 1)
+                            except OSError:
+                                pass
+                else:
+                    assert fcntl is not None
+                    fcntl.flock(lfp.fileno(), fcntl.LOCK_EX)
+                    try:
+                        yield
+                    finally:
+                        fcntl.flock(lfp.fileno(), fcntl.LOCK_UN)
 
     @contextmanager
     def write_transaction(self, domain_id: str) -> Iterator[None]:
@@ -1623,7 +1654,8 @@ def serve_daemon(engine: GewuDaemonEngine, host: str, port: int) -> None:
             if urlparse(self.path).path == "/v1/health":
                 self._send_json(200, {
                     "schema": DAEMON_SCHEMA, "ok": True, "action": "health",
-                    "uid": os.getuid(), "gid": os.getgid(),
+                    "uid": os.getuid() if hasattr(os, "getuid") else 0,
+                    "gid": os.getgid() if hasattr(os, "getgid") else 0,
                     "domains": [d["cli_alias"] for d in engine.domains],
                 })
                 return
