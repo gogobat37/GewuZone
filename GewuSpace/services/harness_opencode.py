@@ -1095,7 +1095,7 @@ class HarnessOpencodeMixin:
         if sel_clean:
             ctx_blocks.append(f'<editor_selection path="{active_file or "current"}">\n{sel_clean[:2500]}\n</editor_selection>')
 
-        d_blk = self._format_domain_context_block(domain_context)
+        d_blk = self._format_domain_context_block(domain_context, sess=sess, is_first=is_first)
         if d_blk:
             ctx_blocks.append(d_blk)
 

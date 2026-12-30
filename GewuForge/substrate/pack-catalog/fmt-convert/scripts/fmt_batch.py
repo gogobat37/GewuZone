@@ -20,7 +20,7 @@ def norm_url(url: str) -> str:
 
 
 def detect_domain_source_meta(dom_dir: Optional[Path]) -> Dict[str, Any]:
-    out = {"object_type": "", "has_source_sha": False, "has_source_url": False, "has_project_id": False, "has_request_key": False, "has_assets_dir": False}
+    out: Dict[str, Any] = {"object_type": "", "valid_object_types": [], "object_blocks": {}, "has_source_sha": False, "has_source_url": False, "has_project_id": False, "has_request_key": False, "has_assets_dir": False}
     if not dom_dir or not (dom_dir / "schema/meta.yaml").is_file(): return out
     txt = (dom_dir / "schema/meta.yaml").read_text("utf-8", errors="ignore")
     out["has_assets_dir"] = bool(re.search(r'assets_dir:\s*(?:\{[^\n]*?\bpath:\s*|\n\s+path:\s*)"[^\"]*\{id\}', txt))
@@ -28,6 +28,8 @@ def detect_domain_source_meta(dom_dir: Optional[Path]) -> Dict[str, Any]:
     for ln in txt.splitlines():
         if m := re.match(r"^  ([a-z][a-z0-9_]*):\s*$", ln): cur_ot = m.group(1); blocks[cur_ot] = []
         elif cur_ot: blocks[cur_ot].append(ln)
+    out["valid_object_types"] = list(blocks.keys())
+    out["object_blocks"] = {k: "\n".join(v) for k, v in blocks.items()}
     for ot, bl in blocks.items():
         bt = "\n".join(bl)
         if "source_sha256" in bt or "origin_file:" in bt:
@@ -103,10 +105,17 @@ def _runtime_py(ws: Path) -> str:
 
 
 def run_convert_batch(dom_p: Path, sc: str, wb_id: str, *, dirs: Sequence[str] = (), files: Sequence[str] = (), project_id: str = "", source_type: str = "", authority_tier: str = "", parallel_threshold: int = 2, max_workers: int = 0, max_batch_bytes: int = 1_500_000, dedup: bool = True, actor: str = "", convert_fn: Optional[Callable[..., Dict[str, Any]]] = None, fmt_script: Optional[Path] = None) -> Dict[str, Any]:
+    dmeta = detect_domain_source_meta(dom_p)
+    valid_ots = list(dmeta.get("valid_object_types") or [])
+    if source_type and valid_ots and source_type not in valid_ots:
+        rec_ot = dmeta.get("object_type") or valid_ots[0]
+        raise ValueError(f"E_UNKNOWN_OBJECT_TYPE: --source-type '{source_type}' 不是域 '{dom_p.name}' 的合法对象类型（可选：{', '.join(valid_ots)}；提示：--source-type 应传 schema 对象类型如 '{rec_ot}'，而非 source_kind）")
+    ot = source_type or dmeta["object_type"] or "source"
+    if source_type:
+        bt = str((dmeta.get("object_blocks") or {}).get(ot) or "")
+        dmeta = {**dmeta, "object_type": ot, **({"has_source_sha": "source_sha256" in bt, "has_source_url": "source_url" in bt, "has_project_id": "project_id" in bt, "has_request_key": "request_key" in bt} if bt else {})}
     sroot, sc, alias, sdir, edir = tool_sdk.resolve_scope_root(dom_p, sc); ws = Path(os.environ.get("GEWU_WORKSPACE_ROOT") or dom_p.parent).resolve()
     wdir = tool_sdk.resolve_workbench_dir(sroot, wb_id, sdir); wdir.mkdir(parents=True, exist_ok=True)
-    dmeta = detect_domain_source_meta(dom_p); ot = source_type or dmeta["object_type"] or "source"
-    if source_type: dmeta = {**dmeta, "object_type": ot}
     inputs = _collect_inputs(sroot, dirs, files, project_id)
     body_idx = load_body_sha_index(ws, alias, sc, ot, actor=actor) if dedup else {}
     reused_ids, duplicates, batch_dups, oversized, errors, to_conv, seen_sha = [], [], [], [], [], [], {}
@@ -171,7 +180,9 @@ def run_convert_batch(dom_p: Path, sc: str, wb_id: str, *, dirs: Sequence[str] =
     bfiles = [tool_sdk.atomic_write_sandbox(sroot, wdir / f"batch-put-{ci:02d}.json", json.dumps(ch, ensure_ascii=False, indent=2) + "\n", system_dir=sdir, exports_dir=edir).relative_to(sreal).as_posix() for ci, ch in enumerate(chunks, 1)]
     if len(chunks) == 1: tool_sdk.atomic_write_sandbox(sroot, wdir / "batch-put.json", json.dumps(chunks[0], ensure_ascii=False, indent=2) + "\n", system_dir=sdir, exports_dir=edir)
     mf_p = tool_sdk.atomic_write_sandbox(sroot, wdir / "batch-manifest.json", json.dumps({"items": manifest_items, "reused_ids": list(dict.fromkeys(reused_ids)), "duplicates": duplicates, "batch_files": bfiles}, ensure_ascii=False, indent=2) + "\n", system_dir=sdir, exports_dir=edir)
-    return {"total_inputs": len(inputs), "converted_count": len(ops), "duplicate_count": len(duplicates), "batch_duplicate_count": len(batch_dups), "oversized_count": len(oversized), "error_count": len(errors), "parallel_used": parallel_used, "workers": workers, "parallel_threshold": parallel_threshold, "reused_ids": list(dict.fromkeys(reused_ids)), "duplicates": duplicates, "batch_duplicates": batch_dups, "oversized_files": oversized, "errors": errors, "batch_files": bfiles, "batch_file": (bfiles[0] if bfiles else ""), "manifest_file": mf_p.relative_to(sreal).as_posix(), "next_put_commands": [f'./gewu.command {alias} put --scope "{sc}" --batch {bf}' for bf in bfiles]}
+    next_cmds = [f'./gewu.command {alias} put --scope "{sc}" --batch {bf}' for bf in bfiles]
+    summary = f"已转译 {len(ops)}/{len(inputs)} 篇（去重复用 {len(duplicates)}，批内去重 {len(batch_dups)}，超限 {len(oversized)}，失败 {len(errors)}），生成 {len(bfiles)} 个入库批次"
+    return {"total_inputs": len(inputs), "converted_count": len(ops), "duplicate_count": len(duplicates), "batch_duplicate_count": len(batch_dups), "oversized_count": len(oversized), "error_count": len(errors), "parallel_used": parallel_used, "workers": workers, "parallel_threshold": parallel_threshold, "reused_ids": list(dict.fromkeys(reused_ids)), "duplicates": duplicates, "batch_duplicates": batch_dups, "oversized_files": oversized, "errors": errors, "batch_files": bfiles, "batch_file": (bfiles[0] if bfiles else ""), "manifest_file": mf_p.relative_to(sreal).as_posix(), "next_put_command": (next_cmds[0] if next_cmds else ""), "next_put_commands": next_cmds, "summary": summary}
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:

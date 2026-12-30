@@ -1260,14 +1260,36 @@ class WebVolumesAndTasksMixin:
         cur_tags = list(cur.get("tags") or [])
         if explicit_tags is not None:
             new_tags = [str(t).strip().lstrip("#") for t in explicit_tags if str(t).strip()][:12]
-        elif overwrite or not cur_tags:
-            new_tags = list(extracted.get("tags") or cur_tags)[:12]
+        elif filename:
+            # File uploads / web fetches may seed topic tags once when the task has no tags yet (or on explicit overwrite)
+            if overwrite or not cur_tags:
+                new_tags = list(extracted.get("tags") or cur_tags)[:12]
+            else:
+                new_tags = list(cur_tags)
         else:
-            merged_t = list(cur_tags)
-            for t in (extracted.get("tags") or []):
-                if t not in merged_t and len(merged_t) < 8:
-                    merged_t.append(t)
-            new_tags = merged_t
+            # Chat turns MUST NOT pollute MANIFEST tags with tokenized casual messages;
+            # only merge explicit #hashtags / frontmatter tags if the user actually wrote them.
+            exp_chat_tags = list(extracted.get("explicit_tags") or [])
+            if overwrite and exp_chat_tags:
+                new_tags = exp_chat_tags[:12]
+            elif exp_chat_tags:
+                merged_t = list(cur_tags)
+                for t in exp_chat_tags:
+                    if t not in merged_t and len(merged_t) < 8:
+                        merged_t.append(t)
+                new_tags = merged_t
+            else:
+                new_tags = list(cur_tags)
+
+        changed = (
+            new_title != cur_title
+            or new_short != cur_short
+            or new_summary != cur_summary
+            or new_tags != cur_tags
+        )
+        if not changed and not overwrite and not explicit_title and explicit_tags is None and explicit_summary is None:
+            cur["scope"] = scope
+            return cur
 
         origin_tid = str(cur.get("origin_task_id") or "").strip() or (scope if dm.is_ephemeral_task_id(scope) else "")
         cur["title"] = new_title

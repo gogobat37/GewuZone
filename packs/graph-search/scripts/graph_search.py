@@ -55,7 +55,8 @@ def _cmd_search(sroot: Path, sdir: str, a: argparse.Namespace) -> Dict[str, Any]
         if a.verbose:
             base["stem"] = d["stem"]
         if eff_mode != "locate":
-            psg, sec, tr = extract_passage(d["body"], terms + ext_terms, d["doc_type"], a.passage_max_chars)
+            eff_cap = a.passage_max_chars if a.passage_max_chars > 0 else (1200 if eff_mode == "deep" else 500)
+            psg, sec, tr = extract_passage(d["body"], terms + ext_terms, d["doc_type"], eff_cap)
             base.update({"passage": psg, "passage_truncated": tr, **({"section": sec} if sec else {})})
         if eff_mode == "deep" or eff_hops > 0:
             base.update(graph_details(rel, docs, resolver, in_links, acc_fn, snorm, max(2 if eff_mode == "deep" else 0, eff_hops), verbose=bool(a.verbose)))
@@ -134,7 +135,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap = argparse.ArgumentParser(description="Pure read-only graph search (BM25 + authority + multi-hop + grep + unlinked clusters + moc-weave)")
     sub = ap.add_subparsers(dest="cmd", required=True)
     specs = {
-        "search": [(("--domain-dir",), dict(required=True)), (("--scope",), dict(default="default")), (("--topic", "--project"), dict(dest="topic", default="")), (("--query",), dict(default="")), (("--terms",), dict(default="")), (("--mode",), dict(choices=["default", "deep", "locate"], default="default")), (("--deep",), dict(action="store_true")), (("--hops",), dict(type=int, default=-1)), (("--boost",), dict(choices=["hybrid", "text"], default="hybrid")), (("--top-k", "--limit"), dict(dest="top_k", type=int, default=10)), (("--zone",), dict(default="")), (("--doc-type",), dict(default="")), (("--include-source",), dict(action="store_true")), (("--include-artifacts",), dict(action="store_true")), (("--include-attic",), dict(action="store_true")), (("--include-workbench",), dict(action="store_true")), (("--passage-max-chars",), dict(type=int, default=1200)), (("--verbose",), dict(action="store_true")), (("--no-expand",), dict(action="store_true"))],
+        "search": [(("--domain-dir",), dict(required=True)), (("--scope",), dict(default="default")), (("--topic", "--project"), dict(dest="topic", default="")), (("--query",), dict(default="")), (("--terms",), dict(default="")), (("--mode",), dict(choices=["default", "deep", "locate"], default="default")), (("--deep",), dict(action="store_true")), (("--hops",), dict(type=int, default=-1)), (("--boost",), dict(choices=["hybrid", "text"], default="hybrid")), (("--top-k", "--limit"), dict(dest="top_k", type=int, default=10)), (("--zone",), dict(default="")), (("--doc-type",), dict(default="")), (("--include-source",), dict(action="store_true")), (("--include-artifacts",), dict(action="store_true")), (("--include-attic",), dict(action="store_true")), (("--include-workbench",), dict(action="store_true")), (("--passage-max-chars",), dict(type=int, default=0)), (("--verbose",), dict(action="store_true")), (("--no-expand",), dict(action="store_true"))],
         "get": [(("--domain-dir",), dict(required=True)), (("--scope",), dict(default="default")), (("--ids",), dict(required=True)), (("--outline",), dict(action="store_true")), (("--section",), dict(default="")), (("--start-line",), dict(type=int, default=0)), (("--end-line",), dict(type=int, default=0))],
         "grep": [(("--domain-dir",), dict(required=True)), (("--scope",), dict(default="default")), (("--topic", "--project"), dict(dest="topic", default="")), (("--pattern",), dict(required=True)), (("--regex",), dict(action="store_true")), (("--include-source",), dict(action="store_true")), (("--include-artifacts",), dict(action="store_true")), (("--include-attic",), dict(action="store_true")), (("--include-workbench",), dict(action="store_true")), (("--top-k", "--limit"), dict(dest="top_k", type=int, default=25))],
         "brief": [(("--domain-dir",), dict(required=True)), (("--scope",), dict(default="default")), (("--topic", "--project"), dict(dest="topic", default="")), (("--list-workbench",), dict(action="store_true")), (("--verbose",), dict(action="store_true"))],
@@ -178,9 +179,20 @@ def main(argv: Optional[List[str]] = None) -> int:
                         all_topics.update(c.name for c in pd.iterdir() if c.is_dir() and not c.is_symlink() and not c.name.startswith("."))
                 except OSError:
                     pass
+            open_gaps = []
+            for d in sorted(scoped, key=lambda x: x["id"]):
+                if d["zone"] != "moc" or d["status"] in COLD_STS:
+                    continue
+                gn = (d.get("meta") or {}).get("gap_notes")
+                if isinstance(gn, list):
+                    gn_s = "; ".join(str(x).strip() for x in gn if str(x).strip())
+                else:
+                    gn_s = str(gn or "").strip()
+                if gn_s:
+                    open_gaps.append({"id": d["id"], "title": d["title"], "topic": d["topic"], "gap_notes": gn_s})
             ul_raw = discover_unlinked_clusters(docs, resolver, topic=a.topic, min_cluster=3, include_mapped=False)
             ul_out: Any = ul_raw if a.verbose else {"topic": ul_raw.get("topic"), "candidate_atomic_count": ul_raw.get("candidate_atomic_count", 0), "cluster_count": ul_raw.get("cluster_count", 0), "proto_cluster_count": ul_raw.get("proto_cluster_count", 0), "clusters": [{k: c[k] for k in ("suggested_title", "topic", "size", "hub_id", "hub_title", "epistemic_breakdown") if k in c} for c in (ul_raw.get("clusters") or [])], "hint": "传 --verbose 或改调 unlinked 子命令可查看完整孤岛卡片明细"}
-            data = {"topic": a.topic or "*", "topics": sorted(all_topics), "counts_by_zone": by_z, **({"counts_by_topic": {k: by_t[k] for k in sorted(by_t)}} if by_t else {}), **({"workbench_files": wb_list} if wb_list is not None else {}), "unlinked_summary": ul_out, **({"unreadable_skipped": skipped} if skipped else {})}
+            data = {"topic": a.topic or "*", "topics": sorted(all_topics), "counts_by_zone": by_z, **({"counts_by_topic": {k: by_t[k] for k in sorted(by_t)}} if by_t else {}), **({"open_gaps": open_gaps} if open_gaps else {}), **({"workbench_files": wb_list} if wb_list is not None else {}), "unlinked_summary": ul_out, **({"unreadable_skipped": skipped} if skipped else {})}
         sys.stdout.write(json.dumps({"ok": True, "pack": "graph-search", "action": a.cmd, "data": data}, ensure_ascii=False, indent=2) + "\n")
         return 0
     except Exception as exc:  # noqa: BLE001

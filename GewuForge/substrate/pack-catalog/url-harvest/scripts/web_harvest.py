@@ -9,7 +9,7 @@ from typing import Any, Dict, List, Optional, Tuple
 for _d in (Path(__file__).resolve().parent, Path(__file__).resolve().parents[2], Path(__file__).resolve().parents[3] / "tool-catalog", Path(__file__).resolve().parents[3] / "tools"):
     if ((_d / "tool_sdk.py").is_file() or (_d / "url_helper.py").is_file()) and str(_d) not in sys.path: sys.path.insert(0, str(_d))
 import tool_sdk
-from url_helper import DEFAULT_MIN_IMG_BYTES, DEFAULT_MIN_IMG_PX, check_url, classify_downloaded_content, download_doc_attachment, download_image_asset, download_url_with_final, is_doc_attachment_url, is_small_image, normalize_web_url, parse_url_request
+from url_helper import DEFAULT_MIN_IMG_BYTES, DEFAULT_MIN_IMG_PX, _build_ssl_context, check_url, classify_downloaded_content, classify_fetch_error, download_doc_attachment, download_image_asset, download_url_with_final, is_doc_attachment_url, is_small_image, normalize_web_url, parse_url_request
 
 _TOKEN_RE, _MD_IMG_RE = re.compile(r"[A-Za-z0-9_]{2,}|[\u4e00-\u9fff]"), re.compile(r"!\[([^\]]*)\]\(\s*(?:<([^>\n]+)>|([^)\s\"']+))(\s+(?:\"[^\"]*\"|'[^']*'))?\s*\)")
 _MD_LINK_RE = re.compile(r"(?<!!)\[([^\]]*)\]\(\s*(?:<([^>\n]+)>|([^)\s\"']+))(\s+(?:\"[^\"]*\"|'[^']*'))?\s*\)")
@@ -46,7 +46,7 @@ def _fetch_json(sroot: Path, endpoint: str, payload: Optional[Dict[str, Any]], h
     check_url(sroot, endpoint)
     body = json.dumps(payload).encode("utf-8") if payload is not None else None
     hdrs = {"Accept": "application/json", "User-Agent": "GewuPack-Harvest/1", **headers, **({"Content-Type": "application/json"} if body is not None else {})}
-    with urllib.request.urlopen(urllib.request.Request(endpoint, data=body, headers=hdrs, method="POST" if body is not None else "GET"), timeout=20) as resp:
+    with urllib.request.urlopen(urllib.request.Request(endpoint, data=body, headers=hdrs, method="POST" if body is not None else "GET"), timeout=20, context=_build_ssl_context()) as resp:
         return json.loads(resp.read(4 * 1024 * 1024).decode("utf-8", "replace"))
 
 
@@ -230,7 +230,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             waves = [json.loads(x) for x in ckpt.read_text("utf-8").splitlines() if x.strip()] if ckpt.is_file() else []
             urls = list(dict.fromkeys(u for w in waves for u in (w.get("pending_urls") or []))) if a.cmd == "resume" else [u.strip() for u in re.split(r"[\r\n,]+", a.urls) if u.strip().startswith(("http://", "https://"))]
             if getattr(a, "dropzone", False):
-                dz_roots = [*(sroot / dz for dz in ("00-dropzone", "05-dropzone") if (sroot / dz).is_dir() and not (sroot / dz).is_symlink()), *(p / dz for p in (sorted((sroot / "50-projects").iterdir()) if (sroot / "50-projects").is_dir() else ()) for dz in ("00-dropzone", "05-dropzone") if p.is_dir() and not p.is_symlink() and (p / dz).is_dir() and not (p / dz).is_symlink())]
+                dz_roots = [*(sroot / dz for dz in ("G01-dropzone", "00-dropzone", "05-dropzone") if (sroot / dz).is_dir() and not (sroot / dz).is_symlink()), *(p / dz for p in (sorted((sroot / "50-projects").iterdir()) if (sroot / "50-projects").is_dir() else ()) for dz in ("G01-dropzone", "00-dropzone", "05-dropzone") if p.is_dir() and not p.is_symlink() and (p / dz).is_dir() and not (p / dz).is_symlink())]
                 for fp in (f for dz_r in dz_roots for f in sorted(dz_r.rglob("*")) if f.is_file() and not f.is_symlink() and f.suffix.lower() in (".url", ".urls", ".txt", ".md")):
                     raw_u = fp.read_text("utf-8-sig", errors="ignore")
                     pr = parse_url_request(raw_u)
@@ -249,7 +249,8 @@ def main(argv: Optional[List[str]] = None) -> int:
                     r0 = _stage_file_content(sroot, ws_r, wdir / "ex" / uh, dl_f, u0, fin_u, sdir, edir, a.depth, a.min_chars, link_prefix=lpfx, has_assets_dir=has_ad, wiki_img=w_img, alias=alias, sc=sc, project_id=a.project_id, fetch_imgs=not a.no_images, fetch_atts=not a.no_attachments, max_att_bytes=max_att_b, min_img_px=a.min_image_px, min_img_bytes=a.min_image_bytes)
                     res_map[i0] = (u0, {**r0, "timing_ms": {"fetch_ms": int((t1 - t0) * 1000), "convert_ms": int((time.monotonic() - t1) * 1000)}}, None)
                 except Exception as exc:
-                    res_map[i0] = (u0, None, {"url": u0, "error_type": type(exc).__name__, "reason": tool_sdk.redact_paths(str(exc), scope_root=sroot, domain_id=dom.name, scope_id=sc), "fetch_ms": int((time.monotonic() - t0) * 1000)})
+                    ec_info = classify_fetch_error(exc)
+                    res_map[i0] = (u0, None, {"url": u0, "error_type": type(exc).__name__, "error_code": ec_info["error_code"], "error_category": ec_info["error_category"], "reason": tool_sdk.redact_paths(str(exc), scope_root=sroot, domain_id=dom.name, scope_id=sc), **({"hint": ec_info["hint"]} if ec_info.get("hint") else {}), "fetch_ms": int((time.monotonic() - t0) * 1000)})
             nw = min(max(1, int(a.workers)), max(1, len(todo)))
             if nw > 1 and len(todo) > 1:
                 q_u: "queue.Queue[Optional[Tuple[int, str]]]" = queue.Queue()

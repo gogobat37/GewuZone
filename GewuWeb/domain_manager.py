@@ -1223,12 +1223,16 @@ def extract_metadata_from_text(text: str, *, filename: str = "", fallback_title:
         joined = " ".join(prose_lines)
         summary = re.sub(r"\s+", " ", joined).strip()[:160]
 
+    explicit_tags_raw = list(tags)
+
     # Auto-derive crisp tags from title/summary ONLY when no explicit tags were provided
     if not tags:
         stop_words = {
             "我们", "需要", "一个", "进行", "以及", "关于", "研究", "分析", "设计", "系统", "方案", "文档", "报告",
             "任务", "流程", "项目", "内容", "主要", "如何", "支持", "可以", "通过", "基于", "相关", "探讨", "实现",
-            "the", "and", "for", "with", "this", "that",
+            "继续", "执行", "开始", "停止", "重试", "确认", "好的", "收到", "谢谢", "看看", "状态", "什么状态", "什么状态了",
+            "问题描述", "描述一下", "这个问题", "优化了", "进展", "目前", "现在", "一下", "这里", "这个", "那个",
+            "the", "and", "for", "with", "this", "that", "ok", "yes", "continue",
         }
         cand_src = title or summary
         # Split on punctuation and common Chinese particles/conjunctions so phrases stay intact
@@ -1241,6 +1245,12 @@ def extract_metadata_from_text(text: str, *, filename: str = "", fallback_title:
             if len(tags) >= 4:
                 break
 
+    dedup_explicit: List[str] = []
+    for t in explicit_tags_raw:
+        ts = t.strip().lstrip("#")[:18]
+        if ts and ts not in dedup_explicit:
+            dedup_explicit.append(ts)
+
     dedup_tags: List[str] = []
     for t in tags:
         ts = t.strip().lstrip("#")[:18]
@@ -1249,7 +1259,13 @@ def extract_metadata_from_text(text: str, *, filename: str = "", fallback_title:
     short_title = sanitize_short_title(title if title != fallback_title else "")
     if not short_title and dedup_tags:
         short_title = sanitize_short_title("-".join(dedup_tags[:2]))
-    return {"title": title, "short_title": short_title, "summary": summary, "tags": dedup_tags[:6]}
+    return {
+        "title": title,
+        "short_title": short_title,
+        "summary": summary,
+        "tags": dedup_tags[:6],
+        "explicit_tags": dedup_explicit[:8],
+    }
 
 
 def match_file_to_gate(

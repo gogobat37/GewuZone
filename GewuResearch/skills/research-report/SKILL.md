@@ -27,6 +27,6 @@ python3 packs/fmt-convert/scripts/fmt_convert.py validate-svg S10-system/tmp/<wb
 ./gewu.command research put --scope <任务目录> --id <ART-ID> --set asset_count=1 --attach assets_dir=S10-system/tmp/<wb-id>/assets
 ```
 
-## 3. `G07` 门禁核验
+## 3. `G07` 门禁核验与收尾清理
 
-置 `status=in_review` → `gate --scope <任务目录> --id G07 --package <ART-ID> --mode review-pack --focused` → `record-review`（`self_checklist` 或异源只读 Subagent `subagent_blind`）→ 置 `status=approved`；完成后关闭 `workbench`。
+置 `status=in_review` → `gate --scope <任务目录> --id G07 --package <ART-ID> --mode review-pack --focused` → `record-review`（`self_checklist` 或异源只读 Subagent `subagent_blind`）→ 置 `status=approved`；结项收尾务必执行 `./gewu.command research tool workbench close --scope <任务目录> --id <wb-id>` 关闭临时工作台，避免残留未关闭的 `S10-system/tmp/wb-*`。若同一门禁或工具连续 2 次触发 `E_KERNEL_INTERNAL` 等平台内部异常，应立即停手向人类汇报，不再重复试错。

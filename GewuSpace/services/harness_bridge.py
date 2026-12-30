@@ -1651,12 +1651,15 @@ class HarnessBridge(_CLI_MOD.HarnessCliDriversMixin, _OC_MOD.HarnessOpencodeMixi
         eff_droot = Path(self.host_data_root) if (self.host_data_root and mode == "host_bridge") else self.data_root
         eff_ws_dir = self._effective_workspace_dir(mode)
         eff_tdir = (eff_droot / f"{cur_dom}-data" / eff_sc) if eff_sc not in ("default", "0000-default") else (eff_droot / f"{cur_dom}-data")
+        is_win = os.name == "nt"
+        gw_cmd = ".\\gewu.cmd" if is_win else "./gewu.command"
+        py_cmd = "python" if is_win else "python3"
         m_hex = re.search(r"(\d{4}-[0-9a-fA-F]{8})$", eff_sc)
         mf_name = f"MANIFEST-{m_hex.group(1)}.md" if m_hex else f"MANIFEST-{eff_sc}.md"
         perm_short = {
             "plan": "Plan只读规划（仅检索推演，禁写盘）",
-            "normal": f"Normal共创（草稿直写 M02-workbench/，正式卡走 ./gewu.command {alias} put --scope {eff_sc}）",
-            "auto": f"Auto自主（正式卡走 ./gewu.command {alias} put --scope {eff_sc}，0444封存与门禁签批不变）",
+            "normal": f"Normal共创（草稿直写 M02-workbench/，正式卡走 {gw_cmd} {alias} put --scope {eff_sc}）",
+            "auto": f"Auto自主（正式卡走 {gw_cmd} {alias} put --scope {eff_sc}，0444封存与门禁签批不变）",
         }[eff_perm]
 
         if eff_sc in ("", "default", "0000-default"):
@@ -1675,9 +1678,9 @@ class HarnessBridge(_CLI_MOD.HarnessCliDriversMixin, _OC_MOD.HarnessOpencodeMixi
             compact_block = f"\n{str(sess.pop('compact_summary', ''))}\n" if sess.get("compact_summary") else ""
             return (
                 f"[格物 WebOS 自由随手对话模式] scope=default permission={eff_perm}\n"
-                f"- 格物工作区根目录：`{eff_ws_dir}`（已锚定于格物空间，可直接识别 `AGENTS.md` 与 `.agents/skills/` 技能）\n"
+                f"- 格物工作区根目录：`{eff_ws_dir}`（网关入口：`{gw_cmd}` · Python：`{py_cmd}`；可直接识别 `AGENTS.md` 与 `.agents/skills/` 技能）\n"
                 f"- 当前为普通交互聊天，**未绑定任何具体业务任务**；请直接、简洁地回应用户的问题或闲聊。\n"
-                f"- **禁止擅自创建新任务目录、初始化作用域或写入业务卡片**；仅当用户明确要求立项、建卡或处理某具体任务时，再引导用户新建任务或在对应域工作流中执行。\n"
+                f"- **禁止擅自创建新任务目录、初始化作用域或写入业务卡片**；仅当用户明确要求立项、建卡或处理某具体任务时再写入。若自由对话为已有研究课题补全了外部证据或可复用检索路径，可先征得用户确认，再以 `{gw_cmd} research put --scope <已有课题> --type slip` 轻量沉淀 1 张 `SLP` 书签卡（不走完整 G01–G07 流程）。\n"
                 f"{actor_line}{compact_block}"
             )
 
@@ -1709,9 +1712,9 @@ class HarnessBridge(_CLI_MOD.HarnessCliDriversMixin, _OC_MOD.HarnessOpencodeMixi
         sub_hint = f"；若派生子代理请传 `--parent-session {sid_cur} --depth {next_dep}`" if (is_resident_eng and sid_cur) else ""
         actor_line = (
             (
-                f"- 执勤身份（已自动签到）：`{actor_hint}`（执行 `./gewu.command` 写操作请显式携带 `--actor {actor_hint}`，无需重复 `checkin`{sub_hint}）\n"
+                f"- 执勤身份（已自动签到）：`{actor_hint}`（执行 `{gw_cmd}` 写操作请显式携带 `--actor {actor_hint}`，无需重复 `checkin`{sub_hint}）\n"
                 if is_resident_eng else
-                f"- 执勤身份（已自动签到）：`{actor_hint}`（环境变量 `GEWU_ACTOR` 已注入，直接调 `./gewu.command` 或附 `--actor {actor_hint}` 即可，无需重复 `checkin`）\n"
+                f"- 执勤身份（已自动签到）：`{actor_hint}`（环境变量 `GEWU_ACTOR` 已注入，直接调 `{gw_cmd}` 或附 `--actor {actor_hint}` 即可，无需重复 `checkin`）\n"
             )
             if actor_hint else ""
         )
@@ -1721,45 +1724,111 @@ class HarnessBridge(_CLI_MOD.HarnessCliDriversMixin, _OC_MOD.HarnessOpencodeMixi
         return (
             f"[格物 WebOS 当前锚定上下文] domain={cur_dom} alias={alias} scope={eff_sc} permission={eff_perm}\n"
             f"- 精确物理路径：workspace=`{eff_ws_dir}` · data_root=`{eff_droot}` · task_dir=`{eff_tdir}` · 清单=`{mf_name}`（文档固定 ID 不移动，仅 `put --id <ID> --set status=<状态>`）\n"
-            f"- 清单同步命令（严禁手写脚本硬改 `{mf_name}`）：`./gewu.command space manifest-sync --domain {cur_dom} --scope {eff_sc} --title \"<标题>\" --short-title \"<短标题>\" --summary \"<摘要>\" --tags \"<标签1,标签2>\" --sync-gates`\n"
+            f"- 清单同步命令（严禁手写脚本硬改 `{mf_name}`）：`{gw_cmd} space manifest-sync --domain {cur_dom} --scope {eff_sc} --title \"<标题>\" --short-title \"<短标题>\" --summary \"<摘要>\" --tags \"<标签1,标签2>\" --sync-gates`\n"
             f"{actor_line}"
             f"- 门禁与目录（1:1）：{dir_line}\n"
-            f"- 技能直达（Python 统一用 `python3`）：{sk_line}\n"
+            f"- 技能直达（网关 `{gw_cmd}` · Python `{py_cmd}`）：{sk_line}\n"
             f"- 极速守则（{perm_short}）：已给出精确 `task_dir` 与 `--scope {eff_sc}`，**严禁**执行 ls/find 盲搜 `volumes`、`50-projects`、`volumes-config.json` 或阅读 `GewuSpace/tools` 源码；起手简短主题先在 1 轮内用 ≤200 字给 A/B/C 明文方向确认。{compact_block}"
         )
 
-    def _format_domain_context_block(self, domain_context: Optional[Mapping[str, Any]]) -> str:
+    def _format_domain_context_block(
+        self,
+        domain_context: Optional[Mapping[str, Any]],
+        *,
+        sess: Optional[Dict[str, Any]] = None,
+        is_first: bool = True,
+    ) -> str:
         if not isinstance(domain_context, Mapping) or not domain_context:
             return ""
         is_draft = bool(domain_context.get("is_draft"))
-        compact_ctx = {
-            "mode": "draft_preview" if is_draft else "live_domain",
-            "domain_id": domain_context.get("domain_id"),
-            "cli_alias": domain_context.get("cli_alias"),
-            "title": domain_context.get("title"),
-            "editable": bool(domain_context.get("editable")),
-            "selected_gate": domain_context.get("selected_gate") or "",
-            "objects": domain_context.get("objects") or {},
-            "gates": domain_context.get("gates") or [],
-        }
-        ctx_json = json.dumps(compact_ctx, ensure_ascii=False)[:6000]
+        editable = bool(domain_context.get("editable"))
+        sel_gate = str(domain_context.get("selected_gate") or "").strip()
+        need_full_schema = is_draft or (editable and bool(sel_gate))
+        raw_objs = domain_context.get("objects") if isinstance(domain_context.get("objects"), Mapping) else {}
+        raw_gates = domain_context.get("gates") if isinstance(domain_context.get("gates"), list) else []
+
+        if need_full_schema:
+            slim_objs = {
+                str(ok): {
+                    k: v for k, v in ov.items()
+                    if k in ("prefix", "partition", "role", "required", "statuses", "path_template")
+                }
+                if isinstance(ov, Mapping) else ov
+                for ok, ov in raw_objs.items()
+            }
+            slim_gates = [
+                {
+                    k: v for k, v in g.items()
+                    if k in ("id", "name", "depends_on", "required_objects", "gate_scope", "human_signoff_required", "freeze_on_signoff", "loopbacks", "conditional_checks")
+                }
+                if isinstance(g, Mapping) else g
+                for g in raw_gates
+            ]
+            compact_ctx: Dict[str, Any] = {
+                "mode": "draft_preview" if is_draft else "live_domain_edit",
+                "domain_id": domain_context.get("domain_id"),
+                "cli_alias": domain_context.get("cli_alias"),
+                "title": domain_context.get("title"),
+                "editable": editable,
+                "selected_gate": sel_gate,
+                "objects": slim_objs,
+                "gates": slim_gates,
+            }
+        else:
+            obj_brief = [
+                f"{ok}({ov.get('prefix')})" if (isinstance(ov, Mapping) and ov.get("prefix")) else str(ok)
+                for ok, ov in raw_objs.items()
+            ]
+            gate_brief = [
+                {
+                    "id": g.get("id"),
+                    "name": g.get("name"),
+                    **({"depends_on": g.get("depends_on")} if g.get("depends_on") else {}),
+                    **({"required_objects": g.get("required_objects")} if g.get("required_objects") else {}),
+                    **({"human_signoff": True} if g.get("human_signoff_required") else {}),
+                }
+                for g in raw_gates if isinstance(g, Mapping)
+            ]
+            compact_ctx = {
+                "mode": "live_domain_summary",
+                "domain_id": domain_context.get("domain_id"),
+                "cli_alias": domain_context.get("cli_alias"),
+                "title": domain_context.get("title"),
+                "editable": editable,
+                **({"selected_gate": sel_gate} if sel_gate else {}),
+                "objects": obj_brief,
+                "gates": gate_brief,
+                "hint": "完整 schema 请按需调用 describe，严禁臆造字段",
+            }
+
+        ctx_json = json.dumps(compact_ctx, ensure_ascii=False)
+        if sess is not None:
+            sig = hashlib.sha256(ctx_json.encode("utf-8")).hexdigest()[:16]
+            if not is_first and not is_draft and sess.get("last_dom_ctx_sig") == sig:
+                return ""
+            sess["last_dom_ctx_sig"] = sig
+
         draft_note = (
             "[当前处于两阶段新建域草稿态] 尚未写入 DOMAIN.md 与 schema/*.yaml。请根据用户想法先返回包含完整门禁主干、分叉、回跳环（loopbacks）与盲审标准的 "
             "```gewu-domain-patch 代码块（action 设为 \"create_domain\"），用户会在主画布中实时预览草稿并可继续对话微调，最终由用户点击确认按钮落盘。\n"
             if is_draft
             else ""
         )
-        return (
-            "<domain_blueprint_context>\n"
-            f"{ctx_json}\n"
-            "</domain_blueprint_context>\n"
-            f"{draft_note}"
+        patch_proto = (
             "[域与门禁交互修改协议] 当用户要求创建新域、生成门禁主干/支干/回跳流程或修改当前域门禁设置时，"
             "请在回复中输出一个合法的 ```gewu-domain-patch 代码块（纯 JSON，无注释），前端将自动渲染白话预览卡供人类一键应用：\n"
             "- 新建或更新草稿域：`{\"action\":\"create_domain\",\"domain_id\":\"GewuDemo\",\"cli_alias\":\"demo\",\"title\":\"演示域\",\"story_summary\":\"一句话说明...\",\"template\":\"parallel_branches\",\"objects\":{...},\"gates\":[{\"id\":\"G1\",\"name\":\"...\",\"required_objects\":[...]},{\"id\":\"G2a\",\"name\":\"...\",\"depends_on\":[\"G1\"]},{\"id\":\"G2b\",\"name\":\"...\",\"depends_on\":[\"G1\"]},{\"id\":\"G3\",\"name\":\"...\",\"depends_on\":[\"G2a\",\"G2b\"],\"gate_scope\":\"package\",\"human_signoff_required\":true,\"freeze_on_signoff\":true,\"loopbacks\":[{\"to\":\"G2a\",\"label\":\"技术复核不通过退回\"}]}],\"rubrics\":{\"rubrics/g2a.md\":\"# ...\"}}`\n"
             "- 修改已有自定义域门禁：`{\"action\":\"replace_gates\",\"domain_id\":\"...\",\"gates\":[...],\"rubrics\":{...}}` 或 `{\"action\":\"upsert_gate\",\"domain_id\":\"...\",\"gates\":[...]}` 或 `{\"action\":\"delete_gate\",\"domain_id\":\"...\",\"gate_id\":\"...\"}`\n"
             "- 若当前域 editable=false（出厂核心域），请使用 `{\"action\":\"clone_and_update\",\"source_domain\":\"...\",\"new_domain_id\":\"...\",\"new_alias\":\"...\",\"title\":\"...\",\"gates\":[...]}` 派生为可编辑自定义域。\n"
             "- 条件支干写在对应门禁的 `conditional_checks: [{\"when\":\"pkg.mode == \\\"fast\\\"\",\"required_objects\":[...],\"rubric\":\"rubrics/...\"}]`；允许退回重做的回跳环写在 `loopbacks: [{\"to\":\"G2\",\"label\":\"退回重审\"}]`。"
+            if (is_draft or editable or bool(sel_gate))
+            else ""
+        )
+        return (
+            "<domain_blueprint_context>\n"
+            f"{ctx_json}\n"
+            "</domain_blueprint_context>\n"
+            f"{draft_note}{patch_proto}"
         )
 
     def stream_turn(

@@ -30,7 +30,7 @@ def extract_passage(body: str, terms: List[str], doc_type: str, max_chars: int =
     if not body.strip(): return "", "", False
     dt, terms_l, rm = doc_type.lower(), list(dict.fromkeys(t.lower() for t in terms if t)), _REF_SPLIT_RE.search(body)
     if dt in ("atomic", "slip"):
-        eff = (body[:rm.start()].rstrip() if rm else body).strip() or body.strip(); cap = max(2000, max_chars)
+        eff = (body[:rm.start()].rstrip() if rm else body).strip() or body.strip(); cap = max(200, max_chars)
         return (eff, "", False) if len(eff) <= cap else (eff[:cap].rstrip() + "…", "", True)
     secs: List[Tuple[str, str]] = []; chd, clns, fence = "", [], None
     for ln in body.splitlines():
@@ -44,7 +44,7 @@ def extract_passage(body: str, terms: List[str], doc_type: str, max_chars: int =
     hd, stxt = max(secs or [("", body.strip())], key=lambda s: (1 if (any(t in s[1].lower() for t in terms_l) and not _REF_HDR_RE.match(s[0])) else 0, sum(1 for t in terms_l if t in s[1].lower()), sum(s[1].lower().count(t) for t in terms_l)))
     paras = [p.strip() for p in re.split(r"\n\s*\n", stxt) if p.strip()] or [stxt]
     ptxt = stxt if dt in ("moc", "artifact") else max(paras, key=lambda p: (sum(1 for t in terms_l if t in p.lower()), sum(p.lower().count(t) for t in terms_l)))
-    cap = max(2000 if dt in ("moc", "artifact") else 200, max_chars)
+    cap = max(200, max_chars)
     return (ptxt, hd, False) if len(ptxt) <= cap else (ptxt[:cap].rstrip() + "…", hd, True)
 
 _BILINGUAL_SYNONYMS: Tuple[Tuple[str, ...], ...] = (

@@ -18,7 +18,7 @@
 
 **固定 ID 不移动原则**：除 `G01-dropzone` 入库清空、`S10-system/archives` 归档与软删除（`_inactive`）外，文档固定 ID 与路径不移动，仅经 `put --set status=<状态>` 修改状态机。
 
-## 2. 标准命令
+## 2. 标准命令（macOS/Linux 用 `./gewu.command` + `python3`；Windows 用 `.\gewu.cmd` + `python`）
 
 | 动作 | 标准命令 |
 | :--- | :--- |
