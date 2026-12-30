@@ -1045,16 +1045,27 @@ def test_security_boundaries_and_transports() -> None:
         )
         assert rc_uf == 2 and cap_uf.get("error_code") == "E_UNKNOWN_FIELD" and cap_uf.get("status") == "GUARD: PARAM_FIX", cap_uf
 
-        # strict_root_clean blocks rogue directories under scope root
-        rogue_dir = ws / "volumes/GewuSec-data/CASE-0001/99-rogue-folder"
-        rogue_dir.mkdir(parents=True, exist_ok=True)
+        # strict_root_clean: user-created directories & .md docs only emit inspection warnings (never block put/status),
+        # while arbitrary untracked non-.md files still trigger E_ROGUE_ROOT_ENTRY!
+        custom_dir = ws / "volumes/GewuSec-data/CASE-0001/99-custom-notes"
+        custom_dir.mkdir(parents=True, exist_ok=True)
+        rc_cd, cap_cd = _run_cli(
+            sec_dom,
+            ws,
+            ["status", "--scope", "CASE-0001"],
+        )
+        assert rc_cd == 0 and "99-custom-notes" in (cap_cd.get("data", {}).get("undeclared_root_dirs") or []), cap_cd
+        custom_dir.rmdir()
+
+        rogue_bin = ws / "volumes/GewuSec-data/CASE-0001/99-rogue-payload.bin"
+        rogue_bin.write_bytes(b"rogue")
         rc_rg, cap_rg = _run_cli(
             sec_dom,
             ws,
             ["put", "--scope", "CASE-0001", "--type", "source_doc", "--set", "title=根目录净空测试", "--body", "## S0001 内容\n\n测试。\n"],
         )
         assert rc_rg == 2 and cap_rg.get("error_code") == "E_ROGUE_ROOT_ENTRY", cap_rg
-        rogue_dir.rmdir()
+        rogue_bin.unlink()
 
         # Read-only (ro) mount blocks put, allows zero-write query/status (zero devlog written!)
         rc_ro_put, cap_ro_put = _run_cli(

@@ -1651,6 +1651,9 @@ class KernelRuntime:
                         "summary": f"仅检测到 {n_hv} 个手改视图（已自动保留，不覆写）" if only_v else f"检测到人类直接改动（手改卡 {n_he}、已删档 {n_hd}、手写未纳管 {n_ha}、手改视图 {n_hv}）",
                         "action": "手改视图默认自动保留，无需人工处理；如需合并受管块请使用 <!-- gewu:managed:start/end --> 标记" if only_v else f"手改卡须先 query --id 实读并融合保留手写内容再传最新 --expected-sha；人类已删文档严禁追查或恢复，仅清引用方断链；确认后执行 ops --mode sync-human-changes 并若数据卷启用 Git 则执行 tool volume_git checkpoint-human --scope {sid} 保持 Git 树洁净",
                     })
+                und_dirs = clean["data"].get("undeclared_root_dirs")
+                if isinstance(und_dirs, list) and und_dirs:
+                    alerts.append({"code": "A_UNDECLARED_LAYOUT_ENTRIES", "severity": "info", "summary": f"巡检提醒：作用域根下存在不在 schema/layout.yaml 内的自定义目录/文档（{', '.join(str(x) for x in und_dirs[:6])}）", "action": "仅提醒不阻断流转；如需纳入正式门禁可加入 schema/layout.yaml 或归档至受管分区"})
             elif cmd == "gate":
                 gmode = str(opts.get("mode") or "check").strip()
                 if gmode in ("check", "review-pack") or (gmode == "record-review" and rc_ok != 0):
@@ -1774,9 +1777,10 @@ class KernelRuntime:
             cards = recovered_s
         cp = geng.compass_status(package_id=opts.get("package"), gate_filter=opts.get("gate"),
             recent_devlogs=_read_devlog(store.scope_root, store.system_dir_name, 10), workspace_root=self.workspace_root, cards=cards)
-        tcfg = resolve_trace_config(self.workspace_root, self.cfg, store.scope_root)
+        tcfg, und_dirs = resolve_trace_config(self.workspace_root, self.cfg, store.scope_root), store.undeclared_root_dirs()
         tail_ct, tail_rp = cp.pop("active_constraints", None), cp.pop("retrieval_policy", None)
         cp["debug_trace"] = {"enabled": tcfg["enabled"], "level": tcfg["level"], "max_entries": tcfg["max_entries"], "source": tcfg["source"]}
+        if und_dirs: cp["undeclared_root_dirs"] = und_dirs
         if tail_ct is not None: cp["active_constraints"] = tail_ct
         if tail_rp is not None: cp["retrieval_policy"] = tail_rp
         st_zones = cp.get("staging_zones") or []
@@ -1793,7 +1797,7 @@ class KernelRuntime:
                 f"STALE {len(cp['stale_objects'])} 张，必清疑问 {len(cp['open_questions_hard'])} 项，"
                 f"在途草稿台 {len(cp['active_workbenches'])} 个）"
             )
-        cp_out = {k: cp[k] for k in ("current_gate", "all_gates_passed", "authority_mode", "card_counts", "total_active_cards", "package_id", "closure_card_counts", "staging_files_count", "awaiting_staging_input", "stale_objects", "open_questions_hard", "orbit_next", "active_constraints", "retrieval_policy") if k in cp} if opts.get("compact") else cp
+        cp_out = {k: cp[k] for k in ("current_gate", "all_gates_passed", "authority_mode", "card_counts", "total_active_cards", "package_id", "closure_card_counts", "staging_files_count", "awaiting_staging_input", "stale_objects", "open_questions_hard", "undeclared_root_dirs", "orbit_next", "active_constraints", "retrieval_policy") if k in cp} if opts.get("compact") else cp
         if opts.get("compact") and "gates" in cp:
             cp_out["gates"] = [{"id": g["id"], "status": g["status"], **({"error_code": g["error_code"]} if g.get("error_code") else {})} for g in cp["gates"]]
         return {

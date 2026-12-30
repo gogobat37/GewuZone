@@ -7,8 +7,8 @@
       "title": "格物深研知识工程",
       "version": "v1",
       "zip_file": "GewuResearch.zip",
-      "sha256_16": "6511820a26d83179",
-      "bytes": 487642
+      "sha256_16": "e8cb0491b00d6684",
+      "bytes": 1117344
     },
     {
       "domain_id": "GewuProduct",
@@ -16,8 +16,8 @@
       "title": "格物产品设计域",
       "version": "v10",
       "zip_file": "GewuProduct.zip",
-      "sha256_16": "51d845278ba76447",
-      "bytes": 539831
+      "sha256_16": "5eeece3f992aebf5",
+      "bytes": 1327596
     },
     {
       "domain_id": "GewuAudit",
@@ -25,8 +25,8 @@
       "title": "格物安全合规审计域",
       "version": "v15",
       "zip_file": "GewuAudit.zip",
-      "sha256_16": "35679f623c0bd044",
-      "bytes": 318663
+      "sha256_16": "9b07bf6db814560b",
+      "bytes": 1004023
     },
     {
       "domain_id": "GewuTicket",
@@ -34,17 +34,17 @@
       "title": "格物协同工单域",
       "version": "v14",
       "zip_file": "GewuTicket.zip",
-      "sha256_16": "be62cbecbcb25335",
-      "bytes": 262552
+      "sha256_16": "81d4d86a76a94613",
+      "bytes": 1018550
     },
     {
       "domain_id": "GewuForge",
       "cli_alias": "forge",
       "title": "格物造域母机域",
-      "version": "v59",
+      "version": "v60",
       "zip_file": "GewuForge.zip",
-      "sha256_16": "3c6fe50807852d57",
-      "bytes": 1702277
+      "sha256_16": "7dc4b701f4b5e3d4",
+      "bytes": 1711588
     }
   ]
 }

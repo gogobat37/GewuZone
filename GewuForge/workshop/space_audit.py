@@ -725,17 +725,36 @@ def _audit_domain_contract_and_volume(
             st = IDStore(cfg, sc_dir, sc_name, mount_mode="ro")
             if domain_id != "GewuAudit":
                 allowed_roots = st.allowed_root_entries()
-                rogue = sorted(p.name for p in sc_dir.iterdir() if not p.name.startswith(".") and p.name not in allowed_roots)
-                if rogue:
+                und_custom: List[str] = []
+                rogue_other: List[str] = []
+                for p in sorted(sc_dir.iterdir(), key=lambda x: x.name):
+                    if p.name.startswith(".") or p.name in allowed_roots:
+                        continue
+                    if p.is_dir() or (p.is_file() and p.suffix.lower() == ".md"):
+                        und_custom.append(p.name)
+                    else:
+                        rogue_other.append(p.name)
+                if rogue_other:
                     col.add(
                         severity="P1",
                         category="contract_and_gates",
                         code="AUD_VOLUME_ROOT_POLLUTION",
                         target=domain_id,
-                        path=f"vol://{domain_id}/{sc_name}/{rogue[0]}",
-                        title="数据卷根目录存在脱离微内核监控的私建目录或文件",
-                        detail=f"作用域 vol://{domain_id}/{sc_name} 根下存在未在 schema/layout.yaml 声明的条目：{', '.join(rogue[:6])}（共 {len(rogue)} 项）。",
-                        remediation=f"清理未声明目录或将合法业务文件迁入受控分区，严禁绕过微内核在数据卷根下私建目录。",
+                        path=f"vol://{domain_id}/{sc_name}/{rogue_other[0]}",
+                        title="数据卷根目录存在脱离微内核监控的杂项文件",
+                        detail=f"作用域 vol://{domain_id}/{sc_name} 根下存在未在 schema/layout.yaml 声明的非文档杂项文件：{', '.join(rogue_other[:6])}（共 {len(rogue_other)} 项）。",
+                        remediation="清理未声明的杂项文件或迁入受控分区。",
+                    )
+                if und_custom:
+                    col.add(
+                        severity="P2",
+                        category="contract_and_gates",
+                        code="AUD_VOLUME_ROOT_POLLUTION",
+                        target=domain_id,
+                        path=f"vol://{domain_id}/{sc_name}/{und_custom[0]}",
+                        title="巡检提醒：存在不在 schema/layout.yaml 声明的自定义目录或文档",
+                        detail=f"作用域 vol://{domain_id}/{sc_name} 根下存在用户自建或未声明于 layout.yaml 的目录/MD 文档：{', '.join(und_custom[:6])}（共 {len(und_custom)} 项，不阻断流转）。",
+                        remediation="如需纳入微内核门禁追踪，可将其加入 schema/layout.yaml 或归档至受管分区；若仅为个人笔记目录可忽略本提醒。",
                     )
             st.scan_cards()
         except Exception as exc:  # noqa: BLE001

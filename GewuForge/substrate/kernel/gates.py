@@ -65,22 +65,15 @@ def _dig_st(c: CardRecord, is_pkg: bool = False) -> str:
     return "@ok"
 
 
-def _meta_sig(
-    c: CardRecord,
-    scoped_members: Optional[Set[str]] = None,
-    skip_extra: Optional[Set[str]] = None,
-    member_fields: Optional[Set[str]] = None,
-) -> Dict[str, Any]:
+def _meta_sig(c: CardRecord, scoped_members: Optional[Set[str]] = None, skip_extra: Optional[Set[str]] = None, member_fields: Optional[Set[str]] = None) -> Dict[str, Any]:
     mfs = member_fields if member_fields is not None else {"member_ids"}
     out: Dict[str, Any] = {}
     for k, v in sorted(c.meta.items()):
         if k in _FP_SKIP_META or (skip_extra and k in skip_extra) or v in (None, "", []): continue
         if k in mfs and isinstance(v, list) and scoped_members is not None:
             sv = [str(m) for m in v if str(m) in scoped_members]
-            if sv:
-                out[k] = sv
-        else:
-            out[k] = v
+            if sv: out[k] = sv
+        else: out[k] = v
     return out
 
 
@@ -98,25 +91,18 @@ def _clone_cards_shallow(cards: Mapping[str, CardRecord]) -> Dict[str, CardRecor
 def _safe_temp_dir(prefix: str = "gw-", dir: Optional[str] = None) -> Iterator[str]:
     """Windows sandbox ACL-safe temp dir: cleanup errors never abort gate evaluation."""
     tdir = tempfile.mkdtemp(prefix=prefix, dir=dir)
-    try:
-        yield tdir
+    try: yield tdir
     finally:
-        try:
-            shutil.rmtree(tdir)
+        try: shutil.rmtree(tdir)
         except OSError:
-            if not os.path.islink(tdir):
-                try: os.chmod(tdir, 0o700)
-                except OSError: pass
-            try:
-                for r_dir, dnames, fnames in os.walk(tdir, followlinks=False):
-                    for nm, mode in (*((d, 0o700) for d in dnames), *((f, 0o600) for f in fnames)):
-                        fp = os.path.join(r_dir, nm)
-                        if not os.path.islink(fp):
-                            try: os.chmod(fp, mode)
-                            except OSError: pass
-            except OSError: pass
-            try: shutil.rmtree(tdir, ignore_errors=True)
-            except OSError: pass
+            def _ch(p: str, m: int) -> None:
+                if not os.path.islink(p):
+                    try: os.chmod(p, m)
+                    except OSError: pass
+            _ch(tdir, 0o700)
+            for r_d, dns, fns in os.walk(tdir, followlinks=False):
+                for nm, m in (*((d, 0o700) for d in dns), *((f, 0o600) for f in fns)): _ch(os.path.join(r_d, nm), m)
+            shutil.rmtree(tdir, ignore_errors=True)
 
 
 class GateEngine:
@@ -990,26 +976,10 @@ class GateEngine:
                         _CERT_HOOK_CACHE[ck_h] = dict(hr)
 
         pdig = self._pack_digest(gate_id, eff_pkg, rubric, tcards)
-        return {
-            "ok": True,
-            "gate_id": gate_id,
-            "package_id": eff_pkg,
-            "rubric": rubric,
-            "target_cards": tcards,
-            "open_questions_deferred": def_c,
-            "pack_digest": pdig,
-            "gates_state": gstate,
-            "state_record": (gstate.get("records") or {}).get(self._rkey(gate_id, eff_pkg)) or {},
-        }
+        return {"ok": True, "gate_id": gate_id, "package_id": eff_pkg, "rubric": rubric, "target_cards": tcards, "open_questions_deferred": def_c, "pack_digest": pdig, "gates_state": gstate, "state_record": (gstate.get("records") or {}).get(self._rkey(gate_id, eff_pkg)) or {}}
 
     @contextmanager
-    def _prepare_ro_snapshot(
-        self,
-        *,
-        staged_overrides: Optional[Tuple[Dict[str, CardRecord], Dict[str, CardRecord], Sequence[str]]] = None,
-        staged_files: Optional[Mapping[str, bytes]] = None,
-        staged_dirs: Optional[Mapping[str, Mapping[str, bytes]]] = None,
-    ) -> Iterator[Path]:
+    def _prepare_ro_snapshot(self, *, staged_overrides: Optional[Tuple[Dict[str, CardRecord], Dict[str, CardRecord], Sequence[str]]] = None, staged_files: Optional[Mapping[str, bytes]] = None, staged_dirs: Optional[Mapping[str, Mapping[str, bytes]]] = None) -> Iterator[Path]:
         with _safe_temp_dir(prefix="gw-ro-snap-") as sdir_tmp:
             snap = Path(sdir_tmp) / "scope"
             if self.store.scope_root.is_dir():

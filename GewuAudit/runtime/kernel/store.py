@@ -1095,12 +1095,22 @@ class IDStore:
                 return True
         return False
 
+    def undeclared_root_entries(self) -> Tuple[List[str], List[str]]:
+        if not self.strict_root_clean or not self.scope_root.is_dir(): return [], []
+        allowed, custom, rogue = self.allowed_root_entries(), [], []
+        for p in sorted(self.scope_root.iterdir(), key=lambda x: x.name):
+            if p.name.startswith(".") or self._is_allowed_root_entry(p.name, allowed): continue
+            if is_link_or_junction(p): raise KernelError("E_SYMLINK_REFUSED", f"作用域根目录禁止符号链接：{p.name}", halt=True)
+            (custom if (p.is_dir() or (p.is_file() and p.suffix.lower() == ".md")) else rogue).append(p.name)
+        return custom, rogue
+
+    def undeclared_root_dirs(self) -> List[str]:
+        return self.undeclared_root_entries()[0]
+
     def check_strict_root_clean(self) -> None:
-        if not self.strict_root_clean or not self.scope_root.is_dir(): return
-        allowed = self.allowed_root_entries()
-        rogue = sorted(p.name for p in self.scope_root.iterdir() if not p.name.startswith(".") and not self._is_allowed_root_entry(p.name, allowed))
+        rogue = self.undeclared_root_entries()[1]
         if rogue:
-            raise KernelError("E_ROGUE_ROOT_ENTRY", f"作用域根目录存在未在 schema/layout.yaml 声明的目录或文件：{', '.join(rogue)}", halt=False)
+            raise KernelError("E_ROGUE_ROOT_ENTRY", f"作用域根目录存在未在 schema/layout.yaml 声明的杂项文件：{', '.join(rogue)}", halt=False)
 
     def ensure_scope_dirs(self) -> None:
         self.assert_writable()

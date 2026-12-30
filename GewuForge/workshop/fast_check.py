@@ -98,12 +98,13 @@ def _check_markdown_and_mermaid(dom_dir: Path, style_mod: Any, mm_mod: Any) -> L
     return errs
 
 
-def _check_ro_volume_compat(ws_root: Path, domain_id: str, cfg: Mapping[str, Any]) -> Tuple[List[str], int]:
+def _check_ro_volume_compat(ws_root: Path, domain_id: str, cfg: Mapping[str, Any]) -> Tuple[List[str], List[str], int]:
     vbase = _resolve_volumes_base(ws_root)
     vol_dir = vbase / f"{domain_id}-data"
     if not vol_dir.is_dir() or vol_dir.is_symlink():
-        return [], 0
+        return [], [], 0
     errs: List[str] = []
+    warns: List[str] = []
     scanned = 0
     is_single = (cfg.get("storage") or {}).get("scope_mode") == "singleton"
     scopes = [vol_dir] if is_single else [
@@ -114,6 +115,9 @@ def _check_ro_volume_compat(ws_root: Path, domain_id: str, cfg: Mapping[str, Any
         st = IDStore(dict(cfg), sc, sc.name, mount_mode="ro")
         try:
             st.check_strict_root_clean()
+            und = st.undeclared_root_dirs() if hasattr(st, "undeclared_root_dirs") else []
+            if und:
+                warns.append(f"vol://{domain_id}/{sc.name}: W_UNDECLARED_LAYOUT_DIR: 存在不在 layout.yaml 内的自定义目录/文档：{', '.join(und[:6])}")
             cards = st.scan_cards()
         except Exception as exc:  # noqa: BLE001
             errs.append(f"vol://{domain_id}/{sc.name}: {exc}")
@@ -154,7 +158,7 @@ def _check_ro_volume_compat(ws_root: Path, domain_id: str, cfg: Mapping[str, Any
                 unk = sorted(k for k in c.meta if k not in leg)
                 if unk:
                     errs.append(f"vol://{domain_id}/{sc.name}/{cid}: 存量卡片字段 {unk} 未在契约声明")
-    return errs, scanned
+    return errs, warns, scanned
 
 
 _FSM_TERMINAL_HINTS = frozenset({"retired", "archived", "cancelled", "superseded", "done", "closed"})
@@ -315,8 +319,9 @@ def check_single_domain(
     # 5. Read-only live-volume card compatibility
     scanned_cards = 0
     if check_live_volume and cfg:
-        vol_errs, scanned_cards = _check_ro_volume_compat(ws_root, did, cfg)
+        vol_errs, vol_warns, scanned_cards = _check_ro_volume_compat(ws_root, did, cfg)
         errs.extend(vol_errs)
+        warnings.extend(vol_warns)
 
     # 6. Call-chain & volume hygiene efficiency checks (static always as warnings; full volume/trace when --efficiency)
     eff_findings: List[Dict[str, Any]] = []

@@ -1,9 +1,9 @@
 {
-  "assets_files_sha16": "fbb85379c451bd7b",
+  "assets_files_sha16": "c9e29272c58e3b4f",
   "domain_id": "GewuResearch",
   "file_count": 36,
   "files": {
-    "AGENTS.md": "b20ec5f516fb7224",
+    "AGENTS.md": "3aa1542e8737d7f4",
     "DOMAIN.md": "2e68792c4bcc5086",
     "blueprint.yaml": "9b99c21e03c998c9",
     "gewu": "335d0eb93104b38b",
@@ -26,13 +26,13 @@
     "schema/meta.yaml": "9f2afdc5b34a88aa",
     "schema/methodology.yaml": "2b367a2af33c1473",
     "schema/rules.star": "be50b7ec5ac89f59",
-    "skills/research-distill/SKILL.md": "d4c2a5780c9c0306",
+    "skills/research-distill/SKILL.md": "5029f4e6d1b27fce",
     "skills/research-distill/references/theory-foundations.md": "cefed0a135de1fcc",
-    "skills/research-harvest/SKILL.md": "6e243716aeb8a065",
+    "skills/research-harvest/SKILL.md": "2de28f6945fd8c94",
     "skills/research-inquiry/SKILL.md": "65e2d65f36d64022",
     "skills/research-intake/SKILL.md": "9c73da5c99830923",
-    "skills/research-qa/SKILL.md": "1a94f68c661c95bf",
-    "skills/research-report/SKILL.md": "b6a9db690be6cefd",
+    "skills/research-qa/SKILL.md": "bbeb8b7fd6eb8de5",
+    "skills/research-report/SKILL.md": "0f3e200ac581dd37",
     "skills/research-report/references/design-flat-vector.md": "a6c9c53d56100f94",
     "skills/research-report/references/svg-figure-spec.md": "05db2950a1c5eb93",
     "skills/research-slice/SKILL.md": "45166847484c8e5f",
@@ -41,5 +41,5 @@
     "skills/research-vfs/SKILL.md": "db1f15f3e9c65345"
   },
   "schema": "gewu.domain-assets-seal/v1",
-  "sealed_at": "2026-12-30T08:56:43Z"
+  "sealed_at": "2026-12-30T13:22:11Z"
 }
