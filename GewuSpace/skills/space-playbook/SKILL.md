@@ -165,6 +165,13 @@ description: GewuSpace 空间控制面总控操作手册。执行 Agent 执勤�
    ```
    最后提醒人类在终端执行 `./gewu.command admin revoke --all && unset GEWU_ADMIN_TOKEN`。
 
+### 4.3 跨工作舱 `DLV` 自动交接协议（授权后拉起独立对话，严禁接手即关单）
+
+1. **配置监听与授权**：在「实时任务」选中目标工作舱值守任务，开启「自动接收工单触发」，按需勾选 `DLV` / `PROC`、上游来源域白名单、`max_hops`（`1..2`），并将「触发对话隔离策略」设为 **`fresh_per_ticket`**（每张工单新开独立对话；`SYS` 票永不自动放行）。
+2. **接手即锚定 `in_progress`**（绝不提前 `done`）：上游派发 `DLV` 后，调度器自动在下游工作舱拉起一条全新独立对话，并将 `DLV` 认领置为 `status=in_progress`，在工单正文及 `active_handoffs` 台账写入双向锚点（`downstream_domain` / `downstream_scope` / `session_id` / `trace_root` / `hop`）。
+3. **只读输入与异常退回**：下游对话只读消费上游冻结包或交付物，全部新产出严格写入下游自己的 `<Domain>-data/<Scope>/`；如发现上游输入缺漏，将 `DLV` 置为 `returned` 退回上游补料；如执行异常或触发熔断，自动回写异常回执并保持 `in_progress` 防静默丢单。
+4. **完工验收结单**：下游按目标工作舱门禁推进完成后，将产出物 URI 与验收摘要回填至该 `DLV` 并流转至 `in_review` / `done` 完成真正闭环。
+
 ---
 
 ## 5. 空间运维、包管理、数据卷与预置工作舱恢复

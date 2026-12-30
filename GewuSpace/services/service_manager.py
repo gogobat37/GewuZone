@@ -356,6 +356,7 @@ def run_gewud_worker(
         event_hub,
         overlay_root=overlay_root,
         enable_scheduler=True,
+        ticket_runner=(lambda argv: (0, json.loads(engine.execute_cli(argv).get("stdout") or "{}"))),
     )
 
     peer_mgr = None

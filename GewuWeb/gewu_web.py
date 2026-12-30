@@ -153,6 +153,7 @@ class ApprovalConsoleServer(ThreadingHTTPServer):
                 self.harness, self.event_hub,
                 overlay_root=self.overlay_root,
                 enable_scheduler=bool(self.desktop_ui and bind_and_activate and ext_gewud is None),
+                ticket_runner=(lambda argv: self.run_write_gw_json("ticket", argv)),
             )
             if (self.task_auto_mod is not None and self.harness is not None)
             else None

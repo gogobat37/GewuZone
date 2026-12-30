@@ -224,8 +224,10 @@ def default_task_config(domain: str, scope: str) -> Dict[str, Any]:
             "source_mode": "human_only",
             "allowed_source_domains": [],
             "action_mode": "reply",
+            "session_mode": "reuse",
             "max_hops": 1,
             "handled_ticket_ids": [],
+            "active_handoffs": {},
             "last_ticket_id": "",
             "last_triggered_at": "",
         },
@@ -342,11 +344,19 @@ def _sanitize_task_config(domain: str, scope: str, raw: Mapping[str, Any], prev:
             ][:20]
         if raw_tt.get("action_mode") in ("reply", "work"):
             tt["action_mode"] = str(raw_tt["action_mode"])
+        if raw_tt.get("session_mode") in ("reuse", "fresh_per_ticket"):
+            tt["session_mode"] = str(raw_tt["session_mode"])
         if "max_hops" in raw_tt:
             try:
                 tt["max_hops"] = max(1, min(2, int(raw_tt["max_hops"])))
             except (TypeError, ValueError):
                 pass
+        if isinstance(raw_tt.get("active_handoffs"), Mapping):
+            clean_ah: Dict[str, Dict[str, Any]] = {}
+            for hk, hv in list(raw_tt["active_handoffs"].items())[-50:]:
+                if str(hk).strip() and isinstance(hv, Mapping):
+                    clean_ah[str(hk).strip()] = dict(hv)
+            tt["active_handoffs"] = clean_ah
 
     # Mode coherence rules:
     # 1) Enabling schedule or ticket_trigger automatically promotes task_mode -> standing & allow_background -> True
@@ -459,6 +469,7 @@ class TaskAutomationManager:
         overlay_root: Optional[Path] = None,
         enable_scheduler: bool = False,
         tick_sec: float = 15.0,
+        ticket_runner: Optional[Callable[[List[str]], Tuple[int, Dict[str, Any]]]] = None,
     ) -> None:
         self.ws_root = ws_root.resolve()
         self.data_root = data_root.resolve()
@@ -466,6 +477,7 @@ class TaskAutomationManager:
         self.overlay_root = (overlay_root or (self.data_root / ".gewu")).resolve()
         self.harness = harness
         self.event_hub = event_hub
+        self.ticket_runner = ticket_runner
         self.tick_sec = max(1.0, float(tick_sec))
         self._lock = threading.Lock()
         self._io_lock = threading.Lock()
@@ -1034,12 +1046,12 @@ class TaskAutomationManager:
         res = self.harness.interrupt_session(target_sid) if self.harness is not None else {"ok": False}
         return {"ok": bool(res.get("ok")), "task_key": tkey, "session_id": target_sid, "detail": res}
 
-    def _ensure_session_for_task(self, domain: str, scope: str) -> str:
+    def _ensure_session_for_task(self, domain: str, scope: str, *, force_new: bool = False, title: str = "") -> str:
         if self.harness is None:
             return ""
         cfg = self.get_task_config(domain, scope)
         bound_sid = str(cfg.get("primary_session_id") or "").strip()
-        if bound_sid:
+        if not force_new and bound_sid:
             with self.harness._lock:
                 if bound_sid in getattr(self.harness, "_sessions", {}):
                     return bound_sid
@@ -1047,19 +1059,167 @@ class TaskAutomationManager:
         eng = str(settings.get("selected_engine") or "").strip().lower()
         if not eng or eng == "external":
             eng = "local-gateway"
-        res = self.harness.create_session(
-            engine=eng,
-            domain=domain,
-            scope=scope,
-            project=(scope if scope not in ("default", "0000-default") else ""),
-        )
+        kw: Dict[str, Any] = {
+            "engine": eng,
+            "domain": domain,
+            "scope": scope,
+            "project": (scope if scope not in ("default", "0000-default") else ""),
+        }
+        if force_new:
+            kw["force_new"] = True
+        if title:
+            kw["title"] = title[:120]
+        try:
+            res = self.harness.create_session(**kw)
+        except TypeError:
+            # Compatibility with minimal test stubs that don't accept force_new/title
+            res = self.harness.create_session(engine=eng, domain=domain, scope=scope, project=kw["project"])
         sess = res.get("session") if isinstance(res, Mapping) else None
         sid = str((sess or {}).get("session_id") or "")
-        if sid:
+        if sid and not force_new:
             self.bind_primary_session(domain, scope, sid)
         return sid
 
-    def trigger_task_now(self, domain: str, scope: str, *, prompt: str = "", trigger_source: str = "manual", trigger_ref: str = "") -> Dict[str, Any]:
+    def _run_ticket_cmd(self, argv: List[str]) -> Tuple[int, Dict[str, Any]]:
+        if self.ticket_runner is None:
+            return 0, {"ok": True, "skipped": "no_ticket_runner"}
+        try:
+            return self.ticket_runner(argv)
+        except Exception as exc:  # noqa: BLE001
+            return 2, {"ok": False, "error_code": "E_TICKET_RUNNER_FAILED", "message": str(exc)[:240]}
+
+    def _claim_handoff_ticket(
+        self,
+        tk: Mapping[str, Any],
+        dom: str,
+        sc: str,
+        sid: str,
+        *,
+        trace_root: str,
+        hop: int,
+        max_hops: int,
+    ) -> Dict[str, Any]:
+        """Claim an authorized DLV/PROC/MSG handoff ticket as `in_progress` (NEVER closing on pickup) and bind downstream session."""
+        tid = str(tk.get("id") or "").strip()
+        t_scope = str(tk.get("ticket_scope") or "WS-0001").strip() or "WS-0001"
+        cat = str(tk.get("category") or "DLV").upper()
+        actor = f"AutoRelay-{dom}"
+        note = (
+            f"\n### 跨舱自动接手锚定（{cat} · {_utc_iso()}）\n\n"
+            f"- 状态：`in_progress`（已签收接手并拉起下游对话；**严禁接手即关单**，待下游推进完成后再回填验收回执结单）\n"
+            f"- 下游工作舱：`{dom}` / 作用域：`{sc}`\n"
+            f"- 下游对话会话：`{sid}`\n"
+            f"- 接力链路：`[trace_root:{trace_root}] [hop:{hop}/{max_hops}]`\n"
+        )
+        rc, pl = self._run_ticket_cmd([
+            "ticket", "put", "--scope", t_scope, "--id", tid,
+            "--actor", actor,
+            "--set", "status=in_progress",
+            "--set", f"picked_by={actor}",
+            "--append-body", note,
+        ])
+        rec = {
+            "ticket_id": tid,
+            "ticket_scope": t_scope,
+            "category": cat,
+            "title": str(tk.get("title") or "")[:120],
+            "downstream_domain": dom,
+            "downstream_scope": sc,
+            "session_id": sid,
+            "trace_root": trace_root,
+            "hop": hop,
+            "status": "in_progress",
+            "claimed_at": _utc_iso(),
+            "updated_at": _utc_iso(),
+            "claim_synced": bool(rc == 0 and pl.get("ok", True)),
+        }
+        tkey = f"{dom}:{sc}"
+        with self._lock:
+            cfg_live = self._configs.get(tkey)
+            if cfg_live is not None:
+                ah = dict((cfg_live.get("ticket_trigger") or {}).get("active_handoffs") or {})
+                ah[tid] = rec
+                if len(ah) > 50:
+                    for old_k in sorted(ah.keys())[:-50]:
+                        ah.pop(old_k, None)
+                cfg_live["ticket_trigger"]["active_handoffs"] = ah
+        self._save_config()
+        if self.event_hub is not None:
+            self.event_hub.publish("task.handoff_claimed", rec)
+        return rec
+
+    def _record_handoff_turn_outcome(
+        self,
+        tkey: str,
+        tid: str,
+        t_scope: str,
+        dom: str,
+        sc: str,
+        sid: str,
+        act_mode: str,
+        snap: Mapping[str, Any],
+    ) -> None:
+        """Write non-destructive progress, review, or failure receipt back to the bound DLV/PROC/MSG ticket."""
+        st = str(snap.get("status") or "")
+        turn_id = str(snap.get("turn_id") or "")
+        err = str(snap.get("error") or "")[:240]
+        actor = f"AutoRelay-{dom}"
+        next_tk_status = ""
+        if st in ("error", "watchdog_halted"):
+            handoff_st = "attention"
+            note = (
+                f"\n### 下游推进异常提醒（{_utc_iso()}）\n\n"
+                f"- 下游会话：`{sid}` · 轮次：`{turn_id or 'N/A'}` · 状态：`{st}`\n"
+                f"- 异常摘要：{err or '下游执行中断，工单保持 in_progress 等待恢复或人工介入'}\n"
+            )
+        elif act_mode == "reply" and st == "done":
+            handoff_st = "in_review"
+            next_tk_status = "in_review"
+            note = (
+                f"\n### 下游研判回执（{_utc_iso()}）\n\n"
+                f"- 下游工作舱：`{dom}/{sc}` · 会话：`{sid}` · 轮次：`{turn_id or 'N/A'}`\n"
+                f"- 状态：已提交 `in_review` 待审阅。\n"
+            )
+        else:
+            handoff_st = "in_progress"
+            note = (
+                f"\n### 下游阶段推进心跳（{_utc_iso()}）\n\n"
+                f"- 下游工作舱：`{dom}/{sc}` · 会话：`{sid}` · 轮次：`{turn_id or 'N/A'}`（本轮状态：`{st}`）\n"
+                f"- 说明：工单保持 `in_progress`，待下游目标工作舱终门交付并通过验收后再正式结单。\n"
+            )
+        cmd = ["ticket", "put", "--scope", t_scope, "--id", tid, "--actor", actor, "--append-body", note]
+        if next_tk_status:
+            cmd.extend(["--set", f"status={next_tk_status}"])
+        self._run_ticket_cmd(cmd)
+        with self._lock:
+            cfg_live = self._configs.get(tkey)
+            if cfg_live is not None:
+                ah = dict((cfg_live.get("ticket_trigger") or {}).get("active_handoffs") or {})
+                cur = dict(ah.get(tid) or {"ticket_id": tid, "ticket_scope": t_scope, "session_id": sid})
+                cur["status"] = handoff_st
+                cur["last_turn_id"] = turn_id
+                cur["last_run_status"] = st
+                cur["last_error"] = err
+                cur["updated_at"] = _utc_iso()
+                ah[tid] = cur
+                cfg_live["ticket_trigger"]["active_handoffs"] = ah
+        self._save_config()
+        if self.event_hub is not None:
+            self.event_hub.publish("task.handoff_updated", {"task_key": tkey, "ticket_id": tid, "status": handoff_st, "session_id": sid, "turn_id": turn_id})
+
+    def trigger_task_now(
+        self,
+        domain: str,
+        scope: str,
+        *,
+        prompt: str = "",
+        trigger_source: str = "manual",
+        trigger_ref: str = "",
+        force_new_session: bool = False,
+        session_title: str = "",
+        on_session_ready: Optional[Callable[[str], None]] = None,
+        on_finish_extra: Optional[Callable[[Dict[str, Any]], None]] = None,
+    ) -> Dict[str, Any]:
         dom = str(domain or "").strip()
         sc = str(scope or "default").strip() or "default"
         tkey = f"{dom}:{sc}"
@@ -1078,12 +1238,17 @@ class TaskAutomationManager:
             eff_prompt = str(prompt or (cfg.get("schedule") or {}).get("prompt") or "").strip()
             if not eff_prompt:
                 eff_prompt = f"请巡检并推进任务 {dom}/{sc} 当前待处理事项，汇报最新状态与下一步建议。"
-            sid = self._ensure_session_for_task(dom, sc)
+            sid = self._ensure_session_for_task(dom, sc, force_new=force_new_session, title=session_title)
             if not sid:
                 with self._lock:
                     if self._active_runs.get(tkey) is placeholder:
                         self._active_runs.pop(tkey, None)
                 return {"ok": False, "error_code": "E_SESSION_BIND_FAILED", "message": "无法为该任务绑定副驾会话"}
+            if on_session_ready is not None:
+                try:
+                    on_session_ready(sid)
+                except Exception:  # noqa: BLE001
+                    pass
         except Exception:
             with self._lock:
                 if self._active_runs.get(tkey) is placeholder:
@@ -1091,6 +1256,11 @@ class TaskAutomationManager:
             raise
 
         def _on_done(snap: Dict[str, Any]) -> None:
+            if on_finish_extra is not None:
+                try:
+                    on_finish_extra(snap)
+                except Exception:  # noqa: BLE001
+                    pass
             if trigger_source != "schedule":
                 return
             with self._lock:
@@ -1559,6 +1729,7 @@ class TaskAutomationManager:
             allowed_srcs = {str(x).casefold() for x in (tt.get("allowed_source_domains") or [])}
             max_hops = max(1, min(2, int(tt.get("max_hops") or 1)))
             act_mode = str(tt.get("action_mode") or "reply")
+            sess_mode = str(tt.get("session_mode") or "reuse")
             handled = set(str(x) for x in (tt.get("handled_ticket_ids") or []))
 
             for tk in tickets:
@@ -1619,20 +1790,64 @@ class TaskAutomationManager:
                     dirty = True
 
                 next_hop = hop + 1
+                t_scope = str(tk.get("ticket_scope") or "WS-0001")
+                use_fresh = (sess_mode == "fresh_per_ticket")
                 mode_hint = (
                     "仅研判分析并拟定回复建议，不直接修改核心卡片；结果请写入工单回复并置为 in_review 待人类审阅。"
                     if act_mode == "reply"
-                    else f"按本域规则接单推进任务（若需继续派发下游工单，请标注 [trace_root:{trace_root}] [hop:{next_hop}] [source_domain:{dom}]；严禁自动批准 SYS 或终门签批）。"
+                    else (
+                        f"按本工作舱规则接单推进任务（本工单已置为 in_progress 并绑定本会话，**严禁在未交付验收前提前 close/done 工单**；"
+                        f"只读引用上游交付物，本舱所有产出仅写入 {dom}-data/{sc}/；若发现上游输入有缺口请置为 returned 退回补料；"
+                        f"若需继续派发下游工单请标注 [trace_root:{trace_root}] [hop:{next_hop}] [source_domain:{dom}]；严禁自动批准 SYS 或终门签批）。"
+                    )
                 )
                 prompt_tk = (
-                    f"[工单自动触发 · {cat} {tid}] 标题：{tk['title']}\n"
-                    f"发起方：{cby or 'unknown'}（来源域：{src_dom or '人类/工作区'}，接力跳数：{hop}/{max_hops}）\n"
+                    f"[跨舱工单自动交接 · {cat} {tid}] 标题：{tk['title']}\n"
+                    f"工单作用域：{t_scope} · 发起方：{cby or 'unknown'}（来源域：{src_dom or '人类/工作区'}，接力跳数：{hop}/{max_hops}）\n"
                     f"执行模式：{act_mode}（{mode_hint}）\n\n"
-                    f"工单摘要：\n{tk['body'][:1400]}"
+                    f"工单摘要与交付要求：\n{tk['body'][:1400]}"
                 )
-                res_t = self.trigger_task_now(dom, sc, prompt=prompt_tk, trigger_source="ticket", trigger_ref=tid)
+                cb_holder: Dict[str, str] = {"sid": ""}
+
+                def _on_tk_finish(
+                    snap: Dict[str, Any],
+                    _tk_key: str = tkey,
+                    _tid: str = tid,
+                    _tsc: str = t_scope,
+                    _dom: str = dom,
+                    _sc: str = sc,
+                    _am: str = act_mode,
+                    _holder: Dict[str, str] = cb_holder,
+                ) -> None:
+                    self._record_handoff_turn_outcome(_tk_key, _tid, _tsc, _dom, _sc, str(snap.get("session_id") or _holder.get("sid") or ""), _am, snap)
+
+                def _on_tk_ready(
+                    sid_r: str,
+                    _tk: Mapping[str, Any] = tk,
+                    _dom: str = dom,
+                    _sc: str = sc,
+                    _tr: str = trace_root,
+                    _hp: int = hop,
+                    _mh: int = max_hops,
+                    _holder: Dict[str, str] = cb_holder,
+                ) -> None:
+                    _holder["sid"] = sid_r
+                    self._claim_handoff_ticket(_tk, _dom, _sc, sid_r, trace_root=_tr, hop=_hp, max_hops=_mh)
+
+                res_t = self.trigger_task_now(
+                    dom,
+                    sc,
+                    prompt=prompt_tk,
+                    trigger_source="ticket",
+                    trigger_ref=tid,
+                    force_new_session=use_fresh,
+                    session_title=(f"[{cat} {tid}] {tk['title']}" if use_fresh else ""),
+                    on_session_ready=_on_tk_ready,
+                    on_finish_extra=_on_tk_finish,
+                )
                 if res_t.get("ok") and not res_t.get("already_running"):
-                    triggered.append({"task_key": tkey, "ticket_id": tid, "run_id": str(res_t.get("run_id") or "")})
+                    sid_out = str(res_t.get("session_id") or "")
+                    triggered.append({"task_key": tkey, "ticket_id": tid, "run_id": str(res_t.get("run_id") or ""), "session_id": sid_out, "ticket_status": "in_progress"})
                 else:
                     # Roll back handled_ticket_ids & visited_relays so failed/busy launches are retried on next tick
                     with self._lock:

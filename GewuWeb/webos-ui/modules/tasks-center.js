@@ -1296,7 +1296,7 @@ function renderTaskSettingsPanel() {
           <span>触发执行模式</span>
           <select id="tcfg-tk-actmode" ${isArch ? "disabled" : ""}>
             <option value="reply" ${tt.action_mode !== "work" ? "selected" : ""}>reply（仅研判回复）</option>
-            <option value="work" ${tt.action_mode === "work" ? "selected" : ""}>work（接单执行）</option>
+            <option value="work" ${tt.action_mode === "work" ? "selected" : ""}>work（接单执行 · in_progress 绑定）</option>
           </select>
         </div>
         <div class="task-cfg-field">
@@ -1307,7 +1307,24 @@ function renderTaskSettingsPanel() {
           </select>
         </div>
       </div>
+      <div class="task-cfg-field">
+        <span>触发对话隔离策略</span>
+        <select id="tcfg-tk-sessmode" ${isArch ? "disabled" : ""}>
+          <option value="fresh_per_ticket" ${tt.session_mode === "fresh_per_ticket" ? "selected" : ""}>🆕 每张工单新开独立对话（推荐 · DLV 跨舱交接）</option>
+          <option value="reuse" ${tt.session_mode !== "fresh_per_ticket" ? "selected" : ""}>🔁 复用当前任务主对话</option>
+        </select>
+      </div>
+      <div class="muted-sm" style="line-height:1.45">交接契约：接手自动置 <code>in_progress</code> 并锚定下游会话（绝不接手即关单），推进完成后回填验收回执或异常 <code>returned</code> 退回。</div>
       ${tt.last_ticket_id ? `<div class="muted-sm mono">最近触发：${escapeHtml(tt.last_ticket_id)} · ${escapeHtml(tt.last_triggered_at || "")}</div>` : ""}
+      ${(() => {
+        const ahEntries = Object.values(tt.active_handoffs || {}).slice(-5).reverse();
+        if (!ahEntries.length) return "";
+        return `<div style="display:flex;flex-direction:column;gap:4px;margin-top:4px">${ahEntries.map((h) => `
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:5px 7px;border:1px solid var(--border);border-radius:7px;font-size:11.5px;background:var(--panel-2)">
+            <span class="mono" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${escapeHtml(h.title || h.ticket_id)}">🎫 ${escapeHtml(h.ticket_id)} · ${escapeHtml(h.status || "in_progress")}</span>
+            ${h.session_id ? `<button type="button" class="btn btn-xs" data-open-handoff-sid="${escapeHtml(h.session_id)}">查看对话</button>` : ""}
+          </div>`).join("")}</div>`;
+      })()}
     </div>
 
     ${!isArch ? `<div class="btn-group" style="justify-content:flex-end">
@@ -1332,6 +1349,16 @@ function renderTaskSettingsPanel() {
       }
     };
   }
+
+  panel.querySelectorAll("[data-open-handoff-sid]").forEach((btn) => {
+    btn.onclick = async () => {
+      const sid = btn.dataset.openHandoffSid || "";
+      if (!sid) return;
+      if (!state.copilotOpen && typeof toggleCopilot === "function") toggleCopilot(true);
+      await syncCopilotSessionForTask(item.domain, item.scope, { selectSid: sid, forceReloadHistory: true });
+      showToast("已切至该跨舱交接独立对话", 2000);
+    };
+  });
 
   const saveBtn = $("btn-save-task-cfg");
   if (saveBtn) {
@@ -1359,6 +1386,7 @@ function renderTaskSettingsPanel() {
           source_mode: $("tcfg-tk-srcmode")?.value || "human_only",
           allowed_source_domains: allowedSrcs,
           action_mode: $("tcfg-tk-actmode")?.value || "reply",
+          session_mode: $("tcfg-tk-sessmode")?.value || "reuse",
           max_hops: Number($("tcfg-tk-maxhops")?.value || 1),
         },
       };
