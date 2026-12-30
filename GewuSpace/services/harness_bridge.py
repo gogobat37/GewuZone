@@ -1748,56 +1748,23 @@ class HarnessBridge(_CLI_MOD.HarnessCliDriversMixin, _OC_MOD.HarnessOpencodeMixi
         raw_gates = domain_context.get("gates") if isinstance(domain_context.get("gates"), list) else []
 
         if need_full_schema:
-            slim_objs = {
-                str(ok): {
-                    k: v for k, v in ov.items()
-                    if k in ("prefix", "partition", "role", "required", "statuses", "path_template")
-                }
-                if isinstance(ov, Mapping) else ov
-                for ok, ov in raw_objs.items()
-            }
-            slim_gates = [
-                {
-                    k: v for k, v in g.items()
-                    if k in ("id", "name", "depends_on", "required_objects", "gate_scope", "human_signoff_required", "freeze_on_signoff", "loopbacks", "conditional_checks")
-                }
-                if isinstance(g, Mapping) else g
-                for g in raw_gates
-            ]
+            obj_k = ("prefix", "partition", "role", "required", "statuses", "path_template")
+            gate_k = ("id", "name", "depends_on", "required_objects", "gate_scope", "human_signoff_required", "freeze_on_signoff", "loopbacks", "conditional_checks")
             compact_ctx: Dict[str, Any] = {
                 "mode": "draft_preview" if is_draft else "live_domain_edit",
-                "domain_id": domain_context.get("domain_id"),
-                "cli_alias": domain_context.get("cli_alias"),
-                "title": domain_context.get("title"),
-                "editable": editable,
-                "selected_gate": sel_gate,
-                "objects": slim_objs,
-                "gates": slim_gates,
+                "domain_id": domain_context.get("domain_id"), "cli_alias": domain_context.get("cli_alias"),
+                "title": domain_context.get("title"), "editable": editable, "selected_gate": sel_gate,
+                "objects": {str(ok): ({k: v for k, v in ov.items() if k in obj_k} if isinstance(ov, Mapping) else ov) for ok, ov in raw_objs.items()},
+                "gates": [{k: v for k, v in g.items() if k in gate_k} if isinstance(g, Mapping) else g for g in raw_gates],
             }
         else:
-            obj_brief = [
-                f"{ok}({ov.get('prefix')})" if (isinstance(ov, Mapping) and ov.get("prefix")) else str(ok)
-                for ok, ov in raw_objs.items()
-            ]
-            gate_brief = [
-                {
-                    "id": g.get("id"),
-                    "name": g.get("name"),
-                    **({"depends_on": g.get("depends_on")} if g.get("depends_on") else {}),
-                    **({"required_objects": g.get("required_objects")} if g.get("required_objects") else {}),
-                    **({"human_signoff": True} if g.get("human_signoff_required") else {}),
-                }
-                for g in raw_gates if isinstance(g, Mapping)
-            ]
             compact_ctx = {
                 "mode": "live_domain_summary",
-                "domain_id": domain_context.get("domain_id"),
-                "cli_alias": domain_context.get("cli_alias"),
-                "title": domain_context.get("title"),
-                "editable": editable,
+                "domain_id": domain_context.get("domain_id"), "cli_alias": domain_context.get("cli_alias"),
+                "title": domain_context.get("title"), "editable": editable,
                 **({"selected_gate": sel_gate} if sel_gate else {}),
-                "objects": obj_brief,
-                "gates": gate_brief,
+                "objects": [f"{ok}({ov.get('prefix')})" if (isinstance(ov, Mapping) and ov.get("prefix")) else str(ok) for ok, ov in raw_objs.items()],
+                "gates": [{"id": g.get("id"), "name": g.get("name"), **({"depends_on": g.get("depends_on")} if g.get("depends_on") else {}), **({"required_objects": g.get("required_objects")} if g.get("required_objects") else {}), **({"human_signoff": True} if g.get("human_signoff_required") else {})} for g in raw_gates if isinstance(g, Mapping)],
                 "hint": "完整 schema 请按需调用 describe，严禁臆造字段",
             }
 

@@ -4,7 +4,7 @@
 
 ## 1. 冷启动与契约自省
 
-1. **先自省、再查态**：首轮执行 `./gewu.command {{CLI_ALIAS}} status` 获取 `<Scope>`（首次自动分配 `{{SCOPE_PREFIX}}-YYMM-xxxx`），按需执行 `./gewu.command {{CLI_ALIAS}} describe [--object <type>|--gate <id>|--tools]` 动态自省契约，避免全量通读 `schema/*`。
+1. **先自省与再查态**（macOS/Linux 用 `./gewu.command` + `python3`，Windows 用 `.\gewu.cmd` + `python`）：首轮执行 `status` 获取 `<Scope>`（首次自动分配 `{{SCOPE_PREFIX}}-YYMM-xxxx`），按需执行 `describe [--object <type>|--gate <id>|--tools]` 动态自省契约，避免全量通读 `schema/*`；同一工具连续 2 次报 `E_KERNEL_INTERNAL` 即停手向人类汇报。
 2. **封存围墙与共享工具**：禁止探测或修改 `runtime/`；禁止执行 `ls`、`find`、`rm`、`mv`、`grep`；通用运维统一经 `./gewu.command {{CLI_ALIAS}} tool <name>`（如 `workbench`、`doc2md`、`md_style`、`mermaid_lint`、`obsidian_sync`、`usecase_store`、`volume_git`、`trial_drive`）调用。
 3. **零宿主机路径与审阅停手**：回复与卡片禁止出现宿主机绝对路径；过门审阅优先派发独立只读 Subagent 执行 `subagent_blind` 盲审（无子代理宿主可显式 `self_checklist`）；交互模式下每过一门停手汇报，未决分歧挂入 `open_questions`。
 

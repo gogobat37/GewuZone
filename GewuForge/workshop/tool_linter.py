@@ -637,6 +637,13 @@ def inspect_tool_file(
             elif node.id == "getattr" and id(node) not in direct_getattr_func_ids:
                 errors.append(f"{rel_label}: 禁止将 getattr 作为值别名传递或间接调用")
         elif isinstance(node, ast.Call):
+            if (
+                (isinstance(node.func, ast.Attribute) and node.func.attr == "TemporaryDirectory")
+                or (isinstance(node.func, ast.Name) and node.func.id == "TemporaryDirectory")
+            ):
+                errors.append(
+                    f"{rel_label}: E_UNSAFE_TEMPDIR_FORBIDDEN: 禁止在工具/钩子/技能包中直接使用 tempfile.TemporaryDirectory（Windows 沙箱受限 ACL 退出清理会触发 PermissionError 崩溃），请改用 tool_sdk.safe_temp_dir()"
+                )
             if isinstance(node.func, ast.Name) and node.func.id == "getattr":
                 if len(node.args) < 2 or not (isinstance(node.args[1], ast.Constant) and isinstance(node.args[1].value, str)):
                     errors.append(f"{rel_label}: getattr() 属性名须为静态字符串字面量，禁止动态反射调用")

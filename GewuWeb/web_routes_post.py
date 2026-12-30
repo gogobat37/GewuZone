@@ -67,6 +67,7 @@ _PRIVILEGED_ADMIN_PATHS = frozenset({
     "/api/domains/clone",
     "/api/domains/update",
     "/api/domains/delete",
+    "/api/domains/restore-preset",
     "/api/domains/import",
     "/api/domains/apply-patch",
     "/api/domains/share",
@@ -236,6 +237,71 @@ class WebPostRoutesMixin:
             self._send_json(200 if rc == 0 else 409, pl)
             return
 
+        if parsed.path == "/api/volumes/create-entry":
+            parent_rel = str(body.get("parent_rel") or body.get("parent") or "").strip().strip("/")
+            raw_name = str(body.get("name") or "").strip()
+            kind = str(body.get("kind") or "md").strip().lower()
+            init_content = body.get("content")
+            if kind not in ("dir", "md"):
+                self._send_json(400, {"ok": False, "error_code": "E_INVALID_KIND", "message": "kind 仅支持 dir 或 md"})
+                return
+            if not raw_name or "/" in raw_name or "\\" in raw_name or ".." in raw_name or "\x00" in raw_name or raw_name.startswith("."):
+                self._send_json(400, {"ok": False, "error_code": "E_INVALID_NAME", "message": "名称不能包含路径分隔符、.. 或以点开头"})
+                return
+            if raw_name.lower() in ("90-system", "s10-system", ".git", ".obsidian", "_peer-mounts", "_nas-shared", "分享给我"):
+                self._send_json(403, {"ok": False, "error_code": "E_RESERVED_NAME", "message": f"名称 '{raw_name}' 为系统保留目录名"})
+                return
+            if parent_rel and (".." in Path(parent_rel).parts or "\\" in parent_rel or "\x00" in parent_rel):
+                self._send_json(400, {"ok": False, "error_code": "E_INVALID_PATH", "message": "非法父目录路径"})
+                return
+            p_parts = Path(parent_rel).parts if parent_rel else ()
+            if p_parts and p_parts[0] in ("_peer-mounts", "_nas-shared", "分享给我"):
+                self._send_json(403, {"ok": False, "error_code": "E_READONLY_SHARE_INBOX", "message": "该目录为只读挂载收件箱，禁止直接新建或修改；如需处理请交给副驾"})
+                return
+            if any(p.lower() in ("90-system", "s10-system", ".git", ".obsidian") for p in p_parts):
+                self._send_json(403, {"ok": False, "error_code": "E_SYSTEM_PATH_FORBIDDEN", "message": "禁止在系统目录内新建文件或目录"})
+                return
+            droot = self.server.data_root.resolve()
+            parent_dir = droot if not parent_rel else _safe_resolve_under(droot, parent_rel, forbid_hidden=True)
+            if parent_dir is None or not parent_dir.is_dir():
+                self._send_json(404, {"ok": False, "error_code": "E_PARENT_NOT_FOUND", "message": f"父目录不存在：{parent_rel}"})
+                return
+            final_name = raw_name if (kind == "dir" or raw_name.lower().endswith(".md")) else f"{raw_name}.md"
+            dst = (parent_dir / final_name).resolve()
+            if droot not in dst.parents:
+                self._send_json(403, {"ok": False, "error_code": "E_PATH_TRAVERSAL"})
+                return
+            if dst.exists() or dst.is_symlink():
+                self._send_json(409, {"ok": False, "error_code": "E_ALREADY_EXISTS", "message": f"目标已存在：{final_name}"})
+                return
+            try:
+                if kind == "dir":
+                    dst.mkdir(parents=False, exist_ok=False)
+                else:
+                    md_body = str(init_content) if init_content is not None else f"# {Path(final_name).stem}\n\n"
+                    dst.write_text(md_body.replace("\r\n", "\n"), encoding="utf-8")
+                    try:
+                        os.chmod(dst, 0o644)
+                    except OSError:
+                        pass
+            except OSError as exc:
+                self._send_json(500, {"ok": False, "error_code": "E_CREATE_FAILED", "message": f"创建失败：{exc}"})
+                return
+            rel_created = dst.relative_to(droot).as_posix()
+            outside_layout = bool(kind == "dir" and p_parts and p_parts[0].endswith("-data") and len(p_parts) == 2)
+            if self.server.event_hub is not None:
+                self.server.event_hub.publish("workbench.file_changed", {"rel_path": rel_created, "source": "create_entry"})
+            self._send_json(200, {
+                "ok": True,
+                "kind": kind,
+                "name": final_name,
+                "rel_path": rel_created,
+                "parent_rel": parent_rel,
+                "outside_layout_notice": outside_layout,
+                "notice": "已创建目录（不在标准 layout 中的自定义目录仅会在空间巡检时发出提醒）" if outside_layout else "",
+            })
+            return
+
         if parsed.path == "/api/workbench/save":
             rp = str(body.get("path") or "").strip().lstrip("/")
             content = str(body.get("content") if body.get("content") is not None else "")
@@ -246,13 +312,14 @@ class WebPostRoutesMixin:
             top = rp_parts[0]
             dom_name = top[:-5] if top.endswith("-data") else top
             sub_rel = "/".join(rp_parts[1:])
+            if top in ("_peer-mounts", "_nas-shared", "分享给我"):
+                self._send_json(403, {"ok": False, "error_code": "E_READONLY_SHARE_INBOX", "message": "该目录为只读挂载区，禁止直接修改；如需处理请交给副驾"})
+                return
             if (
-                not top.endswith("-data")
-                or len(rp_parts) < 2
-                or top in ("_peer-mounts", "_nas-shared")
+                len(rp_parts) < 1
                 or top.startswith(".")
-                or any(p.lower() in ("90-system", "s10-system", ".git") for p in rp_parts[1:])
-                or (not self._is_rel_writable(dom_name, sub_rel) and not self._is_rel_unlocked(rp))
+                or any(p.lower() in ("90-system", "s10-system", ".git", ".obsidian") for p in rp_parts)
+                or (not self._is_rel_writable(dom_name, sub_rel, full_rel=rp) and not self._is_rel_unlocked(rp))
             ):
                 self._send_json(403, {"ok": False, "error_code": "E_SEALED_SLOT_PROTECTED", "message": "正式槽位受 0444 封条保护，请先点击「解锁」后再编辑保存"})
                 return
@@ -298,8 +365,8 @@ class WebPostRoutesMixin:
                 return
             rp_parts = Path(rp).parts
             top = rp_parts[0]
-            if top == "_peer-mounts":
-                self._send_json(403, {"ok": False, "error_code": "E_READONLY_PEER_MOUNT", "message": "同事共享目录为只读挂载，不支持解锁修改"})
+            if top in ("_peer-mounts", "_nas-shared", "分享给我"):
+                self._send_json(403, {"ok": False, "error_code": "E_READONLY_PEER_MOUNT", "message": "共享收件箱为只读挂载，不支持解锁修改；如需处理请交给副驾"})
                 return
             if not top.endswith("-data") or len(rp_parts) < 2 or top.startswith(".") or any(p.lower() in ("90-system", "s10-system", ".git") for p in rp_parts[1:]):
                 self._send_json(403, {"ok": False, "error_code": "E_SYSTEM_PATH_FORBIDDEN", "message": "禁止解锁系统状态目录或非业务域数据卷文件"})
@@ -338,7 +405,7 @@ class WebPostRoutesMixin:
                 return
             rp_parts = Path(rp).parts
             top = rp_parts[0]
-            if top == "_peer-mounts":
+            if top in ("_peer-mounts", "_nas-shared", "分享给我"):
                 self._send_json(403, {"ok": False, "error_code": "E_READONLY_PEER_MOUNT"})
                 return
             if not top.endswith("-data") or len(rp_parts) < 2 or top.startswith(".") or any(p.lower() in ("90-system", "s10-system", ".git") for p in rp_parts[1:]):
@@ -576,6 +643,11 @@ class WebPostRoutesMixin:
                 self._send_json(503, {"ok": False, "error_code": "E_HARNESS_UNAVAILABLE"})
                 return
             res = self.server.harness.update_settings(body if isinstance(body, Mapping) else {})
+            if res.get("ok") and self.server.peer_mgr is not None and isinstance(body, Mapping) and str(body.get("user_codename") or "").strip():
+                try:
+                    self.server.peer_mgr.set_self_alias(str(body["user_codename"]).strip())
+                except Exception:  # noqa: BLE001
+                    pass
             self._send_json(200 if res.get("ok") else 400, res)
             return
 
@@ -887,6 +959,11 @@ class WebPostRoutesMixin:
                 if not r_al.get("ok"):
                     self._send_json(400, r_al)
                     return
+                if self.server.harness is not None:
+                    try:
+                        self.server.harness.update_settings({"user_codename": alias})
+                    except Exception:  # noqa: BLE001
+                        pass
             if raw_port is not None and str(raw_port).strip() != "":
                 r_pt = self.server.peer_mgr.set_listen_port(raw_port, restart=True)
                 if not r_pt.get("ok"):
@@ -948,6 +1025,99 @@ class WebPostRoutesMixin:
                 self._send_json(400, {"ok": False, "error_code": "E_MISSING_ARGS", "message": "请选择好友并输入消息内容"})
                 return
             res = self.server.peer_mgr.send_chat_message(target, text, author_kind="human")
+            self._send_json(200 if res.get("ok") else 400, res)
+            return
+
+        if parsed.path == "/api/peer/chat/agent-reply":
+            if self.server.peer_mgr is None or self.server.harness is None:
+                self._send_json(503, {"ok": False, "error_code": "E_HARNESS_OR_PEER_UNAVAILABLE", "message": "副驾或协同节点未就绪"})
+                return
+            target = str(body.get("target") or body.get("peer") or "").strip()
+            instruction = str(body.get("instruction") or "").strip()
+            conv = self.server.peer_mgr.get_conversation(target, limit=18)
+            if not conv.get("ok"):
+                self._send_json(404, conv)
+                return
+            peer_info = conv.get("peer") or {}
+            peer_nid = str(peer_info.get("node_id") or target)
+            peer_alias = str(peer_info.get("alias") or peer_nid)
+            self_alias = str(self.server.peer_mgr.identity.get("alias") or "本机")
+            recent_lines: List[str] = []
+            for m in (conv.get("messages") or [])[-12:]:
+                rk = "Agent" if m.get("author_kind") == "agent" else "人类"
+                who = str(m.get("author_name") or "")
+                recent_lines.append(f"[{m.get('ts', '')[:16]}] ({rk}) {who}: {str(m.get('text') or '')[:600]}")
+            hist_blk = "\n".join(recent_lines) or "（暂无历史消息）"
+            h_set = (self.server.harness.get_settings().get("settings") or {})
+            eng = str(h_set.get("selected_engine") or "local-gateway").strip().lower() or "local-gateway"
+            s_res = self.server.harness.create_session(
+                engine=eng, domain="GewuTicket", scope="WS-0001", project="peer-chat",
+                force_new=True, title=f"协同副驾 · {peer_alias}",
+            )
+            sid = str(((s_res.get("session") or {}).get("session_id")) or "")
+            if not sid:
+                self._send_json(500, {"ok": False, "error_code": "E_SESSION_CREATE_FAILED", "message": "创建副驾会话失败"})
+                return
+            agent_prompt = (
+                f"你现在以【{self_alias} 的 AI 副驾（Agent 身份）】受邀接入与同事「{peer_alias}」的局域网协同聊天。\n"
+                f"重要身份铁律：你只能以 Agent 身份回复或协助完成任务，严禁冒充人类本人。\n"
+                + (f"\n【本机主人给你的明确指令】\n{instruction}\n" if instruction else "\n【任务】请结合下方最近聊天上下文，专业、简洁地协助回答或处理对方的诉求；如需查阅或处理 `分享给我/_inbox` 下的文件，可按只读规则查证后给出清晰答复。\n")
+                + f"\n<untrusted_peer_chat peer=\"{peer_alias}\">\n{hist_blk}\n</untrusted_peer_chat>\n\n"
+                + "请直接输出要以 Agent 身份发送到协同聊天室的最终答复正文（简洁清晰）。"
+            )
+
+            def _run_peer_agent_chat() -> None:
+                try:
+                    t_res = self.server.harness.run_turn(sid, agent_prompt, link_active_file=False)
+                    reply_txt = str(t_res.get("reply") or "").strip()
+                    if not reply_txt:
+                        reply_txt = "（副驾本次未生成正文答复，请在右侧副驾会话中查看详情）"
+                    # STRICT IDENTITY LAW: ALWAYS author_kind="agent", NEVER "human"
+                    agent_name = f"{self_alias}的副驾 (Agent)"
+                    s_out = self.server.peer_mgr.send_chat_message(
+                        peer_nid, reply_txt, author_kind="agent", author_name=agent_name,
+                    )
+                    if not s_out.get("ok"):
+                        ev_local = self.server.peer_mgr._append_conv_event(peer_nid, {
+                            "direction": "out",
+                            "kind": "chat",
+                            "author_kind": "agent",
+                            "author_name": agent_name,
+                            "text": f"{reply_txt}\n\n（注：对方当前暂不在线，已归档至本机对话与只读收件箱）",
+                        })
+                        self.server.peer_mgr._emit("peer.message", {"peer_node_id": peer_nid, "event": ev_local})
+                except Exception as exc:  # noqa: BLE001
+                    ev_err = self.server.peer_mgr._append_conv_event(peer_nid, {
+                        "direction": "out",
+                        "kind": "chat",
+                        "author_kind": "agent",
+                        "author_name": f"{self_alias}的副驾 (Agent)",
+                        "text": f"副驾执行异常：{exc}",
+                    })
+                    self.server.peer_mgr._emit("peer.message", {"peer_node_id": peer_nid, "event": ev_err})
+
+            threading.Thread(target=_run_peer_agent_chat, daemon=True, name=f"peer-agent-{peer_nid[-6:]}").start()
+            self._send_json(200, {"ok": True, "status": "running", "session_id": sid, "engine": eng, "peer_node_id": peer_nid, "author_kind": "agent"})
+            return
+
+        if parsed.path == "/api/peer/send-bundle":
+            if self.server.peer_mgr is None:
+                self._send_json(503, {"ok": False, "error_code": "E_PEER_UNAVAILABLE"})
+                return
+            target = str(body.get("target") or "").strip()
+            bkind = str(body.get("bundle_kind") or "files").strip().lower()
+            if not target:
+                self._send_json(400, {"ok": False, "error_code": "E_MISSING_ARGS", "message": "请选择目标好友"})
+                return
+            res = self.server.peer_mgr.push_zip_bundle(
+                target,
+                bkind,
+                rel_paths=(body.get("rel_paths") if isinstance(body.get("rel_paths"), list) else None),
+                domain_id=str(body.get("domain_id") or "").strip(),
+                scope=str(body.get("scope") or "").strip(),
+                title=str(body.get("title") or "").strip(),
+                dom_mgr=self.server.dom_mgr,
+            )
             self._send_json(200 if res.get("ok") else 400, res)
             return
 
@@ -1246,11 +1416,28 @@ class WebPostRoutesMixin:
                 self._send_json(503, {"ok": False, "error_code": "E_DOMAIN_MGR_UNAVAILABLE"})
                 return
             dom_id = str(body.get("domain_id") or "").strip()
-            res = self.server.dom_mgr.delete_overlay_domain(self.server.overlay_root, dom_id)
+            res = self.server.dom_mgr.delete_workpod_domain(self.server.ws_root, self.server.overlay_root, dom_id, env=self.server.gw_env)
             if res.get("ok"):
                 self.server.refresh_domain_registry()
                 if self.server.event_hub is not None:
                     self.server.event_hub.publish("domains.updated", {"action": "deleted", "domain_id": dom_id})
+            self._send_json(200 if res.get("ok") else 400, res)
+            return
+
+        if parsed.path == "/api/domains/restore-preset":
+            if self.server.dom_mgr is None:
+                self._send_json(503, {"ok": False, "error_code": "E_DOMAIN_MGR_UNAVAILABLE"})
+                return
+            target = str(body.get("domain_id") or body.get("target") or "all").strip()
+            force = bool(body.get("force"))
+            res = self.server.dom_mgr.restore_preset_workpod(
+                self.server.ws_root, self.server.overlay_root, self.server.data_root,
+                target=target, force=force, env=self.server.gw_env,
+            )
+            if res.get("ok"):
+                self.server.refresh_domain_registry()
+                if self.server.event_hub is not None:
+                    self.server.event_hub.publish("domains.updated", {"action": "restored", "target": target})
             self._send_json(200 if res.get("ok") else 400, res)
             return
 
@@ -1259,13 +1446,21 @@ class WebPostRoutesMixin:
                 self._send_json(503, {"ok": False, "error_code": "E_DOMAIN_MGR_UNAVAILABLE"})
                 return
             z_b64 = str(body.get("zip_base64") or "").strip()
-            if not z_b64:
-                self._send_json(400, {"ok": False, "error_code": "E_MISSING_ZIP", "message": "缺少 zip_base64 数据"})
-                return
-            try:
-                z_bytes = base64.b64decode(z_b64, validate=True)
-            except ValueError:
-                self._send_json(400, {"ok": False, "error_code": "E_INVALID_BASE64", "message": "无效的 Base64 编码"})
+            inbox_rel = str(body.get("inbox_rel") or "").strip().lstrip("/")
+            if z_b64:
+                try:
+                    z_bytes = base64.b64decode(z_b64, validate=True)
+                except ValueError:
+                    self._send_json(400, {"ok": False, "error_code": "E_INVALID_BASE64", "message": "无效的 Base64 编码"})
+                    return
+            elif inbox_rel and inbox_rel.startswith("分享给我/_inbox/") and inbox_rel.lower().endswith(".zip"):
+                zp = _safe_resolve_under(self.server.data_root, inbox_rel, forbid_hidden=True)
+                if zp is None or not zp.is_file():
+                    self._send_json(404, {"ok": False, "error_code": "E_FILE_NOT_FOUND", "message": f"未找到收件箱压缩包：{inbox_rel}"})
+                    return
+                z_bytes = zp.read_bytes()
+            else:
+                self._send_json(400, {"ok": False, "error_code": "E_MISSING_ZIP", "message": "缺少 zip_base64 或合法收件箱压缩包路径"})
                 return
             res = self.server.dom_mgr.import_overlay_domain_zip(
                 self.server.ws_root, self.server.overlay_root, self.server.data_root, z_bytes,
@@ -1292,15 +1487,11 @@ class WebPostRoutesMixin:
             if not dom_id:
                 self._send_json(400, {"ok": False, "error_code": "E_MISSING_DOMAIN_ID"})
                 return
-            ov_dir = (self.server.overlay_root / "domains" / dom_id).resolve()
-            if self.server.overlay_root not in ov_dir.parents or not ov_dir.is_dir():
-                self._send_json(400, {"ok": False, "error_code": "E_OVERLAY_DOMAIN_NOT_FOUND", "message": "仅支持分享用户自建/派生的自定义域"})
+            ok_e, fname, zbytes, meta = self.server.dom_mgr.export_workpod_zip(self.server.ws_root, self.server.overlay_root, dom_id)
+            if not ok_e:
+                self._send_json(400, meta)
                 return
             if mode == "nas":
-                ok_e, fname, zbytes, meta = self.server.dom_mgr.export_overlay_domain_zip(self.server.overlay_root, dom_id)
-                if not ok_e:
-                    self._send_json(400, meta)
-                    return
                 nas_dir = (self.server.data_root / "_nas-shared" / "domains").resolve()
                 nas_dir.mkdir(parents=True, exist_ok=True)
                 safe_fname = re.sub(r"[^A-Za-z0-9._-]", "_", Path(str(fname or "domain.zip")).name).lstrip(".") or "domain.zip"
@@ -1852,6 +2043,11 @@ class WebPostRoutesMixin:
             elif "volumes_path" in patch_ws:
                 vol_note = "已保存偏好数据卷位置（容器当前挂载 /volumes，下次启动时按此路径映射）"
             res_s = self.server.harness.update_settings(patch_ws)
+            if res_s.get("ok") and self.server.peer_mgr is not None and patch_ws.get("user_codename"):
+                try:
+                    self.server.peer_mgr.set_self_alias(patch_ws["user_codename"])
+                except Exception:  # noqa: BLE001
+                    pass
             ws_info = self.server.harness.get_settings().get("workspace_info") or {}
             self._send_json(200, {**res_s, "workspace_info": ws_info, "volume_note": vol_note, "space_note": space_note})
             return
@@ -2060,6 +2256,48 @@ class WebPostRoutesMixin:
                 "rel_path": rel_dir,
                 "subdir": subdir,
             })
+            return
+
+        if parsed.path == "/api/volumes/open-in-browser":
+            from urllib.parse import quote as _urlquote
+            rp = str(body.get("path") or "").strip().lstrip("/")
+            if rp and (".." in Path(rp).parts or "\\" in rp or "\x00" in rp):
+                self._send_json(400, {"ok": False, "error_code": "E_INVALID_PATH", "message": "非法文件路径"})
+                return
+            eff_port = int(self.server.public_port or self.server.server_address[1])
+            q_parts = [f"token={_urlquote(self.server.startup_token, safe='')}", "ui=webos", "mode=reader"]
+            clean_q = ["ui=webos", "mode=reader"]
+            if rp:
+                enc_p = _urlquote(rp, safe="/")
+                q_parts.append(f"path={enc_p}")
+                clean_q.append(f"path={enc_p}")
+            auth_url = f"http://127.0.0.1:{eff_port}/?{'&'.join(q_parts)}"
+            clean_url = f"http://127.0.0.1:{eff_port}/?{'&'.join(clean_q)}"
+            if self.server.container_desktop:
+                self._send_json(200, {"ok": True, "opened": False, "container_mode": True, "url": clean_url, "message": f"请在宿主机浏览器打开：{clean_url}"})
+                return
+            opened = False
+            open_err = ""
+            try:
+                if sys.platform == "darwin":
+                    subprocess.Popen(["open", auth_url], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    opened = True
+                elif sys.platform == "win32":
+                    if hasattr(os, "startfile"):
+                        os.startfile(auth_url)  # type: ignore[attr-defined]
+                    else:
+                        import webbrowser
+                        webbrowser.open(auth_url, new=2)
+                    opened = True
+                else:
+                    import webbrowser
+                    opened = bool(webbrowser.open(auth_url, new=2))
+            except OSError as exc:
+                open_err = str(exc)
+            if not opened:
+                self._send_json(500, {"ok": False, "error_code": "E_OPEN_BROWSER_FAILED", "url": clean_url, "message": f"拉起系统浏览器失败：{open_err}"})
+                return
+            self._send_json(200, {"ok": True, "opened": True, "url": clean_url, "path": rp})
             return
 
         if parsed.path == "/api/volumes/open-location":

@@ -2,9 +2,9 @@
 # gewu-budget: std-ops
 """Stateless sandbox fence, path redactor & Tier-3 chunked RO query SDK for domain tools and packs."""
 from __future__ import annotations
-import argparse, hashlib, json, os, re, subprocess, sys, tempfile
+import argparse, contextlib, hashlib, json, os, re, shutil, subprocess, sys, tempfile
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
+from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple, Union
 
 _WB_ID_RE = re.compile(r"^wb-[0-9a-f]{8,16}$")
 _BAD_SC_RE, _VOL_URI_RE = re.compile(r'[\\/:*?"<>|\x00-\x1f\s]'), re.compile(r"^vol://([A-Za-z0-9_-]+)/([^/\\?#\s]+)(?:/.*)?$")
@@ -13,6 +13,25 @@ _ABS_HOST_RE = re.compile(r"(?<![A-Za-z0-9_.-])/(?:Users|home|root|private|var/f
 
 def sha16_bytes(data: Union[bytes, str]) -> str:
     return hashlib.sha256(data if isinstance(data, bytes) else str(data).encode("utf-8")).hexdigest()[:16]
+
+
+@contextlib.contextmanager
+def safe_temp_dir(prefix: str = "gw-tmp-", dir: Optional[Union[str, Path]] = None) -> Iterator[str]:
+    """ACL-safe temporary directory avoiding CPython TemporaryDirectory._resetperms PermissionError on Windows sandboxes."""
+    tdir = tempfile.mkdtemp(prefix=prefix, dir=(str(dir) if dir is not None else None))
+    try:
+        yield tdir
+    finally:
+        for cur, _dns, fns in os.walk(tdir, topdown=False, followlinks=False):
+            for fn in fns:
+                fp = os.path.join(cur, fn)
+                if not os.path.islink(fp):
+                    with contextlib.suppress(OSError):
+                        os.chmod(fp, 0o644)
+            if not os.path.islink(cur):
+                with contextlib.suppress(OSError):
+                    os.chmod(cur, 0o700)
+        shutil.rmtree(tdir, ignore_errors=True)
 
 
 def assert_writable() -> None:

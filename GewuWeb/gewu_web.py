@@ -107,6 +107,7 @@ class ApprovalConsoleServer(ThreadingHTTPServer):
         self.event_hub = self.hb_mod.DesktopEventHub() if self.hb_mod is not None else None
         self.peer_mod = _load_sibling("gewu_web_peer", "gewu_peer.py")
         self.peer_mgr = None
+        self.peer_init_error = ""
         if self.desktop_ui and self.peer_mod is not None:
             try:
                 self.peer_mgr = self.peer_mod.PeerManager(
@@ -119,8 +120,9 @@ class ApprovalConsoleServer(ThreadingHTTPServer):
                         trigger_source="auto",
                     )),
                 )
-            except Exception:  # noqa: BLE001
+            except Exception as exc:  # noqa: BLE001
                 self.peer_mgr = None
+                self.peer_init_error = f"{type(exc).__name__}: {exc}"
         self.harness = (
             self.hb_mod.HarnessBridge(
                 self.data_root, self.event_hub, self._call_local_rpc,
@@ -130,6 +132,14 @@ class ApprovalConsoleServer(ThreadingHTTPServer):
             if (self.hb_mod is not None and self.event_hub is not None)
             else None
         )
+        # Keep Peer Plaza node alias synced with Settings' user_codename
+        if self.peer_mgr is not None and self.harness is not None:
+            try:
+                codename = str(((self.harness.get_settings().get("settings") or {}).get("user_codename")) or "").strip()
+                if codename and codename != str(self.peer_mgr.identity.get("alias") or "").strip():
+                    self.peer_mgr.set_self_alias(codename)
+            except Exception:  # noqa: BLE001
+                pass
         self.svc_mgr_mod = _load_sibling("gewu_web_svc_mgr", "service_manager.py")
         ext_gewud = (
             self.svc_mgr_mod.get_running_gewud_info(self.runtime_root)
@@ -799,7 +809,17 @@ class _ApprovalHandler(_VOL_MOD.WebVolumesAndTasksMixin, _POST_MOD.WebPostRoutes
             sid, _ = self.server.exchange_startup_session()
             self.server.touch()
             ui_q = str((qs.get("ui") or [""])[0]).strip().lower()
-            loc = "/?ui=webos" if ui_q == "webos" else "/"
+            mode_q = str((qs.get("mode") or [""])[0]).strip().lower()
+            path_q = str((qs.get("path") or [""])[0]).strip().lstrip("/")
+            redir_qs: List[str] = []
+            if ui_q == "webos":
+                redir_qs.append("ui=webos")
+            if mode_q == "reader":
+                redir_qs.append("mode=reader")
+                if path_q and ".." not in Path(path_q).parts and "\\" not in path_q and "\x00" not in path_q:
+                    from urllib.parse import quote as _urlquote
+                    redir_qs.append(f"path={_urlquote(path_q, safe='/')}")
+            loc = ("/?" + "&".join(redir_qs)) if redir_qs else "/"
             self.send_response(302)
             self._send_security_headers()
             self.send_header("Set-Cookie", f"gewu_web_sid={sid}; HttpOnly; SameSite=Strict; Path=/")
@@ -1087,7 +1107,8 @@ class _ApprovalHandler(_VOL_MOD.WebVolumesAndTasksMixin, _POST_MOD.WebPostRoutes
 
         if parsed.path == "/api/peer/roster":
             if self.server.peer_mgr is None:
-                self._send_json(200, {"schema": "gewu.peer/v1", "ok": True, "status": "host_mode", "peers": [], "friend_requests": [], "inbox": [], "tickets": [], "peer_mounts": [], "message": "协同节点服务未启用"})
+                err_note = f"（{self.server.peer_init_error}）" if getattr(self.server, "peer_init_error", "") else ""
+                self._send_json(200, {"schema": "gewu.peer/v1", "ok": True, "status": "host_mode", "peers": [], "friend_requests": [], "inbox": [], "tickets": [], "peer_mounts": [], "message": f"协同节点服务未启用{err_note}"})
                 return
             probe = str((qs.get("probe") or ["1"])[0]).strip().lower() not in ("0", "false", "no")
             self._send_json(200, self.server.peer_mgr.get_full_roster_state(probe_online=probe))
@@ -1145,12 +1166,19 @@ class _ApprovalHandler(_VOL_MOD.WebVolumesAndTasksMixin, _POST_MOD.WebPostRoutes
             self._send_json(200 if pl.get("ok") else 404, pl)
             return
 
+        if parsed.path == "/api/domains/presets":
+            if self.server.dom_mgr is None:
+                self._send_json(503, {"ok": False, "error_code": "E_DOMAIN_MGR_UNAVAILABLE"})
+                return
+            self._send_json(200, self.server.dom_mgr.list_preset_workpods(self.server.ws_root))
+            return
+
         if parsed.path == "/api/domains/export":
             if self.server.dom_mgr is None:
                 self._send_json(503, {"ok": False, "error_code": "E_DOMAIN_MGR_UNAVAILABLE"})
                 return
             dom_id = str((qs.get("domain") or [""])[0]).strip()
-            ok_e, fname, zbytes, meta = self.server.dom_mgr.export_overlay_domain_zip(self.server.overlay_root, dom_id)
+            ok_e, fname, zbytes, meta = self.server.dom_mgr.export_workpod_zip(self.server.ws_root, self.server.overlay_root, dom_id)
             if not ok_e:
                 self._send_json(400, meta)
                 return

@@ -8,9 +8,41 @@ export function mount(ctx) {
   const loadDomainsOverview = (...a) => ctx.loadDomainsOverview(...a);
   const loadVaultTree = (...a) => ctx.loadVaultTree(...a);
   const renderChrome = (...a) => ctx.renderChrome(...a);
+  const renderCopilotContext = (...a) => ctx.renderCopilotContext(...a);
   const showToast = (...a) => ctx.showToast(...a);
+  const switchNav = (...a) => ctx.switchNav(...a);
   const syncCopilotSessionForTask = (...a) => ctx.syncCopilotSessionForTask(...a);
+  const toggleCopilot = (...a) => ctx.toggleCopilot(...a);
   const uiConfirm = (...a) => ctx.uiConfirm(...a);
+
+function _flattenVolumeFiles(nodes, acc = []) {
+  for (const n of (nodes || [])) {
+    if (n.type === "file") {
+      acc.push(n);
+    } else if (n.type === "dir" && n.children && n.children.length) {
+      _flattenVolumeFiles(n.children, acc);
+    }
+  }
+  return acc;
+}
+
+function handoffBundleToCopilot(inboxRel, bundleKind, title) {
+  if (!inboxRel) return;
+  const nm = inboxRel.split("/").pop() || inboxRel;
+  if (!Array.isArray(state.pinnedMentions)) state.pinnedMentions = [];
+  if (!state.pinnedMentions.some((x) => x.rel_path === inboxRel)) {
+    state.pinnedMentions.push({ rel_path: inboxRel, short_path: inboxRel, name: nm });
+  }
+  renderCopilotContext();
+  toggleCopilot(true);
+  const kindTxt = bundleKind === "workpod" ? "工作舱压缩包" : (bundleKind === "volume" ? "数据卷压缩包" : "文件压缩包");
+  const inp = $("chat-input");
+  if (inp) {
+    inp.value = `收到好友发来的${kindTxt}「${title || nm}」（已只读保存在 @${inboxRel} ），请先查看压缩包内有哪些内容，再询问我如何处理（解包、归档或分析）：`;
+    inp.focus();
+  }
+  showToast(`已将 ${nm} 交给右侧副驾`, 2400);
+}
 
 // ================= LAN Collaborative Plaza 2.0 =================
 
@@ -289,27 +321,22 @@ function renderPeerChatPaneInto(pane, draftChat = "") {
   rightActs.className = "row-gap";
   rightActs.style.alignItems = "center";
 
-  // Per-friend auto-wake toggle (2A)
-  const wakeLbl = document.createElement("label");
-  wakeLbl.className = "peer-wake-toggle" + (autoWake ? " on" : "");
-  wakeLbl.title = "开启后，该好友本人派发的新工单会自动唤醒本机副驾回复或按指令干活（AI 回执永不循环触发）";
-  const wakeChk = document.createElement("input");
-  wakeChk.type = "checkbox";
-  wakeChk.checked = autoWake;
-  wakeChk.onchange = async () => {
-    const r = await apiPost("/api/peer/friend-settings", { node_id: peerLive.node_id, auto_wake_agent: wakeChk.checked });
-    showToast(r.ok ? (wakeChk.checked ? `已开启：${peerLive.alias} 的新工单将自动唤醒副驾` : `已关闭自动唤醒，改为手动点击触发`) : (r.message || r.error_code));
-    await loadPeerStage({ probe: false, preserveInput: true });
+  const bInbox = document.createElement("button");
+  bInbox.className = "btn btn-xs";
+  bInbox.textContent = "📥 只读收件箱";
+  bInbox.title = "查看 分享给我/_inbox 中保存的聊天记录与压缩包附件";
+  bInbox.onclick = async () => {
+    state.volSelectedPath = "分享给我/_inbox";
+    state.volSelectedType = "dir";
+    switchNav("deliverables");
   };
-  wakeLbl.append(wakeChk, document.createTextNode("🤖 工单自动唤醒副驾"));
-
   const bRem = document.createElement("button");
   bRem.className = "btn btn-xs btn-danger";
   bRem.textContent = "移除";
   bRem.onclick = async () => {
     const ok = await uiConfirm({
       title: "移除局域网好友",
-      description: `确定移除好友「${peerLive.alias}」？移除后将不再接收对方消息与工单。`,
+      description: `确定移除好友「${peerLive.alias}」？移除后将不再接收对方消息与分享。`,
       confirmText: "确认移除",
       danger: true,
     });
@@ -319,7 +346,7 @@ function renderPeerChatPaneInto(pane, draftChat = "") {
     state.peerConv = null;
     await loadPeerStage({ probe: false });
   };
-  rightActs.append(wakeLbl, bRem);
+  rightActs.append(bInbox, bRem);
   head.append(leftMeta, rightActs);
   pane.appendChild(head);
 
@@ -456,6 +483,59 @@ function renderPeerChatPaneInto(pane, draftChat = "") {
           card.appendChild(ir);
         }
         row.appendChild(card);
+      } else if (ev.kind === "zip_bundle") {
+        const m = ev.meta || {};
+        const bk = m.bundle_kind || "files";
+        const ico = bk === "workpod" ? "🏛️ 工作舱包" : (bk === "volume" ? "📦 数据卷包" : "📎 文件包");
+        const card = document.createElement("div");
+        card.className = "peer-card-event deliverable";
+        const subInfo = [m.zip_name, m.file_count ? `${m.file_count} 项` : "", m.total_raw_bytes ? fmtBytes(m.total_raw_bytes) : ""].filter(Boolean).join(" · ");
+        card.innerHTML = `
+          <div class="peer-card-top">
+            <span><strong>${ico} · ${escapeHtml(m.title || m.zip_name || "压缩包")}</strong></span>
+            ${subInfo ? `<span class="badge">${escapeHtml(subInfo)}</span>` : ""}
+          </div>
+          <div class="muted-sm">${escapeHtml(ev.text || "")}</div>
+          ${m.inbox_rel ? `<div class="muted-sm mono" style="margin-top:4px">📥 只读归档：${escapeHtml(m.inbox_rel)}</div>` : ""}
+        `;
+        if (dir === "in" && m.inbox_rel) {
+          const acts = document.createElement("div");
+          acts.className = "btn-group";
+          acts.style.marginTop = "8px";
+          const bCop = document.createElement("button");
+          bCop.className = "btn btn-xs btn-primary";
+          bCop.textContent = "✨ 交给副驾处理";
+          bCop.onclick = () => handoffBundleToCopilot(m.inbox_rel, bk, m.title || m.zip_name);
+          const bView = document.createElement("button");
+          bView.className = "btn btn-xs";
+          bView.textContent = "👁️ 只读查看";
+          bView.onclick = () => {
+            state.volSelectedPath = m.inbox_rel;
+            state.volSelectedType = "file";
+            state.volSelectedFileMeta = { rel_path: m.inbox_rel, name: m.zip_name || m.inbox_rel.split("/").pop(), ext: ".zip", readonly_mount: true };
+            switchNav("deliverables");
+          };
+          acts.append(bCop, bView);
+          if (bk === "workpod") {
+            const bInst = document.createElement("button");
+            bInst.className = "btn btn-xs";
+            bInst.textContent = "🏛️ 一键安装工作舱";
+            bInst.onclick = async () => {
+              bInst.disabled = true;
+              const r = await apiPost("/api/domains/import", { inbox_rel: m.inbox_rel });
+              bInst.disabled = false;
+              if (r.ok) {
+                showToast(`已从收件箱安装工作舱「${r.title || r.domain_id}」！`, 4000);
+                loadDomainsOverview();
+              } else {
+                showToast(r.message || r.error_code || "安装失败", 4500);
+              }
+            };
+            acts.appendChild(bInst);
+          }
+          card.appendChild(acts);
+        }
+        row.appendChild(card);
       } else if (ev.kind === "deliverable" || ev.kind === "domain") {
         const m = ev.meta || {};
         const txId = m.tx_id || "";
@@ -540,102 +620,121 @@ function renderPeerChatPaneInto(pane, draftChat = "") {
   pane.appendChild(tl);
   requestAnimationFrame(() => { tl.scrollTop = tl.scrollHeight; });
 
-  // 3. Collapsible Inline Action Panel (Ticket / Deliverable / Domain)
+  // 3. Collapsible Inline Action Panel (Files / Volume / WorkPod / Copilot Agent Join)
   if (state.peerActionMode) {
     const panel = document.createElement("div");
     panel.className = "peer-action-panel";
 
-    if (state.peerActionMode === "ticket") {
+    if (state.peerActionMode === "files") {
       const topR = document.createElement("div");
       topR.className = "row-gap";
       topR.style.justifyContent = "space-between";
-      topR.innerHTML = `<strong style="font-size:13px">📋 给 ${escapeHtml(peerLive.alias)} 派发工单</strong>`;
+      topR.innerHTML = `<strong style="font-size:13px">📎 选择单个或多个文件（自动打包 .zip 发送给 ${escapeHtml(peerLive.alias)}）</strong>`;
       const bX = document.createElement("button"); bX.className = "btn btn-xs"; bX.textContent = "收起";
       bX.onclick = () => { state.peerActionMode = ""; renderPeerChatPaneInto(pane, $("peer-chat-input")?.value || ""); };
       topR.appendChild(bX);
 
-      const selRow = document.createElement("div");
-      selRow.className = "row-gap";
-      const typeSel = document.createElement("select");
-      [["PROC", "PROC · 任务执行"], ["MSG", "MSG · 咨询问答"], ["DEC", "DEC · 方案裁决"], ["DLV", "DLV · 交付验收"]].forEach(([v, l]) => typeSel.add(new Option(l, v)));
-      const modeSel = document.createElement("select");
-      [["work", "期望：按指令干活"], ["reply", "期望：只读查证回复"]].forEach(([v, l]) => modeSel.add(new Option(l, v)));
-      const domSel = document.createElement("select");
-      domSel.add(new Option("不限业务域", ""));
-      (state.domOverview || []).forEach((dm) => domSel.add(new Option(`${dm.title} (${dm.domain_id})`, dm.domain_id)));
-      selRow.append(typeSel, modeSel, domSel);
+      const listBox = document.createElement("div");
+      listBox.style.cssText = "max-height:170px;overflow-y:auto;border:1px solid var(--border);border-radius:8px;padding:6px 8px;display:flex;flex-direction:column;gap:4px;background:var(--panel)";
+      listBox.innerHTML = `<div class="muted-sm">正在加载数据卷文件列表…</div>`;
 
-      const titleIn = document.createElement("input");
-      titleIn.type = "text";
-      titleIn.placeholder = "工单标题（简明说明要回复或干什么）";
-      const bodyTa = document.createElement("textarea");
-      bodyTa.rows = 3;
-      bodyTa.placeholder = "详细指令或问题背景…";
+      const footR = document.createElement("div");
+      footR.className = "row-gap";
+      footR.style.justifyContent = "space-between";
+      const cntSpan = document.createElement("span");
+      cntSpan.className = "muted-sm";
+      cntSpan.textContent = "已选 0 个文件";
       const bGo = document.createElement("button");
       bGo.className = "btn btn-sm btn-primary";
-      bGo.style.alignSelf = "flex-end";
-      bGo.textContent = "发送工单";
+      bGo.textContent = "🗜️ 打包并发送";
+      const chosenSet = new Set();
       bGo.onclick = async () => {
-        if (!titleIn.value.trim() || !bodyTa.value.trim()) { showToast("请填写工单标题与详细说明"); return; }
+        if (!chosenSet.size) { showToast("请先勾选至少一个文件"); return; }
         bGo.disabled = true;
-        const r = await apiPost("/api/peer/ticket/dispatch", {
-          target: peerLive.node_id,
-          ticket_type: typeSel.value,
-          action_mode: modeSel.value,
-          target_domain: domSel.value,
-          title: titleIn.value.trim(),
-          body: bodyTa.value.trim(),
-        });
+        bGo.textContent = "打包发送中…";
+        const r = await apiPost("/api/peer/send-bundle", { target: peerLive.node_id, bundle_kind: "files", rel_paths: Array.from(chosenSet) });
         bGo.disabled = false;
+        bGo.textContent = "🗜️ 打包并发送";
         if (r.ok) {
-          showToast(`工单已派发给 ${peerLive.alias}`);
+          showToast(`已打包发送 ${r.zip_name || ""}（共 ${r.item_count} 项）`);
           state.peerActionMode = "";
           await loadPeerStage({ probe: false, preserveInput: true });
         } else {
-          showToast(r.message || r.error_code, 4500);
+          showToast(r.message || r.error_code || "发送失败", 4500);
         }
       };
-      panel.append(topR, selRow, titleIn, bodyTa, bGo);
-    } else if (state.peerActionMode === "deliverable") {
+      footR.append(cntSpan, bGo);
+      panel.append(topR, listBox, footR);
+
+      apiGet("/api/volumes/browse?show_system=0&depth=0").then((res) => {
+        if (!listBox.isConnected) return;
+        const allF = _flattenVolumeFiles(res?.roots || []).filter((f) => !String(f.rel_path || "").startsWith("分享给我/"));
+        listBox.innerHTML = "";
+        if (!allF.length) {
+          listBox.innerHTML = `<div class="muted-sm">数据卷中暂无可发送文件</div>`;
+          return;
+        }
+        allF.slice(0, 200).forEach((f) => {
+          const lbl = document.createElement("label");
+          lbl.style.cssText = "display:flex;align-items:center;gap:6px;font-size:12.5px;cursor:pointer;padding:2px 4px;border-radius:6px";
+          const cb = document.createElement("input");
+          cb.type = "checkbox";
+          cb.onchange = () => {
+            if (cb.checked) chosenSet.add(f.rel_path); else chosenSet.delete(f.rel_path);
+            cntSpan.textContent = `已选 ${chosenSet.size} 个文件`;
+          };
+          const sp = document.createElement("span");
+          sp.className = "mono";
+          sp.style.cssText = "overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1";
+          sp.textContent = f.rel_path;
+          lbl.append(cb, sp);
+          listBox.appendChild(lbl);
+        });
+      });
+    } else if (state.peerActionMode === "volume") {
       const topR = document.createElement("div");
       topR.className = "row-gap";
       topR.style.justifyContent = "space-between";
-      topR.innerHTML = `<strong style="font-size:13px">📦 发送任务交付物给 ${escapeHtml(peerLive.alias)}</strong>`;
+      topR.innerHTML = `<strong style="font-size:13px">📦 打包发送数据卷或单个任务给 ${escapeHtml(peerLive.alias)}（自动打成 .zip）</strong>`;
       const bX = document.createElement("button"); bX.className = "btn btn-xs"; bX.textContent = "收起";
       bX.onclick = () => { state.peerActionMode = ""; renderPeerChatPaneInto(pane, $("peer-chat-input")?.value || ""); };
       topR.appendChild(bX);
 
       const tasks = (state.tasksTree || []).filter((t) => t.scope && t.scope !== "default");
+      const doms = state.domOverview || [];
       const rRow = document.createElement("div");
       rRow.className = "row-gap";
       const tSel = document.createElement("select");
       tSel.style.flex = "1";
-      tasks.forEach((t) => tSel.add(new Option(`[${t.domain}] ${t.title || t.scope}`, `${t.domain}::${t.scope}::${t.title || t.scope}`)));
-      if (!tasks.length) tSel.add(new Option("（暂无可发送任务，请先在业务域下创建任务）", ""));
+      doms.forEach((dm) => tSel.add(new Option(`📁 整卷：${dm.title} (${dm.domain_id}-data)`, `${dm.domain_id}::::整卷 ${dm.title}`)));
+      tasks.forEach((t) => tSel.add(new Option(`📋 任务：[${t.domain}] ${t.title || t.scope}`, `${t.domain}::${t.scope}::${t.title || t.scope}`)));
+      if (!tSel.options.length) tSel.add(new Option("（暂无可发送数据卷）", ""));
       const bGo = document.createElement("button");
       bGo.className = "btn btn-sm btn-primary";
-      bGo.textContent = "直传发送";
+      bGo.textContent = "🗜️ 打包并发送";
       bGo.onclick = async () => {
-        if (!tSel.value) { showToast("暂无可发送任务"); return; }
+        if (!tSel.value) return;
         const [domId, sc, ttl] = tSel.value.split("::");
         bGo.disabled = true;
-        const r = await apiPost("/api/peer/push", { target: peerLive.node_id, kind: "deliverable", domain_id: domId, scope: sc, topic: sc, title: ttl });
+        bGo.textContent = "打包发送中…";
+        const r = await apiPost("/api/peer/send-bundle", { target: peerLive.node_id, bundle_kind: "volume", domain_id: domId, scope: sc, title: ttl });
         bGo.disabled = false;
+        bGo.textContent = "🗜️ 打包并发送";
         if (r.ok) {
-          showToast(`已发送交付物「${ttl}」（${r.chunks_uploaded}/${r.chunks_total} 增量块）`);
+          showToast(`已打包发送「${r.zip_name || ttl}」（共 ${r.item_count} 项）`);
           state.peerActionMode = "";
           await loadPeerStage({ probe: false, preserveInput: true });
         } else {
-          showToast(r.message || r.error_code, 4500);
+          showToast(r.message || r.error_code || "发送失败", 4500);
         }
       };
       rRow.append(tSel, bGo);
       panel.append(topR, rRow);
-    } else if (state.peerActionMode === "domain") {
+    } else if (state.peerActionMode === "workpod") {
       const topR = document.createElement("div");
       topR.className = "row-gap";
       topR.style.justifyContent = "space-between";
-      topR.innerHTML = `<strong style="font-size:13px">🏛️ 共享业务域给 ${escapeHtml(peerLive.alias)}（自动剥离 runtime 内核固件）</strong>`;
+      topR.innerHTML = `<strong style="font-size:13px">🏛️ 打包发送工作舱给 ${escapeHtml(peerLive.alias)}（自动剥离 runtime 并打成 .zip）</strong>`;
       const bX = document.createElement("button"); bX.className = "btn btn-xs"; bX.textContent = "收起";
       bX.onclick = () => { state.peerActionMode = ""; renderPeerChatPaneInto(pane, $("peer-chat-input")?.value || ""); };
       topR.appendChild(bX);
@@ -645,31 +744,66 @@ function renderPeerChatPaneInto(pane, draftChat = "") {
       rRow.className = "row-gap";
       const dSel = document.createElement("select");
       dSel.style.flex = "1";
-      doms.forEach((dm) => dSel.add(new Option(`${dm.title} (${dm.domain_id})${dm.editable ? " · 自定义" : " · 内置"}`, `${dm.domain_id}::${dm.title}`)));
+      doms.forEach((dm) => dSel.add(new Option(`${dm.title} (${dm.domain_id})`, `${dm.domain_id}::${dm.title}`)));
       const bGo = document.createElement("button");
       bGo.className = "btn btn-sm btn-primary";
-      bGo.textContent = "直传发送";
+      bGo.textContent = "🗜️ 打包并发送";
       bGo.onclick = async () => {
         if (!dSel.value) return;
         const [domId, ttl] = dSel.value.split("::");
         bGo.disabled = true;
-        const r = await apiPost("/api/peer/push", { target: peerLive.node_id, kind: "domain", domain_id: domId, title: ttl });
+        bGo.textContent = "打包发送中…";
+        const r = await apiPost("/api/peer/send-bundle", { target: peerLive.node_id, bundle_kind: "workpod", domain_id: domId, title: ttl });
         bGo.disabled = false;
+        bGo.textContent = "🗜️ 打包并发送";
         if (r.ok) {
-          showToast(`已发送业务域「${ttl}」给 ${peerLive.alias}`);
+          showToast(`已打包发送工作舱「${r.zip_name || ttl}」`);
           state.peerActionMode = "";
           await loadPeerStage({ probe: false, preserveInput: true });
         } else {
-          showToast(r.message || r.error_code, 4500);
+          showToast(r.message || r.error_code || "发送失败", 4500);
         }
       };
       rRow.append(dSel, bGo);
+      panel.append(topR, rRow);
+    } else if (state.peerActionMode === "agent") {
+      const topR = document.createElement("div");
+      topR.className = "row-gap";
+      topR.style.justifyContent = "space-between";
+      topR.innerHTML = `<strong style="font-size:13px">🤖 邀请副驾接入本对话（严格标注 Agent 身份，绝不冒充人类）</strong>`;
+      const bX = document.createElement("button"); bX.className = "btn btn-xs"; bX.textContent = "收起";
+      bX.onclick = () => { state.peerActionMode = ""; renderPeerChatPaneInto(pane, $("peer-chat-input")?.value || ""); };
+      topR.appendChild(bX);
+
+      const rRow = document.createElement("div");
+      rRow.className = "row-gap";
+      const insIn = document.createElement("input");
+      insIn.type = "text";
+      insIn.style.flex = "1";
+      insIn.placeholder = "留空则结合聊天上下文自动回复，或输入复杂任务指令交给副驾完成…";
+      const bGo = document.createElement("button");
+      bGo.className = "btn btn-sm btn-primary";
+      bGo.textContent = "🤖 以 Agent 身份接入";
+      bGo.onclick = async () => {
+        bGo.disabled = true;
+        const r = await apiPost("/api/peer/chat/agent-reply", { target: peerLive.node_id, instruction: insIn.value.trim() });
+        bGo.disabled = false;
+        if (r.ok) {
+          showToast("副驾已以 🤖 Agent 身份接入对话，完成后将自动发送答复", 3200);
+          state.peerActionMode = "";
+          if (r.session_id) openTicketCopilotSession(r.session_id);
+          renderPeerChatPaneInto(pane, $("peer-chat-input")?.value || "");
+        } else {
+          showToast(r.message || r.error_code || "副驾接入失败", 4500);
+        }
+      };
+      rRow.append(insIn, bGo);
       panel.append(topR, rRow);
     }
     pane.appendChild(panel);
   }
 
-  // 4. Bottom Unified Chat & Quick Actions Bar
+  // 4. Bottom Unified Chat & Basic Actions Bar
   const comp = document.createElement("div");
   comp.className = "peer-composer";
   const tools = document.createElement("div");
@@ -677,9 +811,10 @@ function renderPeerChatPaneInto(pane, draftChat = "") {
   const actGrp = document.createElement("div");
   actGrp.className = "btn-group";
   [
-    ["ticket", "📋 派工单"],
-    ["deliverable", "📦 发交付物"],
-    ["domain", "🏛️ 发业务域"],
+    ["files", "📎 发文件"],
+    ["volume", "📦 发数据卷"],
+    ["workpod", "🏛️ 发工作舱"],
+    ["agent", "🤖 副驾接入"],
   ].forEach(([mKey, label]) => {
     const b = document.createElement("button");
     b.type = "button";
@@ -693,7 +828,7 @@ function renderPeerChatPaneInto(pane, draftChat = "") {
   });
   const idHint = document.createElement("span");
   idHint.className = "muted-sm";
-  idHint.textContent = "发消息身份：👤 人类 · AI 干活走右侧副驾";
+  idHint.textContent = "发消息：👤 人类 · 副驾接入：🤖 Agent · 附件自动只读存至 分享给我/_inbox";
   tools.append(actGrp, idHint);
 
   const inRow = document.createElement("div");

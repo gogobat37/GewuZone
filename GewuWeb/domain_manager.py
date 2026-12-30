@@ -1800,8 +1800,9 @@ def discover_all_domains(ws_root: Path, overlay_root: Optional[Path], env: Optio
                     "domain_tier": str(fm.get("domain_tier") or "assisted"),
                     "path": ch.resolve(),
                     "is_overlay": False,
-                    "editable": False,
+                    "editable": True,
                     "is_core": did.casefold() in _CORE_BUILTIN_DOMAINS,
+                    "is_preset": did.casefold() in _CORE_BUILTIN_DOMAINS,
                 })
 
     ov_mod = _load_sibling("gewu_dm_ov", "overlay_registry.py")
@@ -3326,6 +3327,71 @@ def clone_domain_to_overlay(
     )
 
 
+def _update_workspace_preset_domain_files(
+    dom_dir: Path,
+    *,
+    domain_id: str,
+    cli_alias: str,
+    title: str,
+    objects: Optional[Mapping[str, Any]],
+    gates: Optional[Sequence[Mapping[str, Any]]],
+    review_policy: Optional[Mapping[str, Any]],
+    rubrics: Optional[Mapping[str, str]],
+    story_summary: Optional[str] = None,
+) -> None:
+    """Update mutable specification files of an installed workspace WorkPod without touching runtime/."""
+    dmd_p = dom_dir / "DOMAIN.md"
+    if dmd_p.is_file():
+        raw_md = dmd_p.read_text("utf-8-sig")
+        next_md = _rewrite_domain_md_identity(raw_md, domain_id=domain_id, cli_alias=cli_alias, title=title)
+        if story_summary is not None and next_md.startswith("---\n") and "\n---\n" in next_md[4:]:
+            end = next_md.find("\n---\n", 4)
+            head_l = next_md[4:end].split("\n")
+            body = next_md[end + 5:]
+            out_l: List[str] = []
+            seen_ss = False
+            for ln in head_l:
+                if re.match(r"^story_summary\s*:", ln):
+                    out_l.append(f"story_summary: {json.dumps(story_summary, ensure_ascii=False)}")
+                    seen_ss = True
+                else:
+                    out_l.append(ln)
+            if not seen_ss and story_summary:
+                out_l.append(f"story_summary: {json.dumps(story_summary, ensure_ascii=False)}")
+            next_md = "---\n" + "\n".join(out_l) + "\n---\n" + body
+        _atomic_write_text(dmd_p, next_md)
+
+    if objects is not None:
+        meta_p = dom_dir / "schema/meta.yaml"
+        existing_meta = load_yaml_file(meta_p) if meta_p.is_file() else {}
+        if not isinstance(existing_meta, dict):
+            existing_meta = {}
+        meta_objs: Dict[str, Any] = {}
+        for ot, sp in objects.items():
+            if isinstance(sp, Mapping):
+                meta_objs[str(ot)] = {k: v for k, v in sp.items() if k != "dir"}
+        existing_meta["objects"] = meta_objs
+        _atomic_write_text(meta_p, dump_yaml(existing_meta) + "\n")
+
+    if gates is not None or review_policy is not None:
+        gates_p = dom_dir / "schema/gates.yaml"
+        existing_gates = load_yaml_file(gates_p) if gates_p.is_file() else {}
+        if not isinstance(existing_gates, dict):
+            existing_gates = {}
+        if review_policy is not None:
+            for rk in ("enable_carried_pass", "max_rounds_before_escalate", "forbid_self_review", "require_verdict_note"):
+                if rk in review_policy:
+                    existing_gates[rk] = review_policy[rk]
+        if gates is not None:
+            existing_gates["gates"] = [normalize_gate(g) for g in gates]
+        _atomic_write_text(gates_p, dump_yaml(existing_gates) + "\n")
+
+    if rubrics:
+        for r_rel, r_txt in rubrics.items():
+            if _SAFE_RUBRIC_RE.fullmatch(str(r_rel)):
+                _atomic_write_text(dom_dir / str(r_rel), str(r_txt).rstrip("\n") + "\n")
+
+
 def update_overlay_domain(
     ws_root: Path,
     overlay_root: Path,
@@ -3338,47 +3404,59 @@ def update_overlay_domain(
     dom = _find_domain(doms, domain_token)
     if dom is None:
         return {"schema": DOMAIN_MGR_SCHEMA, "ok": False, "error_code": "E_DOMAIN_NOT_FOUND", "message": f"未找到业务域 '{domain_token}'"}
-    if not dom.get("is_overlay"):
-        return {
-            "schema": DOMAIN_MGR_SCHEMA,
-            "ok": False,
-            "error_code": "E_CORE_DOMAIN_READONLY",
-            "message": f"出厂封存域 '{dom['domain_id']}' 受固件保护不可直接修改；请先点击「派生自定义域」复制为可编辑域。",
-        }
 
     dom_dir = Path(dom["path"]).resolve()
     sch = _load_domain_schemas(dom_dir)
     title = str(patch.get("title") or dom["title"]).strip()
     scope_mode = str(patch.get("scope_mode") or sch["scope_mode"]).strip()
-    objects = _normalize_objects_spec(patch["objects"]) if isinstance(patch.get("objects"), Mapping) and patch["objects"] else sch["objects"]
-    gates = [normalize_gate(g) for g in patch["gates"] if isinstance(g, Mapping)] if isinstance(patch.get("gates"), list) else sch["gates"]
+    has_objs = isinstance(patch.get("objects"), Mapping) and bool(patch["objects"])
+    has_gates = isinstance(patch.get("gates"), list)
+    has_rp = isinstance(patch.get("review_policy"), Mapping)
+    objects = _normalize_objects_spec(patch["objects"]) if has_objs else sch["objects"]
+    gates = [normalize_gate(g) for g in patch["gates"] if isinstance(g, Mapping)] if has_gates else sch["gates"]
     ok_g, ec_g, msg_g = validate_gates_spec(gates, objects)
     if not ok_g:
         return {"schema": DOMAIN_MGR_SCHEMA, "ok": False, "error_code": ec_g, "message": msg_g}
 
-    review_policy = {**sch["review_policy"], **(dict(patch["review_policy"]) if isinstance(patch.get("review_policy"), Mapping) else {})}
+    review_policy = {**sch["review_policy"], **(dict(patch["review_policy"]) if has_rp else {})}
     rubrics = dict(sch["rubrics"])
+    patched_rubrics: Dict[str, str] = {}
     if isinstance(patch.get("rubrics"), Mapping):
         for rk, rv in patch["rubrics"].items():
             if _SAFE_RUBRIC_RE.fullmatch(str(rk)):
                 rubrics[str(rk)] = str(rv)
+                patched_rubrics[str(rk)] = str(rv)
 
     cur_fm, _ = _read_frontmatter(dom_dir / "DOMAIN.md")
     story_sum = str(patch.get("story_summary") if patch.get("story_summary") is not None else (cur_fm.get("story_summary") or "")).strip()
-    _write_overlay_domain_files(
-        dom_dir,
-        domain_id=dom["domain_id"],
-        cli_alias=dom["cli_alias"],
-        title=title,
-        workflow_topology=dom["workflow_topology"],
-        scope_mode=scope_mode,
-        objects=objects,
-        gates=gates,
-        review_policy=review_policy,
-        rubrics=rubrics,
-        story_summary=story_sum,
-    )
-    register_overlay_domain_from_disk(overlay_root, dom["domain_id"])
+    if dom.get("is_overlay"):
+        _write_overlay_domain_files(
+            dom_dir,
+            domain_id=dom["domain_id"],
+            cli_alias=dom["cli_alias"],
+            title=title,
+            workflow_topology=dom["workflow_topology"],
+            scope_mode=scope_mode,
+            objects=objects,
+            gates=gates,
+            review_policy=review_policy,
+            rubrics=rubrics,
+            story_summary=story_sum,
+        )
+        register_overlay_domain_from_disk(overlay_root, dom["domain_id"])
+    else:
+        _update_workspace_preset_domain_files(
+            dom_dir,
+            domain_id=dom["domain_id"],
+            cli_alias=dom["cli_alias"],
+            title=title,
+            objects=objects if has_objs else None,
+            gates=gates if has_gates else None,
+            review_policy=review_policy if has_rp else None,
+            rubrics=patched_rubrics or None,
+            story_summary=(story_sum if patch.get("story_summary") is not None else None),
+        )
+    clear_caches()
     return {
         "schema": DOMAIN_MGR_SCHEMA,
         "ok": True,
@@ -3426,13 +3504,6 @@ def apply_agent_domain_patch(
     dom = _find_domain(doms, target_dom)
     if dom is None:
         return {"schema": DOMAIN_MGR_SCHEMA, "ok": False, "error_code": "E_DOMAIN_NOT_FOUND", "message": f"未找到目标域 '{target_dom}'"}
-    if not dom.get("is_overlay"):
-        return {
-            "schema": DOMAIN_MGR_SCHEMA,
-            "ok": False,
-            "error_code": "E_CORE_DOMAIN_READONLY",
-            "message": f"出厂核心域 '{dom['domain_id']}' 不可直接修改；请让 Agent 使用 `clone_and_update` 或先在界面派生自定义域。",
-        }
 
     sch = _load_domain_schemas(Path(dom["path"]))
     cur_gates = list(sch["gates"])
@@ -3527,21 +3598,325 @@ def delete_overlay_domain(overlay_root: Path, domain_id: str) -> Dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
+# Preset WorkPod Catalog, Safe Deletion & Copilot Restoration (GewuSpace/packages/presets)
+# ---------------------------------------------------------------------------
+
+_PRESET_CN_SYNONYMS: Dict[str, str] = {
+    "深度研究": "GewuResearch", "深研": "GewuResearch", "研究": "GewuResearch", "research": "GewuResearch",
+    "产品设计": "GewuProduct", "产品": "GewuProduct", "product": "GewuProduct",
+    "安全审计": "GewuAudit", "审计": "GewuAudit", "合规": "GewuAudit", "audit": "GewuAudit",
+    "协同工单": "GewuTicket", "工单": "GewuTicket", "ticket": "GewuTicket",
+    "造域母机": "GewuForge", "造域": "GewuForge", "母机": "GewuForge", "forge": "GewuForge",
+}
+
+
+def _presets_dir(ws_root: Path) -> Path:
+    return (ws_root.resolve() / "GewuSpace/packages/presets").resolve()
+
+
+def list_preset_workpods(ws_root: Path) -> Dict[str, Any]:
+    """List preset WorkPod packages archived in GewuSpace/packages/presets/ and their install status."""
+    ws_res = ws_root.resolve()
+    pdir = _presets_dir(ws_res)
+    mf_path = pdir / "presets-manifest.json"
+    entries: List[Dict[str, Any]] = []
+    if mf_path.is_file():
+        try:
+            raw = json.loads(mf_path.read_text("utf-8-sig"))
+            if isinstance(raw, Mapping) and isinstance(raw.get("presets"), list):
+                for it in raw["presets"]:
+                    if isinstance(it, Mapping) and str(it.get("domain_id") or "").strip():
+                        entries.append(dict(it))
+        except (OSError, json.JSONDecodeError):
+            entries = []
+    if not entries and pdir.is_dir():
+        for zp in sorted(pdir.glob("*.zip")):
+            did = zp.stem
+            if _SAFE_DOMAIN_ID_RE.fullmatch(did):
+                entries.append({
+                    "domain_id": did,
+                    "cli_alias": did.replace("Gewu", "").lower() or did.lower(),
+                    "title": did,
+                    "zip_file": zp.name,
+                    "sha256_16": _sha16(zp.read_bytes()),
+                    "bytes": zp.stat().st_size,
+                })
+    out: List[Dict[str, Any]] = []
+    for it in entries:
+        did = str(it["domain_id"]).strip()
+        zname = str(it.get("zip_file") or f"{did}.zip").strip()
+        zp = (pdir / zname).resolve()
+        installed = (ws_res / did / "DOMAIN.md").is_file()
+        out.append({
+            **it,
+            "domain_id": did,
+            "zip_file": zname,
+            "zip_exists": bool(pdir in zp.parents and zp.is_file()),
+            "installed": installed,
+        })
+    return {
+        "schema": "gewu.presets/v1",
+        "ok": True,
+        "presets_dir": "GewuSpace/packages/presets",
+        "presets": out,
+        "missing": [x["domain_id"] for x in out if not x["installed"]],
+    }
+
+
+def _sync_space_registry_domain(ws_root: Path, domain_id: str, *, remove: bool = False, entry: Optional[Mapping[str, Any]] = None) -> None:
+    reg_p = ws_root.resolve() / "GewuSpace/packages/registry.json"
+    if not reg_p.is_file():
+        return
+    try:
+        reg = json.loads(reg_p.read_text("utf-8-sig"))
+    except (OSError, json.JSONDecodeError):
+        return
+    if not isinstance(reg, dict):
+        return
+    doms = reg.get("domains")
+    if not isinstance(doms, dict):
+        doms = {}
+        reg["domains"] = doms
+    if remove:
+        doms.pop(domain_id, None)
+    elif entry is not None:
+        doms[domain_id] = dict(entry)
+    try:
+        os.chmod(reg_p, 0o644)
+    except OSError:
+        pass
+    _atomic_write_text(reg_p, json.dumps(reg, ensure_ascii=False, indent=2, sort_keys=True) + "\n")
+
+
+def _cleanup_domain_skill_links(ws_root: Path, domain_id: str) -> int:
+    skills_root = ws_root.resolve() / ".agents/skills"
+    if not skills_root.is_dir():
+        return 0
+    removed = 0
+    dom_res = (ws_root.resolve() / domain_id).resolve()
+    for ch in list(skills_root.iterdir()):
+        try:
+            if ch.is_symlink():
+                raw_t = os.readlink(ch)
+                tgt = (ch.parent / raw_t).resolve()
+                if tgt == dom_res or dom_res in tgt.parents or f"/{domain_id}/" in raw_t.replace("\\", "/"):
+                    ch.unlink()
+                    removed += 1
+        except OSError:
+            continue
+    return removed
+
+
+def _link_domain_skills(ws_root: Path, domain_id: str) -> int:
+    skills_src = ws_root.resolve() / domain_id / "skills"
+    if not skills_src.is_dir():
+        return 0
+    skills_dst = ws_root.resolve() / ".agents/skills"
+    skills_dst.mkdir(parents=True, exist_ok=True)
+    linked = 0
+    for sk in sorted(skills_src.iterdir()):
+        if not sk.is_dir() or not (sk / "SKILL.md").is_file():
+            continue
+        link_p = skills_dst / sk.name
+        try:
+            if link_p.is_symlink() or link_p.exists():
+                if link_p.is_symlink():
+                    link_p.unlink()
+                else:
+                    continue
+            rel_t = os.path.relpath(sk, skills_dst)
+            os.symlink(rel_t, link_p)
+            linked += 1
+        except OSError:
+            continue
+    return linked
+
+
+def delete_workpod_domain(
+    ws_root: Path,
+    overlay_root: Path,
+    domain_id: str,
+    *,
+    env: Optional[Mapping[str, str]] = None,
+) -> Dict[str, Any]:
+    """Delete either a custom overlay WorkPod or an installed workspace preset WorkPod (preserving <Domain>-data)."""
+    _ = env
+    did = str(domain_id or "").strip()
+    if not _SAFE_DOMAIN_ID_RE.fullmatch(did):
+        return {"schema": DOMAIN_MGR_SCHEMA, "ok": False, "error_code": "E_INVALID_DOMAIN_ID", "message": f"非法工作舱标识 '{did}'"}
+    ov_dir = (overlay_root.resolve() / "domains" / did).resolve()
+    if overlay_root.resolve() in ov_dir.parents and ov_dir.is_dir():
+        res = delete_overlay_domain(overlay_root, did)
+        clear_caches()
+        return res
+
+    ws_res = ws_root.resolve()
+    dom_dir = (ws_res / did).resolve()
+    if ws_res not in dom_dir.parents or not dom_dir.is_dir() or not (dom_dir / "DOMAIN.md").is_file():
+        return {"schema": DOMAIN_MGR_SCHEMA, "ok": False, "error_code": "E_DOMAIN_NOT_FOUND", "message": f"未找到工作舱 '{did}'"}
+
+    presets_info = list_preset_workpods(ws_res)
+    has_preset = any(p["domain_id"] == did and p.get("zip_exists") for p in presets_info.get("presets", []))
+    _unseal_tree(dom_dir)
+    shutil.rmtree(dom_dir)
+    _cleanup_domain_skill_links(ws_res, did)
+    _sync_space_registry_domain(ws_res, did, remove=True)
+    clear_caches()
+    restore_hint = f"/restore-pod {did}" if has_preset else ""
+    note = (
+        f"已删除工作舱 '{did}'（数据卷 {did}-data 已完整保留"
+        + (f"；随时在副驾输入 `{restore_hint}` 即可从 GewuSpace 预置包一键恢复" if has_preset else "")
+        + "）"
+    )
+    return {
+        "schema": DOMAIN_MGR_SCHEMA,
+        "ok": True,
+        "action": "deleted",
+        "domain_id": did,
+        "is_preset": has_preset,
+        "restore_hint": restore_hint,
+        "note": note,
+    }
+
+
+def restore_preset_workpod(
+    ws_root: Path,
+    overlay_root: Path,
+    data_root: Path,
+    target: str = "all",
+    *,
+    force: bool = False,
+    env: Optional[Mapping[str, str]] = None,
+) -> Dict[str, Any]:
+    """Restore one or all preset WorkPods from GewuSpace/packages/presets/<Domain>.zip."""
+    _ = (overlay_root, data_root, env)
+    ws_res = ws_root.resolve()
+    pdir = _presets_dir(ws_res)
+    cat = list_preset_workpods(ws_res)
+    presets = cat.get("presets") or []
+    if not presets:
+        return {"schema": DOMAIN_MGR_SCHEMA, "ok": False, "error_code": "E_PRESETS_NOT_FOUND", "message": "未在 GewuSpace/packages/presets/ 找到预置工作舱包"}
+
+    tok = str(target or "all").strip()
+    tok_l = tok.casefold()
+    is_all = tok_l in ("", "all", "全部", "所有", "*")
+    chosen: List[Dict[str, Any]] = []
+    if is_all:
+        chosen = [p for p in presets if force or not p.get("installed")]
+        if not chosen:
+            return {
+                "schema": DOMAIN_MGR_SCHEMA,
+                "ok": True,
+                "action": "noop",
+                "restored": [],
+                "skipped": [p["domain_id"] for p in presets],
+                "message": "全部 5 个预置工作舱均已安装（如需强制重置为出厂版，请使用 `/restore-pod <名称>` 或 `/restore-pod all --force`）。",
+            }
+    else:
+        mapped = _PRESET_CN_SYNONYMS.get(tok_l, tok)
+        for p in presets:
+            if mapped.casefold() in {
+                str(p["domain_id"]).casefold(),
+                str(p.get("cli_alias") or "").casefold(),
+                str(p.get("title") or "").casefold(),
+            } or tok_l in str(p.get("title") or "").casefold():
+                chosen = [p]
+                break
+        if not chosen:
+            avail = "、".join(f"{p['domain_id']}({p.get('cli_alias', '')})" for p in presets)
+            return {"schema": DOMAIN_MGR_SCHEMA, "ok": False, "error_code": "E_PRESET_NOT_FOUND", "message": f"未找到预置工作舱 '{tok}'；可恢复列表：{avail}"}
+
+    restored: List[Dict[str, Any]] = []
+    errors: List[str] = []
+    for p in chosen:
+        did = str(p["domain_id"])
+        zp = (pdir / str(p.get("zip_file") or f"{did}.zip")).resolve()
+        if pdir not in zp.parents or not zp.is_file():
+            errors.append(f"{did}: 缺少预置包 {zp.name}")
+            continue
+        zbytes = zp.read_bytes()
+        exp_sha = str(p.get("sha256_16") or "").strip().lower()
+        act_sha = _sha16(zbytes)
+        if exp_sha and act_sha != exp_sha:
+            errors.append(f"{did}: 预置包哈希校验失败（期望 {exp_sha}，实际 {act_sha}）")
+            continue
+        dom_dir = (ws_res / did).resolve()
+        if ws_res not in dom_dir.parents:
+            errors.append(f"{did}: 非法目标路径")
+            continue
+        try:
+            with zipfile.ZipFile(io.BytesIO(zbytes), "r") as zf:
+                members = zf.infolist()
+                has_prefixed = any(m.filename.startswith(f"{did}/") for m in members)
+                extracted = 0
+                if dom_dir.exists():
+                    _unseal_tree(dom_dir)
+                    shutil.rmtree(dom_dir)
+                dom_dir.mkdir(parents=True, exist_ok=True)
+                for zi in members:
+                    raw_name = zi.filename.replace("\\", "/")
+                    if not raw_name or raw_name.endswith("/"):
+                        continue
+                    mode = (zi.external_attr >> 16) & 0o170000
+                    if mode == stat.S_IFLNK:
+                        continue
+                    if has_prefixed:
+                        if not raw_name.startswith(f"{did}/"):
+                            continue
+                        rel = raw_name[len(did) + 1:]
+                    else:
+                        rel = raw_name
+                    pp = PurePosixPath(rel)
+                    if pp.is_absolute() or ".." in pp.parts or any(pt == "" for pt in pp.parts):
+                        continue
+                    dst = (dom_dir / Path(*pp.parts)).resolve()
+                    if dom_dir not in dst.parents:
+                        continue
+                    dst.parent.mkdir(parents=True, exist_ok=True)
+                    dst.write_bytes(zf.read(zi))
+                    perm = (zi.external_attr >> 16) & 0o777
+                    try:
+                        os.chmod(dst, 0o755 if (perm & 0o111) or dst.name == "gewu" else 0o644)
+                    except OSError:
+                        pass
+                    extracted += 1
+            linked = _link_domain_skills(ws_res, did)
+            fm, _ = _read_frontmatter(dom_dir / "DOMAIN.md")
+            _sync_space_registry_domain(ws_res, did, entry={
+                "domain_id": did,
+                "cli_alias": str(fm.get("cli_alias") or p.get("cli_alias") or did.lower()),
+                "version": str(p.get("version") or "v1"),
+                "status": "active",
+                "restored_from": f"GewuSpace/packages/presets/{zp.name}",
+                "pack_sha256_16": act_sha,
+                "restored_at": _utc_iso(),
+                "substrate_version": "3.0.0",
+            })
+            restored.append({"domain_id": did, "cli_alias": str(p.get("cli_alias") or ""), "title": str(fm.get("title") or p.get("title") or did), "files": extracted, "skills_linked": linked})
+        except (OSError, zipfile.BadZipFile) as exc:
+            errors.append(f"{did}: 解压恢复失败（{exc}）")
+
+    clear_caches()
+    ok_all = bool(restored) and not errors
+    names = "、".join(f"{r['title']}({r['domain_id']})" for r in restored)
+    msg = f"已从 GewuSpace 预置包恢复工作舱：{names}" if restored else "未恢复任何工作舱"
+    if errors:
+        msg += f"；部分失败：{'; '.join(errors)}"
+    return {
+        "schema": DOMAIN_MGR_SCHEMA,
+        "ok": ok_all,
+        "action": "restored",
+        "restored": restored,
+        "errors": errors,
+        "message": msg,
+    }
+
+
+# ---------------------------------------------------------------------------
 # Export & Import Verified Declarative Domain ZIP Bundles
 # ---------------------------------------------------------------------------
 
-def export_overlay_domain_zip(overlay_root: Path, domain_id: str) -> Tuple[bool, str, bytes, Dict[str, Any]]:
-    """Package a user-created overlay domain into a portable, verified `.zip` bundle (zero runtime/symlinks)."""
-    if not _SAFE_DOMAIN_ID_RE.fullmatch(domain_id):
-        return False, "E_INVALID_DOMAIN_ID", b"", {"ok": False, "error_code": "E_INVALID_DOMAIN_ID", "message": "非法域名"}
-    dom_dir = (overlay_root.resolve() / "domains" / domain_id).resolve()
-    if overlay_root.resolve() not in dom_dir.parents or not dom_dir.is_dir() or _is_link(dom_dir):
-        return False, "E_OVERLAY_DOMAIN_NOT_FOUND", b"", {
-            "ok": False,
-            "error_code": "E_OVERLAY_DOMAIN_NOT_FOUND",
-            "message": f"仅支持导出用户自建/派生的自定义域（未找到 '{domain_id}'）；出厂核心域请先点击「派生自定义域」后导出。",
-        }
-
+def _pack_domain_dir_zip(dom_dir: Path, domain_id: str) -> Tuple[bool, str, bytes, Dict[str, Any]]:
     fm, _ = _read_frontmatter(dom_dir / "DOMAIN.md")
     did = str(fm.get("domain_id") or domain_id).strip()
     alias = str(fm.get("cli_alias") or did.lower()).strip().lower()
@@ -3588,6 +3963,33 @@ def export_overlay_domain_zip(overlay_root: Path, domain_id: str) -> Tuple[bool,
         zf.writestr(zi_m, (json.dumps(manifest, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
 
     return True, f"{did}-domain.zip", buf.getvalue(), {"schema": DOMAIN_MGR_SCHEMA, "ok": True, "manifest": manifest}
+
+
+def export_overlay_domain_zip(overlay_root: Path, domain_id: str) -> Tuple[bool, str, bytes, Dict[str, Any]]:
+    """Package a user-created overlay domain into a portable, verified `.zip` bundle (zero runtime/symlinks)."""
+    if not _SAFE_DOMAIN_ID_RE.fullmatch(domain_id):
+        return False, "E_INVALID_DOMAIN_ID", b"", {"ok": False, "error_code": "E_INVALID_DOMAIN_ID", "message": "非法域名"}
+    dom_dir = (overlay_root.resolve() / "domains" / domain_id).resolve()
+    if overlay_root.resolve() not in dom_dir.parents or not dom_dir.is_dir() or _is_link(dom_dir):
+        return False, "E_OVERLAY_DOMAIN_NOT_FOUND", b"", {
+            "ok": False,
+            "error_code": "E_OVERLAY_DOMAIN_NOT_FOUND",
+            "message": f"未找到自定义域 '{domain_id}'",
+        }
+    return _pack_domain_dir_zip(dom_dir, domain_id)
+
+
+def export_workpod_zip(ws_root: Path, overlay_root: Path, domain_id: str) -> Tuple[bool, str, bytes, Dict[str, Any]]:
+    """Package any installed WorkPod (overlay or preset workspace domain) into a portable `.zip` bundle."""
+    if not _SAFE_DOMAIN_ID_RE.fullmatch(domain_id):
+        return False, "E_INVALID_DOMAIN_ID", b"", {"ok": False, "error_code": "E_INVALID_DOMAIN_ID", "message": "非法工作舱标识"}
+    ov_dir = (overlay_root.resolve() / "domains" / domain_id).resolve()
+    if overlay_root.resolve() in ov_dir.parents and ov_dir.is_dir() and not _is_link(ov_dir):
+        return _pack_domain_dir_zip(ov_dir, domain_id)
+    ws_dir = (ws_root.resolve() / domain_id).resolve()
+    if ws_root.resolve() in ws_dir.parents and ws_dir.is_dir() and not _is_link(ws_dir) and (ws_dir / "DOMAIN.md").is_file():
+        return _pack_domain_dir_zip(ws_dir, domain_id)
+    return False, "E_DOMAIN_NOT_FOUND", b"", {"ok": False, "error_code": "E_DOMAIN_NOT_FOUND", "message": f"未找到工作舱 '{domain_id}'"}
 
 
 def _rewrite_domain_md_identity(raw_md: str, *, domain_id: str, cli_alias: str, title: str) -> str:

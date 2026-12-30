@@ -1274,13 +1274,16 @@ async function handleComposerInputAutocomplete() {
   if (mSlash) {
     const q = mSlash[1].slice(1).toLowerCase();
     state.popupReplaceStart = pos - mSlash[1].length;
-    const cmds = (state.catalog.commands || []).map((c) => ({
-      kind: "command",
-      name: c.name,
-      label: `/${c.name}`,
-      desc: c.description || "",
-      trailingSpace: !["compact", "clear", "plan"].includes(c.name),
-    }));
+    const cmds = [
+      ...(state.catalog.commands || []).map((c) => ({
+        kind: "command",
+        name: c.name,
+        label: `/${c.name}`,
+        desc: c.description || "",
+        trailingSpace: !["compact", "clear", "plan"].includes(c.name),
+      })),
+      { kind: "command", name: "restore-pod", label: "/restore-pod", desc: "从 GewuSpace 预置包恢复工作舱（如 /restore-pod GewuResearch 或 all）", trailingSpace: true },
+    ];
     const sks = (state.catalog.skills || []).map((s) => ({
       kind: "skill",
       name: s.id || s.name,
@@ -1385,6 +1388,33 @@ async function sendChatTurn(queuedPrompt = "") {
           renderChrome();
         }
       }
+    }
+
+    // Natural-language & slash command intercept for restoring preset WorkPods from GewuSpace/packages/presets
+    const mRestoreCmd = rawTxt.match(/^\/restore-pod(?:\s+(.*))?$/i);
+    const mRestoreNl = !mRestoreCmd && rawTxt.match(/^(?:恢复|还原|重装|找回)(?:全部|所有)?(?:预置)?(?:工作舱|业务域)(?:\s*[：: ]?\s*(.+))?$/i);
+    const mListPresets = /^(?:查看|列出)(?:预置)?(?:工作舱|业务域)(?:包|列表)?$/i.test(rawTxt);
+    if (mRestoreCmd || mRestoreNl || mListPresets) {
+      appendChatBubble("user", rawTxt);
+      if (mListPresets) {
+        const pr = await apiGet("/api/domains/presets");
+        const list = (pr.presets || []).map((p) => `- **${p.title}** (\`${p.domain_id}\` / \`${p.cli_alias}\`) · ${p.installed ? "✅ 已安装" : "⬜ 未安装（可恢复）"}`).join("\n");
+        appendChatBubble("bot", `### 📦 GewuSpace 预置工作舱清单\n\n${list || "暂无预置包"}\n\n输入 \`/restore-pod <名称>\` 或 \`/restore-pod all\` 即可一键恢复。`);
+        return;
+      }
+      const argRaw = String((mRestoreCmd ? mRestoreCmd[1] : (mRestoreNl ? mRestoreNl[1] : "")) || "").trim();
+      const force = /--force|-f|强制|重置/i.test(argRaw) || /^\/restore-pod\s+\S+/i.test(rawTxt);
+      const cleanTarget = argRaw.replace(/--force|-f|强制|重置/gi, "").trim() || "all";
+      const rr = await apiPost("/api/domains/restore-preset", { domain_id: cleanTarget, force });
+      if (rr.ok) {
+        await loadDesktopState();
+        await loadDomainsOverview();
+        appendChatBubble("bot", `✅ **工作舱恢复完成**\n\n${rr.message || "已从 GewuSpace 预置包恢复完成。"}\n\n工作舱列表已自动刷新。`);
+        showToast(rr.message || "已恢复预置工作舱", 3600);
+      } else {
+        appendChatBubble("bot", `⚠️ 恢复预置工作舱失败：${rr.message || rr.error_code || "未知错误"}`);
+      }
+      return;
     }
 
     // Natural-language Git snapshot/rollback intercept when user asks Agent directly!

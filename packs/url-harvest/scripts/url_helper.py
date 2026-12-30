@@ -2,14 +2,17 @@
 # gewu-budget: heavy
 """SSRF/DNS-rebinding safe URL downloader, image & document attachment localizer, URL list parser & 4-state content classifier."""
 from __future__ import annotations
-import argparse, hashlib, ipaddress, json, os, re, socket, ssl, struct, sys, time, urllib.error, urllib.parse, urllib.request
+import argparse, hashlib, ipaddress, json, os, re, socket, struct, sys, time, urllib.error, urllib.parse, urllib.request
 from http.client import HTTPException
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-for _d in (Path(__file__).resolve().parent, Path(__file__).resolve().parents[2], Path(__file__).resolve().parents[3] / "tool-catalog", Path(__file__).resolve().parents[3] / "tools"):
+_HERE = Path(__file__).resolve().parent
+if str(_HERE) not in sys.path: sys.path.insert(0, str(_HERE))
+for _d in (_HERE.parents[1], _HERE.parents[2] / "tool-catalog", _HERE.parents[2] / "tools"):
     if (_d / "tool_sdk.py").is_file() and str(_d) not in sys.path: sys.path.insert(0, str(_d))
 import tool_sdk
+from url_tls import build_ssl_context as _build_ssl_context, classify_fetch_error, is_ssl_cert_error as _is_ssl_cert_error
 
 _PUBLIC_DNS_CACHE: Dict[str, Tuple[float, List[ipaddress._BaseAddress]]] = {}
 MAX_URL_DOWNLOAD_BYTES, MAX_IMG_DOWNLOAD_BYTES, MAX_DOC_ATTACHMENT_BYTES, MIN_IMG_BYTES = 50 * 1024 * 1024, 15 * 1024 * 1024, 30 * 1024 * 1024, 256
@@ -100,94 +103,6 @@ def _verify_connected_peer_ip(root: Path, response: object) -> None:
     except Exception: return
     if addr and not ((_is_test_fixture_root(root) and addr.is_loopback) or (addr.version == 4 and addr in ipaddress.ip_network("198.18.0.0/15"))) and not addr.is_global:
         raise ValueError("检测到 DNS 重绑定非公网连接，已阻断")
-
-
-def _build_ssl_context() -> ssl.SSLContext:
-    """Build a strict TLS-verifying SSLContext preferring explicit CA bundle, OS trust store, then certifi."""
-    for env_k in ("GEWU_SSL_CERT_FILE", "SSL_CERT_FILE", "REQUESTS_CA_BUNDLE"):
-        ca_v = os.environ.get(env_k, "").strip()
-        if ca_v and Path(ca_v).is_file():
-            ctx = ssl.create_default_context(cafile=ca_v)
-            ctx.check_hostname = True
-            ctx.verify_mode = ssl.CERT_REQUIRED
-            return ctx
-    try:
-        import truststore  # type: ignore[import-not-found]
-        ctx = truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-        ctx.check_hostname = True
-        ctx.verify_mode = ssl.CERT_REQUIRED
-        return ctx
-    except Exception:
-        pass
-    try:
-        import certifi  # type: ignore[import-not-found]
-        ca_p = certifi.where()
-        if ca_p and Path(ca_p).is_file():
-            ctx = ssl.create_default_context(cafile=ca_p)
-            ctx.check_hostname = True
-            ctx.verify_mode = ssl.CERT_REQUIRED
-            return ctx
-    except Exception:
-        pass
-    ctx = ssl.create_default_context()
-    ctx.check_hostname = True
-    ctx.verify_mode = ssl.CERT_REQUIRED
-    return ctx
-
-
-def _is_ssl_cert_error(exc: BaseException) -> bool:
-    cur: Optional[BaseException] = exc
-    seen: set[int] = set()
-    while cur is not None and id(cur) not in seen:
-        seen.add(id(cur))
-        if isinstance(cur, ssl.SSLCertVerificationError):
-            return True
-        if "CERTIFICATE_VERIFY_FAILED" in str(cur):
-            return True
-        nxt = getattr(cur, "reason", None)
-        cur = nxt if isinstance(nxt, BaseException) else (cur.__cause__ or cur.__context__)
-    return False
-
-
-def classify_fetch_error(exc: BaseException) -> Dict[str, str]:
-    """Classify URL fetch failures into actionable categories without weakening TLS/SSRF checks."""
-    msg = str(exc)
-    reason_obj = getattr(exc, "reason", None)
-    if _is_ssl_cert_error(exc):
-        return {
-            "error_code": "E_SSL_CERT_VERIFY_FAILED",
-            "error_category": "ssl_cert",
-            "hint": "环境缺少可信 CA 证书或根证书链校验失败（已保持 TLS 强校验）；可设置 GEWU_SSL_CERT_FILE / SSL_CERT_FILE 指向可信 CA PEM，或改用宿主 web_fetch 获取完整原文落入 M02-workbench/ 再经 fmt_convert 归档入库",
-        }
-    if isinstance(exc, (ssl.SSLError, ConnectionResetError)) or isinstance(reason_obj, (ssl.SSLError, ConnectionResetError)) or any(tok in msg.lower() for tok in ("eof occurred in violation of protocol", "connection reset", "winerror 10054", "tls", "handshake")):
-        return {
-            "error_code": "E_TLS_OR_PROXY_RESET",
-            "error_category": "tls_or_proxy",
-            "hint": "TLS 握手异常或连接被网络代理/防火墙重置（url-harvest 为防 SSRF 默认直连不走未校验代理）；如当前沙箱直连受限，请改用宿主 web_fetch 获取完整原文落入 M02-workbench/ 再经 fmt_convert 归档入库",
-        }
-    if isinstance(exc, urllib.error.HTTPError):
-        return {
-            "error_code": f"E_HTTP_{exc.code}",
-            "error_category": "http_status",
-            "hint": f"目标站点返回 HTTP {exc.code}（可能为反爬/鉴权/404）；如页面公开可读，请改用宿主 web_fetch 获取完整原文或人工下载原件至 G01-dropzone/",
-        }
-    if isinstance(exc, (socket.gaierror, TimeoutError, socket.timeout)) or isinstance(reason_obj, (socket.gaierror, TimeoutError, socket.timeout)) or "timed out" in msg.lower() or "未解析到地址" in msg:
-        return {
-            "error_code": "E_TARGET_UNREACHABLE",
-            "error_category": "network_unreachable",
-            "hint": "目标域名解析失败或连接超时，请核对 URL 可达性或网络连通性",
-        }
-    if isinstance(exc, ValueError):
-        return {
-            "error_code": "E_POLICY_OR_FORMAT_REJECTED",
-            "error_category": "policy_or_format",
-            "hint": "",
-        }
-    return {
-        "error_code": "E_FETCH_FAILED",
-        "error_category": "other",
-        "hint": "",
-    }
 
 
 def public_dns_addresses(host: str) -> List[ipaddress._BaseAddress]:

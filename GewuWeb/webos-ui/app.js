@@ -817,19 +817,33 @@ function translateGateToPlain(gate, detail, stepNum) {
 
 // ================= Top Chrome, Rail & Breadcrumb =================
 
+const _URL_PARAMS = new URLSearchParams(window.location.search);
+const _IS_BROWSER_READER = _URL_PARAMS.get("mode") === "reader";
+const _INITIAL_READER_PATH = (_URL_PARAMS.get("path") || "").replace(/^\/+/, "");
+
 function applyVolReadingMode() {
   const shell = $("webos-shell");
   if (!shell) return;
+  if (_IS_BROWSER_READER) {
+    shell.classList.add("browser-reader-mode");
+    state.copilotOpen = false;
+  }
   const inDeliv = state.activeNav === "deliverables";
+  const inDocSub = state.activeNav === "domains" && state.domSubView === "deliverable";
   const mode = inDeliv ? (state.volReadingMode || "normal") : "normal";
 
-  shell.classList.toggle("reading-compact", mode === "compact");
-  shell.classList.toggle("reading-immersive", mode === "immersive");
+  shell.classList.toggle("reading-compact", !_IS_BROWSER_READER && mode === "compact");
+  shell.classList.toggle("reading-immersive", !_IS_BROWSER_READER && mode === "immersive");
   shell.classList.toggle("vol-tree-hidden", inDeliv && !!state.volTreeHidden);
+
+  const openBrBtn = $("btn-vol-open-browser");
+  if (openBrBtn) {
+    openBrBtn.classList.toggle("hidden", _IS_BROWSER_READER || !(inDeliv || inDocSub));
+  }
 
   const cycleBtn = $("btn-vol-reading-cycle");
   if (cycleBtn) {
-    cycleBtn.classList.toggle("hidden", !inDeliv);
+    cycleBtn.classList.toggle("hidden", _IS_BROWSER_READER || !inDeliv);
     cycleBtn.textContent = mode === "normal" ? "⤢ 收起顶栏" : (mode === "compact" ? "⛶ 沉浸三栏" : "✕ 退出沉浸");
     cycleBtn.classList.toggle("active", mode !== "normal");
   }
@@ -1626,387 +1640,10 @@ function renderDomainRingHtml(d) {
   `;
 }
 
-// ================= View 1: Stitch-Style Domains Overview (Expanded/Compact/Grid/All + Pin + Visibility) =================
-
-function _saveWorkPodPinned() {
-  try { localStorage.setItem(_WP_PIN_KEY, JSON.stringify(state.domPinnedIds || [])); } catch (_) {}
-}
-
-function _saveWorkPodHidden() {
-  try { localStorage.setItem(_WP_HIDE_KEY, JSON.stringify([...(state.domHiddenIds || [])])); } catch (_) {}
-}
-
-function _saveWorkPodViewMode(vm) {
-  try { localStorage.setItem(_WP_VM_KEY, vm); } catch (_) {}
-}
-
-function isWorkPodPinned(domainId) {
-  return (state.domPinnedIds || []).includes(domainId);
-}
-
-function isWorkPodVisibleInPrimary(domainId) {
-  return !(state.domHiddenIds && state.domHiddenIds.has(domainId));
-}
-
-function toggleWorkPodPin(domainId, label = "") {
-  if (!domainId) return;
-  const list = Array.isArray(state.domPinnedIds) ? [...state.domPinnedIds] : [];
-  const idx = list.indexOf(domainId);
-  const nowPinned = idx === -1;
-  if (nowPinned) list.unshift(domainId);
-  else list.splice(idx, 1);
-  state.domPinnedIds = list;
-  _saveWorkPodPinned();
-  showToast(nowPinned ? `已置顶工作舱「${label || domainId}」` : `已取消置顶「${label || domainId}」`, 1800);
-  renderDomainsSpace();
-}
-
-function setWorkPodVisible(domainId, visible) {
-  if (!domainId) return;
-  if (!(state.domHiddenIds instanceof Set)) state.domHiddenIds = new Set();
-  if (visible) state.domHiddenIds.delete(domainId);
-  else state.domHiddenIds.add(domainId);
-  _saveWorkPodHidden();
-  renderDomainsSpace();
-}
-
-function setAllWorkPodsVisible(visible) {
-  if (!(state.domHiddenIds instanceof Set)) state.domHiddenIds = new Set();
-  if (visible) {
-    state.domHiddenIds.clear();
-  } else {
-    state.domHiddenIds = new Set((state.domOverview || []).map((d) => d.domain_id).filter(Boolean));
-  }
-  _saveWorkPodHidden();
-  showToast(visible ? "已勾选全部工作舱在前三视图展示" : "已取消全部勾选（可在「全部」随时恢复）", 2000);
-  renderDomainsSpace();
-}
-
-function sortWorkPodsByPin(list) {
-  const pinned = state.domPinnedIds || [];
-  if (!pinned.length) return [...list];
-  const rank = new Map(pinned.map((id, i) => [id, i]));
-  return [...list].sort((a, b) => {
-    const ra = rank.has(a.domain_id) ? rank.get(a.domain_id) : Number.MAX_SAFE_INTEGER;
-    const rb = rank.has(b.domain_id) ? rank.get(b.domain_id) : Number.MAX_SAFE_INTEGER;
-    if (ra !== rb) return ra - rb;
-    return 0;
-  });
-}
-
-function _buildWorkPodPinBtnHtml(domainId, compact = false) {
-  const pinned = isWorkPodPinned(domainId);
-  const title = pinned ? "取消置顶" : "置顶此工作舱";
-  const label = compact ? (pinned ? "📌 已置顶" : "📌") : (pinned ? "取消置顶" : "📌 置顶");
-  return `<button type="button" class="dom-pin-btn${pinned ? " active" : ""}${compact && !pinned ? " is-icon" : ""}" data-pin-dom="${escapeHtml(domainId)}" title="${title}" aria-pressed="${pinned ? "true" : "false"}">${label}</button>`;
-}
+// ================= View 1: WorkPods Overview (delegated to eager ux-shell.js module) =================
 
 function renderDomainsOverview(container) {
-  container.innerHTML = "";
-  const inner = document.createElement("div");
-  inner.className = "stage-inner";
-
-  const vm = ["grid", "compact", "expanded", "all"].includes(state.domViewMode) ? state.domViewMode : "expanded";
-  const isAllView = vm === "all";
-  const allDoms = state.domOverview || [];
-  const visibleDoms = allDoms.filter((d) => isWorkPodVisibleInPrimary(d.domain_id));
-  const poolForCounts = isAllView ? allDoms : visibleDoms;
-  const pendingTotal = poolForCounts.reduce((acc, d) => acc + (d.pending_signoff_count || 0), 0);
-
-  // Stitch-Style Clean 2-Tier Header: Row 1 = Hero Title + Search + Import + Primary CTA; Row 2 = Filter + View Switcher
-  const hdr = document.createElement("div");
-  hdr.className = "overview-hero-row";
-  hdr.innerHTML = `
-    <h1 class="hero-h1">工作舱<span class="hero-en-sub">WorkPods</span></h1>
-    <div class="overview-hero-actions">
-      <div class="search-pill-wrap">
-        <span class="search-pill-ico" aria-hidden="true">⌕</span>
-        <input id="ov-search" class="search-pill-input" type="text" placeholder="搜索工作舱、任务或标签…" value="${escapeHtml(state.domSearch)}" />
-      </div>
-      <button id="ov-btn-import" class="btn btn-sm">⬆️ 导入</button>
-      <button id="ov-btn-create" class="btn btn-primary">＋ 新建域</button>
-    </div>
-  `;
-  inner.appendChild(hdr);
-
-  const subbar = document.createElement("div");
-  subbar.className = "overview-subbar";
-  subbar.innerHTML = `
-    <div class="segmented">
-      <button class="seg-btn ${state.domFilter === "all" ? "active" : ""}" data-flt="all">${isAllView ? "全部" : "已展示"} (${poolForCounts.length})</button>
-      <button class="seg-btn ${state.domFilter === "pending" ? "active" : ""}" data-flt="pending">🔔 待拍板 (${pendingTotal})</button>
-    </div>
-    <div class="segmented" title="切换工作舱视图">
-      <button class="seg-btn ${vm === "grid" ? "active" : ""}" data-vm="grid">网格</button>
-      <button class="seg-btn ${vm === "compact" ? "active" : ""}" data-vm="compact">紧凑</button>
-      <button class="seg-btn ${vm === "expanded" ? "active" : ""}" data-vm="expanded">展开</button>
-      <button class="seg-btn ${vm === "all" ? "active" : ""}" data-vm="all">全部 (${allDoms.length})</button>
-    </div>
-  `;
-  inner.appendChild(subbar);
-
-  hdr.querySelector("#ov-btn-create").onclick = () => openFullCanvasCreateDomain();
-  hdr.querySelector("#ov-btn-import").onclick = () => {
-    state.domDrawerMode = (state.domDrawerMode === "import" ? "" : "import");
-    renderDomainsOverview(container);
-  };
-  hdr.querySelector("#ov-search").oninput = (e) => {
-    if (e.isComposing) return;
-    const pos = e.target.selectionStart ?? e.target.value.length;
-    state.domSearch = e.target.value;
-    renderDomainsOverview(container);
-    const nextIn = container.querySelector("#ov-search");
-    if (nextIn) { nextIn.focus(); nextIn.setSelectionRange(pos, pos); }
-  };
-  hdr.querySelector("#ov-search").addEventListener("compositionend", (e) => {
-    const pos = e.target.selectionStart ?? e.target.value.length;
-    state.domSearch = e.target.value;
-    renderDomainsOverview(container);
-    const nextIn = container.querySelector("#ov-search");
-    if (nextIn) { nextIn.focus(); nextIn.setSelectionRange(pos, pos); }
-  });
-  subbar.querySelectorAll("[data-flt]").forEach((b) => { b.onclick = () => { state.domFilter = b.dataset.flt; renderDomainsOverview(container); }; });
-  subbar.querySelectorAll("[data-vm]").forEach((b) => {
-    b.onclick = () => {
-      state.domViewMode = b.dataset.vm;
-      _saveWorkPodViewMode(state.domViewMode);
-      renderDomainsOverview(container);
-    };
-  });
-
-  if (state.domDrawerMode === "import") {
-    const dr = document.createElement("div");
-    dr.className = "card";
-    dr.style.borderColor = "var(--accent)";
-    buildImportDomainForm(dr, () => { state.domDrawerMode = ""; renderDomainsOverview(container); });
-    inner.appendChild(dr);
-  }
-
-  if (isAllView && allDoms.length > 0) {
-    const allBar = document.createElement("div");
-    allBar.className = "dom-all-toolbar";
-    allBar.innerHTML = `
-      <span class="muted-sm">勾选的工作舱将在「网格 / 紧凑 / 展开」视图中展示，未勾选仅在「全部」展示（已勾选 <strong>${visibleDoms.length}</strong> / ${allDoms.length}）</span>
-      <div class="btn-group" style="gap:6px;flex-shrink:0">
-        <button type="button" class="btn btn-xs" id="btn-wp-vis-all"${visibleDoms.length === allDoms.length ? " disabled" : ""}>全选展示</button>
-        <button type="button" class="btn btn-xs" id="btn-wp-vis-none"${visibleDoms.length === 0 ? " disabled" : ""}>全部取消</button>
-      </div>
-    `;
-    allBar.querySelector("#btn-wp-vis-all").onclick = () => setAllWorkPodsVisible(true);
-    allBar.querySelector("#btn-wp-vis-none").onclick = () => setAllWorkPodsVisible(false);
-    inner.appendChild(allBar);
-  }
-
-  const q = state.domSearch.trim().toLowerCase();
-  const basePool = isAllView ? allDoms : visibleDoms;
-  const filtered = sortWorkPodsByPin(basePool.filter((d) => {
-    const mTxt = !q
-      || (d.title || "").toLowerCase().includes(q)
-      || (d.domain_id || "").toLowerCase().includes(q)
-      || (d.story_summary || "").toLowerCase().includes(q)
-      || (d.gates_summary || []).some((g) => (g.name || "").toLowerCase().includes(q) || fmtGateCode(g.id).toLowerCase().includes(q))
-      || (d.tasks_preview || []).some((t) =>
-        (t.title || t.scope || "").toLowerCase().includes(q)
-        || (t.summary || "").toLowerCase().includes(q)
-        || (t.tags || []).some((tg) => String(tg).toLowerCase().includes(q))
-      );
-    if (!mTxt) return false;
-    if (state.domFilter === "pending") return (d.pending_signoff_count || 0) > 0;
-    return true;
-  }));
-
-  const isGridLayout = vm === "grid" || isAllView;
-  const listWrap = document.createElement("div");
-  listWrap.className = isGridLayout ? "dom-cards-grid" : "dom-cards-stack";
-
-  if (!filtered.length) {
-    if (!isAllView && allDoms.length > 0 && visibleDoms.length === 0 && !q && state.domFilter === "all") {
-      listWrap.className = "dom-cards-stack";
-      listWrap.innerHTML = `<div class="card" style="text-align:center;padding:36px 24px;display:flex;flex-direction:column;align-items:center;gap:12px">
-        <div class="card-meta" style="margin:0">当前未勾选要在前三视图展示的工作舱（共 ${allDoms.length} 个工作舱在「全部」中）。</div>
-        <button type="button" class="btn btn-sm btn-primary" id="btn-go-all-wp">前往「全部」勾选工作舱 →</button>
-      </div>`;
-      listWrap.querySelector("#btn-go-all-wp").onclick = () => {
-        state.domViewMode = "all";
-        _saveWorkPodViewMode("all");
-        renderDomainsOverview(container);
-      };
-    } else {
-      listWrap.className = "dom-cards-stack";
-      listWrap.innerHTML = `<div class="card" style="text-align:center;padding:36px 24px"><div class="card-meta" style="margin:0">没有匹配的工作舱。点击右上角「＋ 新建域」即可用大白话创建专属工作流。</div></div>`;
-    }
-  } else {
-    filtered.forEach((d) => {
-      const pinned = isWorkPodPinned(d.domain_id);
-      const visInMain = isWorkPodVisibleInPrimary(d.domain_id);
-      const card = document.createElement("div");
-      card.className = "dom-ov-card"
-        + (isGridLayout ? " is-grid" : "")
-        + (isAllView ? " is-all-mode" : "")
-        + (pinned ? " is-pinned" : "")
-        + (isAllView && !visInMain ? " is-hidden-in-main" : "");
-      const pCnt = d.pending_signoff_count || 0;
-      const tasks = d.tasks_preview || [];
-      const doneCnt = tasks.filter((t) => !!t.all_gates_passed).length;
-      const inProgCnt = Math.max(0, tasks.length - doneCnt - pCnt);
-      const metaBadges = `${d.gate_count} 关${d.branch_count > 0 ? ` · ${d.branch_count} 支线` : ""}${d.loopback_count > 0 ? ` · ${d.loopback_count} 回跳` : ""}`;
-
-      if (isGridLayout) {
-        card.style.cursor = "pointer";
-        const visChkHtml = isAllView
-          ? `<label class="dom-vis-check${visInMain ? " checked" : ""}" title="${visInMain ? "已勾选：在网格/紧凑/展开中展示（点击取消）" : "未勾选：仅在全部视图展示（点击勾选）"}"><input type="checkbox" data-vis-chk="1" ${visInMain ? "checked" : ""} /><span>${visInMain ? "前三展示" : "仅全部"}</span></label>`
-          : "";
-        card.innerHTML = `
-          ${isAllView ? `<div class="dom-all-card-top">${visChkHtml}${_buildWorkPodPinBtnHtml(d.domain_id, false)}</div>` : ""}
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px">
-            ${renderDomainRingHtml(d)}
-            <div class="row-gap" style="gap:6px;flex-shrink:0">
-              ${!isAllView ? _buildWorkPodPinBtnHtml(d.domain_id, true) : ""}
-              ${pCnt > 0 ? `<span class="badge badge-sealed">🔔 ${pCnt} 待拍板</span>` : `<span class="badge">${d.is_overlay ? "自定义" : "标准域"}</span>`}
-            </div>
-          </div>
-          <div>
-            <div class="dom-ov-title">${pinned && isAllView ? `<span class="dom-pin-mark" title="已置顶">📌</span>` : ""}${escapeHtml(d.title || d.domain_id)}</div>
-            <div class="dom-ov-story">${escapeHtml(d.story_summary || metaBadges)}</div>
-          </div>
-          <div style="margin-top:auto;padding-top:12px;border-top:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;gap:8px">
-            <span class="muted-sm">${d.gate_count} 关 · ${tasks.length} 任务</span>
-            <span class="dom-ov-cta">进入 →</span>
-          </div>
-        `;
-        const pinBtn = card.querySelector("[data-pin-dom]");
-        if (pinBtn) pinBtn.onclick = (ev) => { ev.stopPropagation(); toggleWorkPodPin(d.domain_id, d.title || d.domain_id); };
-        const visLbl = card.querySelector(".dom-vis-check");
-        if (visLbl) visLbl.onclick = (ev) => ev.stopPropagation();
-        const visChk = card.querySelector("[data-vis-chk]");
-        if (visChk) visChk.onchange = (ev) => { ev.stopPropagation(); setWorkPodVisible(d.domain_id, !!visChk.checked); };
-        card.onclick = () => openDomainDetail(d.domain_id);
-        listWrap.appendChild(card);
-        return;
-      }
-
-      if (vm === "compact") {
-        card.style.padding = "16px 20px";
-        const row = document.createElement("div");
-        row.className = "dom-ov-head";
-        row.innerHTML = `
-          <div style="display:flex;align-items:center;gap:14px;min-width:0;flex:1">
-            ${renderDomainRingHtml(d)}
-            <div style="min-width:0;flex:1">
-              <div class="dom-ov-title-row">
-                <span class="dom-ov-title">${pinned ? `<span class="dom-pin-mark" title="已置顶">📌</span>` : ""}${escapeHtml(d.title || d.domain_id)}</span>
-                <span class="badge ${d.is_overlay ? "badge-write" : ""}">${d.is_overlay ? "自定义" : "标准域"}</span>
-                <span class="muted-sm">${metaBadges}</span>
-              </div>
-              <div class="muted-sm" style="margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(d.story_summary || "")}</div>
-            </div>
-          </div>
-          <div class="row-gap" style="flex-shrink:0">
-            ${_buildWorkPodPinBtnHtml(d.domain_id, false)}
-            ${pCnt > 0 ? `<span class="badge badge-sealed">🔔 ${pCnt} 待拍板</span>` : ""}
-            <span class="badge">${tasks.length} 任务</span>
-            <span class="dom-ov-cta">进入域 →</span>
-          </div>
-        `;
-        const pinBtn = row.querySelector("[data-pin-dom]");
-        if (pinBtn) pinBtn.onclick = (ev) => { ev.stopPropagation(); toggleWorkPodPin(d.domain_id, d.title || d.domain_id); };
-        row.onclick = () => openDomainDetail(d.domain_id);
-        card.appendChild(row);
-        listWrap.appendChild(card);
-        return;
-      }
-
-      // Expanded (Signature Stitch Loop Nested Card: Ring + Title + Pin + Gate Progress + Status Strip + Crisp Inner Task Rows)
-      const head = document.createElement("div");
-      head.className = "dom-ov-head";
-      const gList = d.gates_summary || [];
-      const gChips = gList.slice(0, 4).map((g) => {
-        const code = fmtGateCode(g.display_code || g.id);
-        const hasT = tasks.some((t) => t.current_gate === g.id && !t.all_gates_passed);
-        return `<span class="mini-gate-chip ${hasT ? "has-task" : ""}" title="${escapeHtml(fmtGateFull(g.id, g.name))}">${escapeHtml(code)}</span>`;
-      }).join(`<span class="muted-sm">›</span>`);
-
-      head.innerHTML = `
-        <div style="display:flex;align-items:center;gap:14px;flex:1;min-width:260px">
-          ${renderDomainRingHtml(d)}
-          <div style="min-width:0;flex:1">
-            <div class="dom-ov-title-row">
-              <span class="dom-ov-title">${pinned ? `<span class="dom-pin-mark" title="已置顶">📌</span>` : ""}${escapeHtml(d.title || d.domain_id)}</span>
-              ${d.is_overlay ? `<span class="badge badge-write">自定义</span>` : ""}
-              <span class="muted-sm">${metaBadges}</span>
-            </div>
-            ${d.story_summary ? `<div class="muted-sm" style="margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(d.story_summary)}</div>` : ""}
-          </div>
-        </div>
-        <div class="row-gap" style="flex-shrink:0">
-          ${_buildWorkPodPinBtnHtml(d.domain_id, false)}
-          <div class="mini-gates-row">${gChips}${gList.length > 4 ? `<span class="muted-sm">+${gList.length - 4}</span>` : ""}</div>
-          <span class="dom-ov-cta">进入 →</span>
-        </div>
-      `;
-      const pinBtn = head.querySelector("[data-pin-dom]");
-      if (pinBtn) pinBtn.onclick = (ev) => { ev.stopPropagation(); toggleWorkPodPin(d.domain_id, d.title || d.domain_id); };
-      head.onclick = () => openDomainDetail(d.domain_id);
-      card.appendChild(head);
-
-      // Stitch-style Status Summary Strip
-      const strip = document.createElement("div");
-      strip.className = "dom-status-strip";
-      strip.innerHTML = `
-        <span class="dom-status-stat"><span class="task-dot warn"></span><strong>${pCnt}</strong> 待拍板</span>
-        <span class="dom-status-stat"><span class="task-dot"></span><strong>${inProgCnt}</strong> 进行中</span>
-        <span class="dom-status-stat"><span class="task-dot done"></span><strong>${doneCnt}</strong> 已通关</span>
-      `;
-      card.appendChild(strip);
-
-      // Embedded tasks inside crisp white rounded-xl inner card
-      const tBox = document.createElement("div");
-      tBox.className = "embedded-tasks-box";
-      if (!tasks.length) {
-        tBox.innerHTML = `<div style="padding:13px 16px;display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:14px;color:var(--muted)">
-          <span>暂无进行中任务</span>
-          <button class="btn btn-sm btn-soft-accent" data-quick-start="${escapeHtml(d.domain_id)}">▶ 开始新任务</button>
-        </div>`;
-        tBox.querySelector("[data-quick-start]").onclick = (ev) => { ev.stopPropagation(); quickStartZeroFrictionTask(d.domain_id); };
-      } else {
-        tasks.forEach((t) => {
-          const isWait = (t.awaiting_signoff || []).length > 0;
-          const isDone = !!t.all_gates_passed;
-          const stCode = isDone ? "已通关" : (isWait ? `${fmtGateCode(t.current_gate)} 待拍板` : fmtGateCode(t.current_gate || "G01"));
-          const dTot = Number(t.deliverable_total ?? t.total_active_cards ?? 0);
-          const dPass = Number(t.deliverable_passed ?? 0);
-          const maxP = Number(t.max_gate_passes ?? 0);
-          const iterBadge = maxP >= 2 ? `<span class="badge badge-info" title="有门禁已完成 ${maxP} 次过关迭代">↻ ×${maxP}</span>` : "";
-          const row = document.createElement("div");
-          row.className = "embedded-task-row";
-          const tagHtml = (t.tags || []).slice(0, 2).map((tg) => `<span class="task-tag-chip">#${escapeHtml(tg)}</span>`).join("");
-          row.innerHTML = `
-            <div class="row-gap" style="min-width:0;flex:1">
-              <span class="task-dot ${isWait ? "warn" : (isDone ? "done" : "")}"></span>
-              <span class="task-row-title">${escapeHtml(t.title || t.short_title || t.scope)}</span>
-              <span class="badge ${isWait ? "badge-sealed" : (isDone ? "badge-write" : "mono")}">${escapeHtml(stCode)}</span>
-              ${iterBadge}
-              <span class="metric-chip">交付 <strong>${dTot}</strong></span>
-              <span class="metric-chip ok">过关 <strong>${dPass}</strong></span>
-              ${tagHtml}
-            </div>
-            <div class="task-row-actions">
-              <button class="btn btn-xs ${isWait ? "btn-primary" : "btn-soft-accent"}" data-open="1">${isWait ? "✍️ 拍板" : "▶ 打开"}</button>
-              <button class="btn btn-xs btn-ghost-danger btn-del-subtle" data-del="1" title="删除任务">🗑</button>
-            </div>
-          `;
-          row.querySelector("[data-del]").onclick = (ev) => { ev.stopPropagation(); openDeleteTaskModal({ domainId: d.domain_id, scope: t.scope, title: t.title || t.short_title || t.scope }); };
-          row.onclick = (ev) => { ev.stopPropagation(); openTaskSideQuest(d.domain_id, t.scope, t.title || t.scope, { topic: t.scope }); };
-          tBox.appendChild(row);
-        });
-      }
-      card.appendChild(tBox);
-      listWrap.appendChild(card);
-    });
-  }
-
-  inner.appendChild(listWrap);
-  container.appendChild(inner);
+  return ctx.renderDomainsOverview(container);
 }
 
 
@@ -2641,6 +2278,17 @@ function bindEvents() {
   };
 
   // Deliverables Volume Browser controls & 2-Stage Compact / 3-Column Immersive Reading
+  if ($("btn-vol-open-browser")) {
+    $("btn-vol-open-browser").onclick = async () => {
+      const targetPath = state.activeFile || state.volSelectedPath || "";
+      const r = await apiPost("/api/volumes/open-in-browser", { path: targetPath });
+      if (r && r.ok) {
+        showToast(r.opened ? "已在系统浏览器打开独立两栏阅读器" : (r.message || "已生成阅读器地址"), 2600);
+      } else {
+        showToast(r?.message || "浏览器打开失败", 3500);
+      }
+    };
+  }
   if ($("btn-vol-reading-cycle")) {
     $("btn-vol-reading-cycle").onclick = () => cycleVolReadingMode();
   }
@@ -2684,6 +2332,12 @@ function bindEvents() {
       loadVolumeBrowser();
     });
   }
+  if ($("btn-vol-new-dir")) {
+    $("btn-vol-new-dir").onclick = () => ensureLazyModule("volume-browser").then((m) => m.promptCreateVolumeEntry("dir"));
+  }
+  if ($("btn-vol-new-md")) {
+    $("btn-vol-new-md").onclick = () => ensureLazyModule("volume-browser").then((m) => m.promptCreateVolumeEntry("md"));
+  }
   if ($("btn-vol-reload")) {
     $("btn-vol-reload").onclick = () => loadVolumeBrowser();
   }
@@ -2713,16 +2367,19 @@ function bindEvents() {
     $("btn-peer-self-alias").onclick = async () => {
       const cur = state.peerRoster?.self?.alias || "";
       const next = await uiPrompt({
-        title: "修改本机展示昵称",
-        description: "该昵称将展示在局域网协同广场的好友列表中。",
+        title: "修改本机展示昵称（同步至设置用户代号）",
+        description: "该昵称将与「设置 → 用户代号」保持完全一致，并展示在局域网协同广场中。",
         defaultValue: cur,
         placeholder: "请输入展示昵称…",
         confirmText: "保存",
       });
       if (next === null || !next.trim() || next.trim() === cur) return;
       const r = await apiPost("/api/peer/profile", { alias: next.trim() });
-      showToast(r.ok ? `本机昵称已更新为 ${r.self?.alias}` : (r.message || r.error_code));
-      if (r.ok) await loadPeerStage({ probe: false, preserveInput: true });
+      showToast(r.ok ? `本机昵称已同步更新为 ${r.self?.alias}` : (r.message || r.error_code));
+      if (r.ok) {
+        if (r.self?.alias) state.settings.user_codename = r.self.alias;
+        await loadPeerStage({ probe: false, preserveInput: true });
+      }
     };
   }
   $("btn-hub-import-dom").onclick = () => {
@@ -2911,9 +2568,11 @@ function bindEvents() {
     // Keep textarea focus while interacting with popup scrollbar
     e.preventDefault();
   });
+  let _lastImeEndTs = 0;
   $("chat-input").addEventListener("compositionstart", () => { state.isImeComposing = true; });
   $("chat-input").addEventListener("compositionend", () => {
     state.isImeComposing = false;
+    _lastImeEndTs = Date.now();
     handleComposerInputAutocomplete();
   });
   $("chat-input").addEventListener("input", () => {
@@ -2923,6 +2582,8 @@ function bindEvents() {
   });
   $("chat-input").addEventListener("blur", () => { setTimeout(() => closeComposerPopup(), 160); });
   $("chat-input").addEventListener("keydown", (e) => {
+    const imeJustEnded = (Date.now() - _lastImeEndTs) < 40;
+    const inIme = Boolean(e.isComposing || state.isImeComposing || e.keyCode === 229 || imeJustEnded);
     if (state.popupOpen && state.popupItems.length) {
       if (e.key === "ArrowDown") {
         e.preventDefault();
@@ -2936,7 +2597,7 @@ function bindEvents() {
         updateComposerPopupActive();
         return;
       }
-      if ((e.key === "Tab" || (e.key === "Enter" && !e.ctrlKey && !e.metaKey && !e.shiftKey)) && !e.isComposing && e.keyCode !== 229) {
+      if ((e.key === "Tab" || (e.key === "Enter" && !e.ctrlKey && !e.metaKey && !e.shiftKey)) && !inIme) {
         e.preventDefault();
         applyComposerPopupItem(state.popupItems[state.popupIndex]);
         return;
@@ -2947,7 +2608,7 @@ function bindEvents() {
         return;
       }
     }
-    if (e.key === "ArrowUp" && !$("chat-input").value && state.lastSentPrompt && !e.isComposing) {
+    if (e.key === "ArrowUp" && !$("chat-input").value && state.lastSentPrompt && !inIme) {
       e.preventDefault();
       const inp = $("chat-input");
       inp.value = state.lastSentPrompt;
@@ -2956,7 +2617,7 @@ function bindEvents() {
       return;
     }
     const needMod = Boolean(state.settings.send_on_ctrl_enter);
-    if (e.key === "Enter" && !e.isComposing && e.keyCode !== 229) {
+    if (e.key === "Enter" && !inIme) {
       if (needMod) {
         if (e.ctrlKey || e.metaKey) { e.preventDefault(); sendChatTurn(); }
       } else {
@@ -3078,6 +2739,28 @@ async function boot() {
   initVolTreeResizer();
   bindEvents();
   renderEmptyChatHint();
+  if (_IS_BROWSER_READER) {
+    state.copilotOpen = false;
+    state.activeNav = "deliverables";
+    document.title = "格物 · 文档阅读器";
+    document.querySelectorAll(".stage-view").forEach((el) => el.classList.remove("active"));
+    $("view-deliverables")?.classList.add("active");
+    applyVolReadingMode();
+    renderChrome();
+    await loadVolumeBrowser({ full: !!_INITIAL_READER_PATH });
+    if (_INITIAL_READER_PATH) {
+      const vb = await ensureLazyModule("volume-browser");
+      const hit = vb.findVolumeNode(state.volRoots, _INITIAL_READER_PATH);
+      if (hit && hit.type === "dir") {
+        await vb.selectVolumeDir(hit.rel_path);
+      } else {
+        const nm = _INITIAL_READER_PATH.split("/").pop() || _INITIAL_READER_PATH;
+        const ext = nm.includes(".") ? "." + nm.split(".").pop().toLowerCase() : "";
+        await vb.openVolumeBrowserFile(hit || { rel_path: _INITIAL_READER_PATH, name: nm, ext });
+      }
+    }
+    return;
+  }
   renderDomainsLoadingSkeleton();
   // Critical first-paint path only: render main workspace immediately (< 150ms), never block on pending/catalog/volumes!
   await Promise.allSettled([loadDesktopState(), loadDomainsOverview()]);
@@ -3108,7 +2791,7 @@ function closeCompactActionMenu() {
 // ================= Native ES Module Context Bus & On-Demand Lazy Loader =================
 const _lazyPromises = new Map();
 const ctx = {};
-Object.assign(ctx, { $, COND_FIELD_PLAIN, COND_VALUE_PLAIN, CSRF, ENGINE_SHORT_NAMES, LIVE_HARNESS_ENGINES, OBJ_PLAIN_DICT, STATUS_PLAIN_DICT, apiGet, apiPost, applySpaceNameBadge, applyTaskRenameFromResp, applyVisualSettings, applyVolReadingMode, attachCopilotTurnLinks, bindEvents, boot, closeCompactActionMenu, closeDeleteTaskModal, closeUiDialog, confirmDeleteTask, connectSSE, copyTextSafe, cycleVolReadingMode, discardEphemeralIfUntouched, domainIcon, escapeHtml, extractRubricBullets, fmtGateCode, fmtGateFull, fmtGateShortName, getActiveDocEl, getActiveDocShell, getAutoContextDescriptor, getChatDraftStorageKey, getCuratedModels, getEngineDefaultModel, getEngineModels, getEngineSavedModel, getEngineWhitelist, goDomainsHome, hydrateMarkdownEl, hydrateMarkdownView, isGatePassedStatus, isLiveHarnessEngine, isPreviewableImageExt, isPreviewableOfficeExt, isPreviewablePdfExt, isReadableTextExt, isStreamNearBottom, jumpToCopilotTurn, loadDesktopState, loadDomainsOverview, loadVaultTree, markActiveTaskTouched, objPlainInfo, openBatchDeleteChoiceModal, openDeleteTaskModal, openDeliverableView, openDomainDetail, openFullCanvasCreateDomain, openSettingsModal, openTaskSideQuest, parseDomainScopeFromRelPath, parseMarkdownFrontmatter, populateComposerPickers, populateThinkingPicker, quickStartZeroFrictionTask, renderChrome, renderCopilotContext, renderDomainRingHtml, renderDomainsOverview, renderDomainsSpace, renderLeftRailFileTree, renderMarkdownSafe, renderRichMarkdown, restoreChatDraft, returnToTaskFromDeliverable, runTermCmd, saveChatDraft, saveWebosSettings, scrollToMarkdownHeading, setSelectVisible, setVolReadingMode, showGitSnapshotsInChat, showToast, splitFrontmatter, state, statusPlainList, switchNav, toggleCenterCollapse, toggleCopilot, translateConditionWhen, translateGateToPlain, translateHomework, translateQuestionPolicy, translateSignoff, uiConfirm, uiPrompt });
+Object.assign(ctx, { $, COND_FIELD_PLAIN, COND_VALUE_PLAIN, CSRF, ENGINE_SHORT_NAMES, LIVE_HARNESS_ENGINES, OBJ_PLAIN_DICT, STATUS_PLAIN_DICT, apiGet, apiPost, applySpaceNameBadge, applyTaskRenameFromResp, applyVisualSettings, applyVolReadingMode, attachCopilotTurnLinks, bindEvents, boot, closeCompactActionMenu, closeDeleteTaskModal, closeUiDialog, confirmDeleteTask, connectSSE, copyTextSafe, cycleVolReadingMode, discardEphemeralIfUntouched, domainIcon, escapeHtml, extractRubricBullets, fmtGateCode, fmtGateFull, fmtGateShortName, getActiveDocEl, getActiveDocShell, getAutoContextDescriptor, getChatDraftStorageKey, getCuratedModels, getEngineDefaultModel, getEngineModels, getEngineSavedModel, getEngineWhitelist, goDomainsHome, hydrateMarkdownEl, hydrateMarkdownView, isGatePassedStatus, isLiveHarnessEngine, isPreviewableImageExt, isPreviewableOfficeExt, isPreviewablePdfExt, isReadableTextExt, isStreamNearBottom, jumpToCopilotTurn, loadDesktopState, loadDomainsOverview, loadVaultTree, markActiveTaskTouched, objPlainInfo, openBatchDeleteChoiceModal, openDeleteTaskModal, openDeliverableView, openDomainDetail, openFullCanvasCreateDomain, openSettingsModal, openTaskSideQuest, parseDomainScopeFromRelPath, parseMarkdownFrontmatter, populateComposerPickers, populateThinkingPicker, quickStartZeroFrictionTask, renderChrome, renderCopilotContext, renderDomainRingHtml, renderDomainsSpace, renderLeftRailFileTree, renderMarkdownSafe, renderRichMarkdown, restoreChatDraft, returnToTaskFromDeliverable, runTermCmd, saveChatDraft, saveWebosSettings, scrollToMarkdownHeading, setSelectVisible, setVolReadingMode, showGitSnapshotsInChat, showToast, splitFrontmatter, state, statusPlainList, switchNav, toggleCenterCollapse, toggleCopilot, translateConditionWhen, translateGateToPlain, translateHomework, translateQuestionPolicy, translateSignoff, uiConfirm, uiPrompt });
 
 async function ensureLazyModule(modId) {
   if (!_lazyPromises.has(modId)) {

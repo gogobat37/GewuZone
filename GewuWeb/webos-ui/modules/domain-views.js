@@ -686,28 +686,24 @@ function renderDomainPanoramicDetail(container) {
     <div class="row-gap">
       <span style="font-size:22px">${domainIcon(dm)}</span>
       <h1 class="stage-h1">${escapeHtml(dm.title || dm.domain_id)}</h1>
-      <span class="badge ${editable ? "badge-write" : ""}">${editable ? "自定义" : "标准域"}</span>
+      <span class="badge ${dm.is_core ? "badge-info" : "badge-write"}">${dm.is_core ? "预置舱（可删改）" : "自定义"}</span>
     </div>
   `;
   const actions = document.createElement("div");
   actions.className = "btn-group";
-  if (editable) {
-    const bExp = document.createElement("button");
-    bExp.className = "btn btn-sm";
-    bExp.textContent = "📤 导出";
-    bExp.onclick = () => { window.location.href = `/api/domains/export?domain=${encodeURIComponent(dm.domain_id)}`; };
-    const bShare = document.createElement("button");
-    bShare.className = "btn btn-sm";
-    bShare.textContent = "🤝 分享";
-    bShare.onclick = () => { state.domTab = "share"; renderDomainPanoramicDetail(container); };
-    actions.append(bExp, bShare);
-  } else {
-    const bClone = document.createElement("button");
-    bClone.className = "btn btn-sm";
-    bClone.textContent = "🧬 派生可改版";
-    bClone.onclick = () => { state.domDrawerMode = (state.domDrawerMode === "clone" ? "" : "clone"); renderDomainPanoramicDetail(container); };
-    actions.appendChild(bClone);
-  }
+  const bClone = document.createElement("button");
+  bClone.className = "btn btn-sm";
+  bClone.textContent = "🧬 派生副本";
+  bClone.onclick = () => { state.domDrawerMode = (state.domDrawerMode === "clone" ? "" : "clone"); renderDomainPanoramicDetail(container); };
+  const bExp = document.createElement("button");
+  bExp.className = "btn btn-sm";
+  bExp.textContent = "📤 导出 .zip";
+  bExp.onclick = () => { window.location.href = `/api/domains/export?domain=${encodeURIComponent(dm.domain_id)}`; };
+  const bShare = document.createElement("button");
+  bShare.className = "btn btn-sm";
+  bShare.textContent = "🤝 分享/管理";
+  bShare.onclick = () => { state.domTab = "share"; renderDomainPanoramicDetail(container); };
+  actions.append(bClone, bExp, bShare);
   head.appendChild(actions);
   inner.appendChild(head);
 
@@ -964,18 +960,22 @@ async function renderDomainShareTab(box, dm) {
   };
   const bZip = document.createElement("button"); bZip.className = "btn btn-sm"; bZip.textContent = "📤 下载 .zip 离线包";
   bZip.onclick = () => { window.location.href = `/api/domains/export?domain=${encodeURIComponent(dm.domain_id)}`; };
-  const bDel = document.createElement("button"); bDel.className = "btn btn-sm btn-danger"; bDel.textContent = "卸载此自定义域";
+  const bDel = document.createElement("button"); bDel.className = "btn btn-sm btn-danger";
+  bDel.textContent = dm.is_core ? "🗑 删除此预置工作舱" : "🗑 卸载此自定义工作舱";
   bDel.onclick = async () => {
+    const extraHint = dm.is_core
+      ? `\n\n数据卷 ${dm.domain_id}-data 会完整保留；随时可在右侧副驾输入 /restore-pod ${dm.domain_id} 从 GewuSpace 预置包一键恢复。`
+      : "（已经产生的任务文档与数据卷将安全保留）";
     const ok = await uiConfirm({
-      title: "卸载自定义业务域",
-      description: `确定卸载工作流「${dm.title}」？（已经产生的任务文档与数据卷将安全保留）`,
-      confirmText: "确认卸载",
+      title: dm.is_core ? "删除预置工作舱" : "卸载自定义工作舱",
+      description: `确定删除工作舱「${dm.title}」？${extraHint}`,
+      confirmText: dm.is_core ? "确认删除" : "确认卸载",
       danger: true,
     });
     if (!ok) return;
     const r = await apiPost("/api/domains/delete", { domain_id: dm.domain_id });
     if (r.ok) {
-      showToast(r.note || `已卸载 ${dm.title}`, 3500);
+      showToast(r.note || `已删除 ${dm.title}`, 4500);
       await loadDesktopState();
       await loadDomainsOverview();
       goDomainsHome();
@@ -985,6 +985,13 @@ async function renderDomainShareTab(box, dm) {
   };
   row.append(pSel, bPeer, bNas, bZip, bDel);
   card.appendChild(row);
+  if (dm.is_core) {
+    const tip = document.createElement("div");
+    tip.className = "muted-sm";
+    tip.style.marginTop = "10px";
+    tip.innerHTML = `💡 预置包已归档至 <code>GewuSpace/packages/presets/${escapeHtml(dm.domain_id)}.zip</code>；如需重置或删除后恢复，在右侧副驾发送 <code>/restore-pod ${escapeHtml(dm.domain_id)}</code> 或说「恢复预置工作舱」。`;
+    card.appendChild(tip);
+  }
   box.appendChild(card);
 }
 

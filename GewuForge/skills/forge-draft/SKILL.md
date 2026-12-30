@@ -4,7 +4,7 @@ description: GewuForge 新业务域 DOMAIN.md + schema/*.yaml 契约草拟、存
 ---
 # 新域契约与受管沙盘草案生成（draft）
 
-1. **查询既有模板与路书**：调用 `./gewu.command forge query --usecase "造域"` 核对可用模板（`general-stage-gate` / `contract-review` / `product-design` / `ticket-collab`）。
+1. **查询既有模板与路书**：调用 `./gewu.command forge query --usecase "造域"` 核对可用模板（`general-stage-gate` / `contract-review` / `product-design` / `ticket-collab`）与实战路书（[UC-01](../../usecases/UC-01-zero-code-domain-forging.md) · [UC-02 工作舱健壮性与上下文节俭路书](../../usecases/UC-02-workpod-design-and-optimization-playbook.md)）。
 2. **新域生成、伴游交接或存量在线域受管导入**：
    - 模板造新域：执行 `./gewu.command forge draft --target <GewuDomain> --alias <alias> --title "<域名称>" --template <模板名> [--scope <YYMM>-<8hex>] [--tools ...] [--hooks ...]`（未传 `--scope` 时自动复用或分配 `<YYMM>-<8hex>` 工程对象）。
    - 承接沙盘试车归档包：执行 `./gewu.command forge draft --from-trial <YYMM>-<8hex> [--target <GewuDomain>] [--alias <alias>]`，校对 `60-exports/trial-bundle/trial-manifest.json` 16 位哈希并挂接黄金试车基准。

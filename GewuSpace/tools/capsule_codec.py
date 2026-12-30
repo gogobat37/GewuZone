@@ -24,6 +24,7 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
 import shutil
 import subprocess
 import tempfile
@@ -140,11 +141,182 @@ def _validate_rel_path(rel: str) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Node Ed25519 Identity (strictly inside container-private runtime_root)
+# Cross-Platform ECDSA P-256 (OpenSSL when available + Zero-Dependency Stdlib Fallback)
+# ---------------------------------------------------------------------------
+
+_P256_P = 0xFFFFFFFF00000001000000000000000000000000FFFFFFFFFFFFFFFFFFFFFFFF
+_P256_A = _P256_P - 3
+_P256_N = 0xFFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551
+_P256_G = (
+    0x6B17D1F2E12C4247F8BCE6E563A440F277037D812DEB33A0F4A13945D898C296,
+    0x4FE342E2FE1A7F9B8EE7EB4A7C0F9E162BCE33576B315ECECBB6406837BF51F5,
+)
+_P256_SPKI_PREFIX = bytes.fromhex("3059301306072a8648ce3d020106082a8648ce3d030107034200")
+_P256_PKCS8_PREFIX = bytes.fromhex("3041020100301306072a8648ce3d020106082a8648ce3d030107042730250201010420")
+
+
+def _find_openssl_bin() -> Optional[str]:
+    found = shutil.which("openssl")
+    if found:
+        return found
+    if os.name == "nt":
+        for cand in (
+            Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Git/usr/bin/openssl.exe",
+            Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Git/mingw64/bin/openssl.exe",
+            Path(os.environ.get("LOCALAPPDATA", "")) / "Programs/Git/usr/bin/openssl.exe",
+        ):
+            if cand.is_file():
+                return str(cand)
+    return None
+
+
+def _ec_add(p1: Optional[Tuple[int, int]], p2: Optional[Tuple[int, int]]) -> Optional[Tuple[int, int]]:
+    if p1 is None:
+        return p2
+    if p2 is None:
+        return p1
+    x1, y1 = p1
+    x2, y2 = p2
+    if x1 == x2:
+        if (y1 + y2) % _P256_P == 0:
+            return None
+        lam = (3 * x1 * x1 + _P256_A) * pow((2 * y1) % _P256_P, _P256_P - 2, _P256_P) % _P256_P
+    else:
+        lam = (y2 - y1) * pow((x2 - x1) % _P256_P, _P256_P - 2, _P256_P) % _P256_P
+    x3 = (lam * lam - x1 - x2) % _P256_P
+    y3 = (lam * (x1 - x3) - y1) % _P256_P
+    return (x3, y3)
+
+
+def _ec_mul(k: int, pt: Tuple[int, int]) -> Optional[Tuple[int, int]]:
+    res: Optional[Tuple[int, int]] = None
+    addend: Optional[Tuple[int, int]] = pt
+    kk = k % _P256_N
+    while kk > 0:
+        if kk & 1:
+            res = _ec_add(res, addend)
+        addend = _ec_add(addend, addend)
+        kk >>= 1
+    return res
+
+
+def _pem_wrap(label: str, der: bytes) -> str:
+    b64 = base64.b64encode(der).decode("ascii")
+    lines = [b64[i:i + 64] for i in range(0, len(b64), 64)]
+    return f"-----BEGIN {label}-----\n" + "\n".join(lines) + f"\n-----END {label}-----\n"
+
+
+def _pem_unwrap(pem: str) -> bytes:
+    lines = [ln.strip() for ln in str(pem or "").splitlines() if ln.strip() and not ln.strip().startswith("-----")]
+    return base64.b64decode("".join(lines))
+
+
+def _der_int(v: int) -> bytes:
+    raw = v.to_bytes((v.bit_length() + 7) // 8 or 1, "big")
+    if raw[0] & 0x80:
+        raw = b"\x00" + raw
+    return b"\x02" + bytes([len(raw)]) + raw
+
+
+def _parse_der_sig(der: bytes) -> Optional[Tuple[int, int]]:
+    if len(der) < 8 or der[0] != 0x30:
+        return None
+    idx = 2 if der[1] < 0x80 else (2 + (der[1] & 0x7F))
+    if idx >= len(der) or der[idx] != 0x02:
+        return None
+    r_len = der[idx + 1]
+    r_end = idx + 2 + r_len
+    if r_end >= len(der) or der[r_end] != 0x02:
+        return None
+    s_len = der[r_end + 1]
+    s_end = r_end + 2 + s_len
+    if s_end != len(der):
+        return None
+    r = int.from_bytes(der[idx + 2:r_end], "big")
+    s = int.from_bytes(der[r_end + 2:s_end], "big")
+    return (r, s)
+
+
+def _py_p256_keygen() -> Tuple[str, str]:
+    d = secrets.randbelow(_P256_N - 1) + 1
+    pub = _ec_mul(d, _P256_G)
+    assert pub is not None
+    pub_der = _P256_SPKI_PREFIX + b"\x04" + pub[0].to_bytes(32, "big") + pub[1].to_bytes(32, "big")
+    priv_der = _P256_PKCS8_PREFIX + d.to_bytes(32, "big")
+    return _pem_wrap("PRIVATE KEY", priv_der), _pem_wrap("PUBLIC KEY", pub_der)
+
+
+def _py_p256_parse_priv(pem: str) -> Optional[int]:
+    try:
+        der = _pem_unwrap(pem)
+    except Exception:
+        return None
+    # Both PKCS#8 and SEC1 P-256 private keys embed `02 01 01 04 20 <32-byte d>`
+    marker = b"\x02\x01\x01\x04\x20"
+    pos = der.find(marker)
+    if pos < 0 or pos + len(marker) + 32 > len(der):
+        return None
+    d = int.from_bytes(der[pos + len(marker):pos + len(marker) + 32], "big")
+    return d if (1 <= d < _P256_N) else None
+
+
+def _py_p256_parse_pub(pem: str) -> Optional[Tuple[int, int]]:
+    try:
+        der = _pem_unwrap(pem)
+    except Exception:
+        return None
+    if len(der) >= 65 and der[-65] == 0x04:
+        x = int.from_bytes(der[-64:-32], "big")
+        y = int.from_bytes(der[-32:], "big")
+        if (y * y - (x * x * x + _P256_A * x + 0x5AC635D8AA3A93E7B3EBBD55769886BC651D06B0CC53B0F63BCE3C3E27D2604B)) % _P256_P == 0:
+            return (x, y)
+    return None
+
+
+def _py_p256_sign(priv_pem: str, payload: bytes) -> str:
+    d = _py_p256_parse_priv(priv_pem)
+    if d is None:
+        raise RuntimeError("E_PY_SIGN_UNSUPPORTED_KEY: 非 P-256 私钥且本机缺少 openssl")
+    z = int.from_bytes(hashlib.sha256(payload).digest(), "big")
+    for _ in range(32):
+        k = secrets.randbelow(_P256_N - 1) + 1
+        pt = _ec_mul(k, _P256_G)
+        if pt is None:
+            continue
+        r = pt[0] % _P256_N
+        if r == 0:
+            continue
+        s = (pow(k, _P256_N - 2, _P256_N) * (z + r * d)) % _P256_N
+        if s == 0:
+            continue
+        body = _der_int(r) + _der_int(s)
+        sig_der = b"\x30" + bytes([len(body)]) + body
+        return base64.b64encode(sig_der).decode("ascii")
+    raise RuntimeError("E_PY_SIGN_FAILED")
+
+
+def _py_p256_verify(pub_pem: str, payload: bytes, sig_raw: bytes) -> bool:
+    pub = _py_p256_parse_pub(pub_pem)
+    rs = _parse_der_sig(sig_raw)
+    if pub is None or rs is None:
+        return False
+    r, s = rs
+    if not (1 <= r < _P256_N and 1 <= s < _P256_N):
+        return False
+    z = int.from_bytes(hashlib.sha256(payload).digest(), "big")
+    w = pow(s, _P256_N - 2, _P256_N)
+    u1 = (z * w) % _P256_N
+    u2 = (r * w) % _P256_N
+    pt = _ec_add(_ec_mul(u1, _P256_G), _ec_mul(u2, pub))
+    return pt is not None and (pt[0] % _P256_N) == r
+
+
+# ---------------------------------------------------------------------------
+# Node Identity (strictly inside container-private runtime_root)
 # ---------------------------------------------------------------------------
 
 def ensure_node_identity(runtime_root: Path, alias: str = "") -> Dict[str, Any]:
-    """Generate or load Ed25519 node identity under `<runtime_root>/node-identity/` (0700/0600)."""
+    """Generate or load ECDSA P-256 node identity under `<runtime_root>/node-identity/` (0700/0600)."""
     id_dir = runtime_root.resolve() / "node-identity"
     id_dir.mkdir(parents=True, exist_ok=True)
     _chmod_safe(id_dir, 0o700)
@@ -154,42 +326,38 @@ def ensure_node_identity(runtime_root: Path, alias: str = "") -> Dict[str, Any]:
     meta_p = id_dir / "node.json"
 
     if not priv_p.is_file() or not pub_p.is_file():
-        openssl_bin = shutil.which("openssl")
-        if not openssl_bin:
-            raise RuntimeError("E_OPENSSL_MISSING: 容器或宿主缺少 openssl，无法生成节点身份密钥")
-        # Prefer cross-platform ECDSA P-256 (works identically on macOS LibreSSL, Linux OpenSSL 1.1/3, Windows OpenSSL)
-        r1 = subprocess.run(
-            [openssl_bin, "ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", str(priv_p)],
-            capture_output=True, text=True, check=False, timeout=15,
-        )
-        if r1.returncode == 0:
-            _chmod_safe(priv_p, 0o600)
-            r2 = subprocess.run(
-                [openssl_bin, "ec", "-in", str(priv_p), "-pubout", "-out", str(pub_p)],
+        openssl_bin = _find_openssl_bin()
+        if openssl_bin:
+            # Prefer cross-platform ECDSA P-256 (works identically on macOS LibreSSL, Linux OpenSSL 1.1/3, Windows OpenSSL)
+            r1 = subprocess.run(
+                [openssl_bin, "ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", str(priv_p)],
                 capture_output=True, text=True, check=False, timeout=15,
             )
-            if r2.returncode != 0:
+            if r1.returncode == 0:
+                _chmod_safe(priv_p, 0o600)
                 r2 = subprocess.run(
-                    [openssl_bin, "pkey", "-in", str(priv_p), "-pubout", "-out", str(pub_p)],
+                    [openssl_bin, "ec", "-in", str(priv_p), "-pubout", "-out", str(pub_p)],
                     capture_output=True, text=True, check=False, timeout=15,
                 )
-            if r2.returncode != 0:
-                raise RuntimeError(f"E_ECDSA_PUB_FAILED: {r2.stderr.strip()}")
+                if r2.returncode != 0:
+                    r2 = subprocess.run(
+                        [openssl_bin, "pkey", "-in", str(priv_p), "-pubout", "-out", str(pub_p)],
+                        capture_output=True, text=True, check=False, timeout=15,
+                    )
+                if r2.returncode != 0:
+                    priv_pem_py, pub_pem_py = _py_p256_keygen()
+                    priv_p.write_bytes(priv_pem_py.encode("utf-8"))
+                    pub_p.write_bytes(pub_pem_py.encode("utf-8"))
+            else:
+                priv_pem_py, pub_pem_py = _py_p256_keygen()
+                priv_p.write_bytes(priv_pem_py.encode("utf-8"))
+                pub_p.write_bytes(pub_pem_py.encode("utf-8"))
         else:
-            # Fallback to Ed25519 on OpenSSL 3 environments lacking ecparam
-            r1 = subprocess.run(
-                [openssl_bin, "genpkey", "-algorithm", "ED25519", "-out", str(priv_p)],
-                capture_output=True, text=True, check=False, timeout=15,
-            )
-            if r1.returncode != 0:
-                raise RuntimeError(f"E_KEYGEN_FAILED: {r1.stderr.strip()}")
-            _chmod_safe(priv_p, 0o600)
-            r2 = subprocess.run(
-                [openssl_bin, "pkey", "-in", str(priv_p), "-pubout", "-out", str(pub_p)],
-                capture_output=True, text=True, check=False, timeout=15,
-            )
-            if r2.returncode != 0:
-                raise RuntimeError(f"E_PUBKEY_FAILED: {r2.stderr.strip()}")
+            # Zero-dependency pure-Python ECDSA P-256 fallback (native Windows without openssl.exe!)
+            priv_pem_py, pub_pem_py = _py_p256_keygen()
+            priv_p.write_bytes(priv_pem_py.encode("utf-8"))
+            pub_p.write_bytes(pub_pem_py.encode("utf-8"))
+        _chmod_safe(priv_p, 0o600)
         _chmod_safe(pub_p, 0o644)
 
     pub_pem = pub_p.read_text("utf-8").strip() + "\n"
@@ -235,10 +403,10 @@ def ensure_node_identity(runtime_root: Path, alias: str = "") -> Dict[str, Any]:
 
 
 def sign_bytes(priv_key_path: Path, payload: bytes) -> str:
-    """Sign raw bytes with node private key (ECDSA P-256 via dgst -sha256, with Ed25519 pkeyutl fallback)."""
-    openssl_bin = shutil.which("openssl")
+    """Sign raw bytes with node private key (OpenSSL ECDSA P-256/Ed25519, or pure-Python P-256 fallback)."""
+    openssl_bin = _find_openssl_bin()
     if not openssl_bin:
-        raise RuntimeError("E_OPENSSL_MISSING")
+        return _py_p256_sign(Path(priv_key_path).read_text("utf-8"), payload)
     with _safe_temp_dir(prefix="gewu-sign-") as td:
         in_f = Path(td) / "msg.bin"
         sig_f = Path(td) / "sig.bin"
@@ -253,19 +421,21 @@ def sign_bytes(priv_key_path: Path, payload: bytes) -> str:
                 capture_output=True, text=True, check=False, timeout=15,
             )
         if res.returncode != 0:
-            raise RuntimeError(f"E_SIGN_FAILED: {res.stderr.strip()}")
+            return _py_p256_sign(Path(priv_key_path).read_text("utf-8"), payload)
         return base64.b64encode(sig_f.read_bytes()).decode("ascii")
 
 
 def verify_bytes(pub_key_pem: str, payload: bytes, sig_b64: str) -> bool:
-    """Verify signature over raw bytes (ECDSA P-256 via dgst -sha256, with Ed25519 pkeyutl fallback)."""
-    openssl_bin = shutil.which("openssl")
-    if not openssl_bin or not pub_key_pem or not sig_b64:
+    """Verify signature over raw bytes (OpenSSL ECDSA P-256/Ed25519, or pure-Python P-256 fallback)."""
+    if not pub_key_pem or not sig_b64:
         return False
     try:
         sig_raw = base64.b64decode(sig_b64, validate=True)
     except ValueError:
         return False
+    openssl_bin = _find_openssl_bin()
+    if not openssl_bin:
+        return _py_p256_verify(pub_key_pem, payload, sig_raw)
     with _safe_temp_dir(prefix="gewu-vfy-") as td:
         pub_f = Path(td) / "pub.pem"
         in_f = Path(td) / "msg.bin"
@@ -283,7 +453,9 @@ def verify_bytes(pub_key_pem: str, payload: bytes, sig_b64: str) -> bool:
             [openssl_bin, "pkeyutl", "-verify", "-pubin", "-inkey", str(pub_f), "-rawin", "-in", str(in_f), "-sigfile", str(sig_f)],
             capture_output=True, text=True, check=False, timeout=15,
         )
-        return res2.returncode == 0
+        if res2.returncode == 0:
+            return True
+    return _py_p256_verify(pub_key_pem, payload, sig_raw)
 
 
 # ---------------------------------------------------------------------------

@@ -90,6 +90,7 @@
         <div class="stage-card-topbar">
           <nav id="breadcrumb-bar" class="breadcrumb-bar" aria-label="当前位置"></nav>
           <div class="btn-group" style="flex-shrink:0">
+            <button id="btn-vol-open-browser" class="btn btn-sm hidden" title="在系统浏览器中打开独立两栏阅读器（文件树 + 文档阅读器）">🌐 浏览器打开</button>
             <button id="btn-vol-reading-cycle" class="btn btn-sm hidden" title="第 1 次点击收起工具栏，第 2 次进入沉浸三栏全屏">⤢ 收起顶栏</button>
             <button id="btn-exit-subview" class="btn btn-sm hidden">← 返回</button>
           </div>
@@ -149,6 +150,8 @@
                     <span>系统目录</span>
                   </label>
                   <div class="btn-group" style="gap:4px">
+                    <button id="btn-vol-new-dir" type="button" class="icon-btn-circle sm" title="新建目录">📁</button>
+                    <button id="btn-vol-new-md" type="button" class="icon-btn-circle sm" title="新建 Markdown 文档">📝</button>
                     <button id="btn-vol-expand-all" type="button" class="icon-btn-circle sm" title="展开/折叠目录">⇅</button>
                     <button id="btn-vol-reload" type="button" class="icon-btn-circle sm" title="刷新数据卷目录">↻</button>
                   </div>

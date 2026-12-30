@@ -1,0 +1,50 @@
+{
+  "schema": "gewu.presets/v1",
+  "presets": [
+    {
+      "domain_id": "GewuResearch",
+      "cli_alias": "research",
+      "title": "格物深研知识工程",
+      "version": "v1",
+      "zip_file": "GewuResearch.zip",
+      "sha256_16": "6511820a26d83179",
+      "bytes": 487642
+    },
+    {
+      "domain_id": "GewuProduct",
+      "cli_alias": "product",
+      "title": "格物产品设计域",
+      "version": "v10",
+      "zip_file": "GewuProduct.zip",
+      "sha256_16": "51d845278ba76447",
+      "bytes": 539831
+    },
+    {
+      "domain_id": "GewuAudit",
+      "cli_alias": "audit",
+      "title": "格物安全合规审计域",
+      "version": "v15",
+      "zip_file": "GewuAudit.zip",
+      "sha256_16": "35679f623c0bd044",
+      "bytes": 318663
+    },
+    {
+      "domain_id": "GewuTicket",
+      "cli_alias": "ticket",
+      "title": "格物协同工单域",
+      "version": "v14",
+      "zip_file": "GewuTicket.zip",
+      "sha256_16": "be62cbecbcb25335",
+      "bytes": 262552
+    },
+    {
+      "domain_id": "GewuForge",
+      "cli_alias": "forge",
+      "title": "格物造域母机域",
+      "version": "v59",
+      "zip_file": "GewuForge.zip",
+      "sha256_16": "3c6fe50807852d57",
+      "bytes": 1702277
+    }
+  ]
+}

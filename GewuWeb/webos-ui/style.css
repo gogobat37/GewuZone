@@ -2390,3 +2390,24 @@ html.dark .modal-backdrop { background: rgba(0, 0, 0, 0.65); }
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 15%, transparent);
 }
 .nt-mode-head { font-size: 13px; font-weight: 700; display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+
+/* Standalone 2-Column Browser Reader Mode (?mode=reader: File Tree + Document Reader) */
+#webos-shell.browser-reader-mode #topbar,
+#webos-shell.browser-reader-mode #right-copilot,
+#webos-shell.browser-reader-mode #pane-resizer,
+#webos-shell.browser-reader-mode #vol-immerse-fab {
+  display: none !important;
+}
+#webos-shell.browser-reader-mode #workspace-grid {
+  padding: 0;
+  gap: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+#webos-shell.browser-reader-mode #center-stage {
+  border-radius: 0;
+  border: none;
+  box-shadow: none;
+}
+#webos-shell.browser-reader-mode .stage-card-topbar {
+  padding: 8px 16px;
+}

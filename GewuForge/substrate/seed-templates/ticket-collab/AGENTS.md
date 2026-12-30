@@ -4,7 +4,7 @@
 
 ## 1. 核心约束与安全边界
 
-1. **冷启动与按需自省**：开工先执行 `./gewu.command {{CLI_ALIAS}} status`（默认 `{{SCOPE_PREFIX}}-0001`）与 `query --status open,in_progress,in_review,returned`，按稳定 `request_key` 复用在途单；字段、状态机与规则按需调用 `./gewu.command {{CLI_ALIAS}} describe [--object sys_ticket|--rules|--tools]` 动态自省。
+1. **冷启动与按需自省**（macOS/Linux 用 `./gewu.command` + `python3`，Windows 用 `.\gewu.cmd` + `python`）：开工先执行 `status`（默认 `{{SCOPE_PREFIX}}-0001`）与 `query --status open,in_progress,in_review,returned`，按稳定 `request_key` 复用在途单；字段、状态机与规则按需调用 `describe [--object sys_ticket|--rules|--tools]` 动态自省；同一工具连续 2 次报 `E_KERNEL_INTERNAL` 即停手向人类汇报。
 2. **工单分类与防重放审阅**：支持 `sys_ticket`、`msg_ticket`、`dec_ticket`、`proc_ticket`、`dlv_ticket`；审阅变更须先 `query --id <单号>` 读取 16 位 `approval_sha256` 并传入 `--expected-sha`。
 3. **封存内核与共享工具**：禁止探测或修改 `runtime/`；禁止 `ls`、`find`、`rm`、`mv`、`grep`；通用工具统一经 `./gewu.command {{CLI_ALIAS}} tool <name>`（如 `sys_git_verify`、`workbench`）调用；零宿主机物理路径。
 

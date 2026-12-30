@@ -38,6 +38,7 @@ import threading
 import time
 from typing import Any, Callable, Dict, Iterator, List, Mapping, Optional, Sequence, Tuple
 from urllib.parse import parse_qs, urlparse
+import zipfile
 
 
 @contextmanager
@@ -473,6 +474,10 @@ class PeerManager:
         self.peer_dir.mkdir(parents=True, exist_ok=True)
         self.inbox_dir.mkdir(parents=True, exist_ok=True)
         self.conv_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            self.share_inbox_dir.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            pass
 
         self.config_path = self.peer_dir / "config.json"
         self.roster_path = self.peer_dir / "roster.json"
@@ -1014,6 +1019,49 @@ class PeerManager:
 
     # --- Per-Friend Conversation Timeline & Signed P2P Chat (human vs agent) ---
 
+    @property
+    def share_inbox_dir(self) -> Path:
+        return (self.data_root / "分享给我" / "_inbox").resolve()
+
+    def _safe_peer_inbox_folder(self, peer_node_id: str, alias_hint: str = "") -> Path:
+        peer = self._resolve_peer(peer_node_id)
+        raw_alias = str(alias_hint or (peer.get("alias") if peer else "") or peer_node_id).strip()
+        clean_a = re.sub(r"[^\w.\-\u4e00-\u9fa5]", "_", raw_alias).strip("._-")[:32] or "peer"
+        short_id = re.sub(r"[^a-zA-Z0-9]", "", str(peer_node_id or ""))[-6:] or "node"
+        folder = (self.share_inbox_dir / f"{clean_a}-{short_id}").resolve()
+        if self.share_inbox_dir not in folder.parents:
+            folder = (self.share_inbox_dir / f"peer-{short_id}").resolve()
+        folder.mkdir(parents=True, exist_ok=True)
+        return folder
+
+    def _archive_chat_to_share_inbox(self, peer_node_id: str, rec: Mapping[str, Any]) -> None:
+        """Append human-readable Markdown chat & transfer record to `<data_root>/分享给我/_inbox/<peer>/chat-history.md` (0444)."""
+        try:
+            pdir = self._safe_peer_inbox_folder(peer_node_id)
+            hist_p = pdir / "chat-history.md"
+            ts_s = str(rec.get("ts") or _utc_iso()).replace("T", " ").rstrip("Z")
+            dir_lbl = "发出" if rec.get("direction") == "out" else "收到"
+            role_lbl = "🤖 Agent" if rec.get("author_kind") == "agent" else "👤 人类"
+            author = str(rec.get("author_name") or "").strip() or peer_node_id
+            txt = str(rec.get("text") or "").strip()
+            meta = rec.get("meta") if isinstance(rec.get("meta"), Mapping) else {}
+            inbox_rel = str(meta.get("inbox_rel") or "").strip()
+            entry_lines = [f"### [{ts_s}] {dir_lbl} · {role_lbl} · {author}", "", txt]
+            if inbox_rel:
+                entry_lines.extend(["", f"- 只读附件包：`{inbox_rel}`"])
+            entry_lines.extend(["", "---", ""])
+            chunk = "\n".join(entry_lines)
+            if not hist_p.exists():
+                header = f"# 协同聊天记录（{pdir.name}）\n\n> 本文件归档于只读目录 `分享给我/_inbox`，如需整理或提取内容请交给副驾。\n\n---\n\n"
+                chunk = header + chunk
+            else:
+                self.codec._chmod_safe(hist_p, 0o644)
+            with hist_p.open("a", encoding="utf-8", newline="\n") as fp:
+                fp.write(chunk)
+            self.codec._chmod_safe(hist_p, 0o444)
+        except OSError:
+            pass
+
     def _conv_path(self, peer_node_id: str) -> Path:
         safe_id = self.codec._safe_slug(peer_node_id, "peer")
         return self.conv_dir / f"{safe_id}.jsonl"
@@ -1030,6 +1078,7 @@ class PeerManager:
             p.parent.mkdir(parents=True, exist_ok=True)
             with p.open("a", encoding="utf-8", newline="\n") as fp:
                 fp.write(json.dumps(rec, ensure_ascii=False) + "\n")
+            self._archive_chat_to_share_inbox(peer_node_id, rec)
         return rec
 
     def _read_conv_events(self, peer_node_id: str, limit: int = 200) -> List[Dict[str, Any]]:
@@ -2020,6 +2069,7 @@ class PeerManager:
         scope: str = "",
         title: str = "",
         source_override: Optional[Path] = None,
+        extra_meta: Optional[Mapping[str, Any]] = None,
     ) -> Dict[str, Any]:
         """Human-approved signed CAS delta push (Direct P2P with 1.5s automatic Relay fallback)."""
         peer = self._resolve_peer(target)
@@ -2040,6 +2090,7 @@ class PeerManager:
             domain_id=domain_id or ("GewuResearch" if kind == "deliverable" else ""),
             pack_id=pack_id,
             topic=eff_topic,
+            extra_meta=extra_meta,
         )
         envelope = {"manifest": manifest, "signature_b64": sig_b64}
         env_bytes = json.dumps(envelope, ensure_ascii=False).encode("utf-8")
@@ -2061,20 +2112,28 @@ class PeerManager:
                 )
                 resp_d = json.loads(raw_d.decode("utf-8", errors="replace"))
                 if st_d == 200 and resp_d.get("ok"):
+                    em = manifest.get("extra") if isinstance(manifest.get("extra"), Mapping) else (manifest.get("extra_meta") if isinstance(manifest.get("extra_meta"), Mapping) else {})
+                    b_kind = str(em.get("bundle_kind") or "").strip()
+                    ev_kind = "zip_bundle" if b_kind else kind
+                    kind_cn = {"files": "文件压缩包", "volume": "数据卷压缩包", "workpod": "工作舱压缩包"}.get(
+                        b_kind, "交付物" if kind == "deliverable" else ("工作舱" if kind == "domain" else "技能包")
+                    )
                     self._append_conv_event(str(peer["node_id"]), {
                         "msg_id": f"cap-{manifest['tx_id']}",
                         "direction": "out",
-                        "kind": kind,
+                        "kind": ev_kind,
                         "author_kind": "human",
                         "author_name": str(self.identity["alias"]),
-                        "text": f"发送了{'交付物' if kind == 'deliverable' else ('业务域' if kind == 'domain' else '技能包')}「{manifest['title']}」（{stats['file_count']} 个文件）",
+                        "text": f"已打包并发送{kind_cn}「{em.get('zip_name') or manifest['title']}」（含 {int(em.get('item_count') or stats['file_count'])} 项）",
                         "meta": {
                             "tx_id": manifest["tx_id"],
                             "kind": kind,
+                            "bundle_kind": b_kind,
+                            "zip_name": str(em.get("zip_name") or ""),
                             "title": manifest["title"],
-                            "domain_id": manifest.get("domain_id", ""),
+                            "domain_id": str(em.get("source_domain_id") or manifest.get("domain_id") or ""),
                             "topic": manifest.get("topic", ""),
-                            "file_count": stats["file_count"],
+                            "file_count": int(em.get("item_count") or stats["file_count"]),
                             "total_raw_bytes": stats["total_raw_bytes"],
                         },
                     })
@@ -2140,6 +2199,131 @@ class PeerManager:
         except (OSError, json.JSONDecodeError) as exc:
             return {"schema": PEER_SCHEMA, "ok": False, "error_code": "E_RELAY_UNREACHABLE", "message": str(exc)}
 
+    def push_zip_bundle(
+        self,
+        target: str,
+        bundle_kind: str,
+        *,
+        rel_paths: Optional[Sequence[str]] = None,
+        domain_id: str = "",
+        scope: str = "",
+        title: str = "",
+        dom_mgr: Any = None,
+    ) -> Dict[str, Any]:
+        """Package files, a data volume/task, or a WorkPod into a `.zip` archive first, then send via signed P2P."""
+        bkind = str(bundle_kind or "").strip().lower()
+        if bkind not in ("files", "volume", "workpod"):
+            return {"schema": PEER_SCHEMA, "ok": False, "error_code": "E_INVALID_BUNDLE_KIND", "message": "bundle_kind 仅支持 files / volume / workpod"}
+        ts_slug = time.strftime("%Y%m%d-%H%M%S", time.localtime())
+        droot = self.data_root.resolve()
+        item_count = 0
+
+        with _safe_temp_dir(prefix="gewu-zip-send-") as td:
+            td_p = Path(td)
+            if bkind == "workpod":
+                did = str(domain_id or "").strip()
+                if not did:
+                    return {"schema": PEER_SCHEMA, "ok": False, "error_code": "E_MISSING_DOMAIN_ID", "message": "请选择要打包发送的工作舱"}
+                if dom_mgr is None:
+                    dom_mgr = _load_sibling("gewu_peer_dm", "domain_manager.py")
+                if dom_mgr is None:
+                    return {"schema": PEER_SCHEMA, "ok": False, "error_code": "E_DOMAIN_MGR_UNAVAILABLE"}
+                ok_e, _fname, zbytes, meta = dom_mgr.export_workpod_zip(self.ws_root, self.overlay_root, did)
+                if not ok_e:
+                    return {"schema": PEER_SCHEMA, **meta}
+                zip_name = f"{ts_slug}-{self.codec._safe_slug(did, 'workpod')}-workpod.zip"
+                (td_p / zip_name).write_bytes(zbytes)
+                item_count = int(((meta.get("manifest") or {}).get("file_count")) or 1)
+                eff_title = title or f"工作舱 · {did}"
+            elif bkind == "volume":
+                did = str(domain_id or "").strip()
+                sc = str(scope or "").strip()
+                if not did:
+                    return {"schema": PEER_SCHEMA, "ok": False, "error_code": "E_MISSING_DOMAIN_ID", "message": "请选择要打包发送的数据卷或任务"}
+                src_dir = (droot / f"{did}-data" / sc).resolve() if sc else (droot / f"{did}-data").resolve()
+                if (droot != src_dir and droot not in src_dir.parents) or not src_dir.is_dir() or _is_link(src_dir):
+                    return {"schema": PEER_SCHEMA, "ok": False, "error_code": "E_VOLUME_NOT_FOUND", "message": f"未找到数据卷目录：{did}{('/' + sc) if sc else ''}"}
+                slug = self.codec._safe_slug(sc or did, "volume")
+                zip_name = f"{ts_slug}-{slug}-volume.zip"
+                zip_path = td_p / zip_name
+                skip_d = {".git", ".obsidian", "__pycache__", "90-system", "S10-system", "_shadows", "_rehearsals"}
+                with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                    for cur, dnames, fnames in os.walk(src_dir, topdown=True, followlinks=False):
+                        cp = Path(cur)
+                        dnames[:] = [dn for dn in sorted(dnames) if not dn.startswith(".") and dn not in skip_d and not _is_link(cp / dn)]
+                        for fn in sorted(fnames):
+                            if fn.startswith(".") or fn == ".DS_Store":
+                                continue
+                            fp = cp / fn
+                            if _is_link(fp) or not fp.is_file():
+                                continue
+                            rel = fp.relative_to(src_dir).as_posix()
+                            zf.write(fp, arcname=f"{src_dir.name}/{rel}")
+                            item_count += 1
+                if item_count == 0:
+                    return {"schema": PEER_SCHEMA, "ok": False, "error_code": "E_EMPTY_BUNDLE", "message": "所选数据卷目录为空，无法打包发送"}
+                eff_title = title or (f"任务数据卷 · {sc}" if sc else f"数据卷 · {did}-data")
+            else:
+                raw_rels = [str(p or "").strip().lstrip("/") for p in (rel_paths or []) if str(p or "").strip()]
+                if not raw_rels:
+                    return {"schema": PEER_SCHEMA, "ok": False, "error_code": "E_NO_FILES_SELECTED", "message": "请至少选择一个文件"}
+                first_stem = Path(raw_rels[0]).stem if len(raw_rels) == 1 else f"{len(raw_rels)}files"
+                zip_name = f"{ts_slug}-{self.codec._safe_slug(first_stem, 'files')}.zip"
+                zip_path = td_p / zip_name
+                seen_arcs: set = set()
+                with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                    for rp in raw_rels[:200]:
+                        if ".." in Path(rp).parts or "\\" in rp or "\x00" in rp:
+                            continue
+                        fp = (droot / rp).resolve()
+                        if droot not in fp.parents or _is_link(fp) or not fp.exists():
+                            continue
+                        if fp.is_file():
+                            arc = rp
+                            if arc not in seen_arcs:
+                                zf.write(fp, arcname=arc)
+                                seen_arcs.add(arc)
+                                item_count += 1
+                        elif fp.is_dir():
+                            for cur, dnames, fnames in os.walk(fp, topdown=True, followlinks=False):
+                                cp = Path(cur)
+                                dnames[:] = [dn for dn in sorted(dnames) if not dn.startswith(".") and dn not in (".git", "90-system", "S10-system") and not _is_link(cp / dn)]
+                                for fn in sorted(fnames):
+                                    if fn.startswith("."):
+                                        continue
+                                    cfp = cp / fn
+                                    if _is_link(cfp) or not cfp.is_file():
+                                        continue
+                                    arc = cfp.relative_to(droot).as_posix()
+                                    if arc not in seen_arcs:
+                                        zf.write(cfp, arcname=arc)
+                                        seen_arcs.add(arc)
+                                        item_count += 1
+                if item_count == 0:
+                    return {"schema": PEER_SCHEMA, "ok": False, "error_code": "E_EMPTY_BUNDLE", "message": "未找到可打包的有效文件"}
+                eff_title = title or (Path(raw_rels[0]).name if len(raw_rels) == 1 else f"{len(raw_rels)} 个文件打包")
+
+            res = self.push_capsule(
+                target,
+                "deliverable",
+                domain_id=domain_id or "_share_bundle",
+                topic=f"bundle:{bkind}",
+                title=eff_title,
+                source_override=td_p,
+                extra_meta={
+                    "bundle_kind": bkind,
+                    "zip_name": zip_name,
+                    "source_domain_id": domain_id,
+                    "source_scope": scope,
+                    "item_count": item_count,
+                },
+            )
+            if res.get("ok"):
+                res["bundle_kind"] = bkind
+                res["zip_name"] = zip_name
+                res["item_count"] = item_count
+            return res
+
     # --- Dual-Layer Hard-Isolated Private Inbox ---
 
     def _run_pack_pre_audit(self, manifest: Mapping[str, Any]) -> Dict[str, Any]:
@@ -2194,6 +2378,54 @@ class PeerManager:
         }
         _atomic_write_json(rec_dir / "envelope.json", record, mode=0o600)
         cap_kind = str(manifest.get("kind") or "deliverable")
+        em = manifest.get("extra") if isinstance(manifest.get("extra"), Mapping) else (manifest.get("extra_meta") if isinstance(manifest.get("extra_meta"), Mapping) else {})
+        b_kind = str(em.get("bundle_kind") or "").strip().lower()
+        inbox_rel = ""
+        zip_name = ""
+        if b_kind in ("files", "volume", "workpod"):
+            # Materialize ONLY the received .zip archive into read-only `<data_root>/分享给我/_inbox/<sender>/` (0444)
+            sender_alias_s = str(manifest.get("sender_alias") or peer.get("alias") or sender_nid)
+            p_inbox_dir = self._safe_peer_inbox_folder(sender_nid, alias_hint=sender_alias_s)
+            for ent in (manifest.get("files") or []):
+                raw_rp = str(ent.get("rel_path") or "")
+                if not raw_rp.lower().endswith(".zip"):
+                    continue
+                safe_zn = re.sub(r"[^\w.\-\u4e00-\u9fa5]", "_", Path(raw_rp).name).lstrip(".") or f"{tx_id}.zip"
+                dst_zip = (p_inbox_dir / safe_zn).resolve()
+                if p_inbox_dir in dst_zip.parents:
+                    if dst_zip.exists():
+                        self.codec._chmod_safe(dst_zip, 0o644)
+                    self.codec._reassemble_file(ent, self.chunks, dst_zip)
+                    self.codec._chmod_safe(dst_zip, 0o444)
+                    zip_name = safe_zn
+                    inbox_rel = dst_zip.relative_to(self.data_root.resolve()).as_posix()
+                    break
+            kind_cn = {"files": "文件压缩包", "volume": "数据卷压缩包", "workpod": "工作舱压缩包"}.get(b_kind, "压缩包")
+            self._append_conv_event(sender_nid, {
+                "msg_id": f"cap-{tx_id}",
+                "direction": "in",
+                "kind": "zip_bundle",
+                "author_kind": "human",
+                "author_name": sender_alias_s,
+                "text": f"发来{kind_cn}「{zip_name or manifest.get('title') or tx_id}」（含 {int(em.get('item_count') or manifest.get('file_count') or 1)} 项），已只读归档至 `分享给我/_inbox`，请选择如何处理：",
+                "meta": {
+                    "tx_id": tx_id,
+                    "kind": cap_kind,
+                    "bundle_kind": b_kind,
+                    "zip_name": zip_name,
+                    "inbox_rel": inbox_rel,
+                    "title": manifest.get("title") or zip_name or tx_id,
+                    "domain_id": str(em.get("source_domain_id") or manifest.get("domain_id") or ""),
+                    "topic": manifest.get("topic") or "",
+                    "file_count": int(em.get("item_count") or manifest.get("file_count") or 1),
+                    "total_raw_bytes": manifest.get("total_raw_bytes") or 0,
+                },
+            })
+            if inbox_rel:
+                self._emit("workbench.file_changed", {"rel_path": inbox_rel, "source": "peer_share_inbox"})
+            self._emit("peer.inbox_received", {"tx_id": tx_id, "kind": "zip_bundle", "bundle_kind": b_kind, "inbox_rel": inbox_rel, "sender_node_id": sender_nid, "sender_alias": sender_alias_s, "title": manifest.get("title"), "via": via})
+            return 200, {"schema": PEER_SCHEMA, "ok": True, "tx_id": tx_id, "status": "archived_share_inbox", "inbox_rel": inbox_rel}
+
         self._append_conv_event(sender_nid, {
             "msg_id": f"cap-{tx_id}",
             "direction": "in",

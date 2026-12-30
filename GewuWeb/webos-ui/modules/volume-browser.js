@@ -17,6 +17,78 @@ export function mount(ctx) {
   const renderCopilotContext = (...a) => ctx.renderCopilotContext(...a);
   const renderOfficePreviewInto = (...a) => ctx.renderOfficePreviewInto(...a);
   const showToast = (...a) => ctx.showToast(...a);
+  const toggleCopilot = (...a) => ctx.toggleCopilot(...a);
+  const uiPrompt = (...a) => ctx.uiPrompt(...a);
+
+function isReadonlySharePath(relPath) {
+  const s = String(relPath || "").replace(/^\/+/, "");
+  return s === "分享给我" || s.startsWith("分享给我/") || s === "_peer-mounts" || s.startsWith("_peer-mounts/") || s === "_nas-shared" || s.startsWith("_nas-shared/");
+}
+
+function handoffPathToCopilot(relPath, promptHint = "") {
+  const rp = String(relPath || "").replace(/^\/+/, "");
+  if (!rp) return;
+  const nm = rp.split("/").pop() || rp;
+  if (!Array.isArray(state.pinnedMentions)) state.pinnedMentions = [];
+  if (!state.pinnedMentions.some((x) => x.rel_path === rp)) {
+    state.pinnedMentions.push({ rel_path: rp, short_path: rp, name: nm });
+  }
+  renderCopilotContext();
+  toggleCopilot(true);
+  const inp = $("chat-input");
+  if (inp) {
+    inp.value = promptHint || `请帮我查看并处理只读收件箱里的内容 @${rp} ：`;
+    inp.focus();
+  }
+  showToast(`已将 ${nm} 交给右侧副驾`, 2200);
+}
+
+async function promptCreateVolumeEntry(kind = "md", parentRelOverride = null) {
+  let parentRel = parentRelOverride !== null ? String(parentRelOverride || "") : "";
+  if (parentRelOverride === null) {
+    if (state.volSelectedType === "dir" && state.volSelectedPath) {
+      parentRel = state.volSelectedPath;
+    } else if (state.volSelectedType === "file" && state.volSelectedPath) {
+      const segs = state.volSelectedPath.split("/").filter(Boolean);
+      parentRel = segs.length > 1 ? segs.slice(0, -1).join("/") : "";
+    }
+  }
+  if (isReadonlySharePath(parentRel)) {
+    showToast("「分享给我/_inbox」为只读挂载收件箱，不能直接新建；请交给副驾处理", 3200);
+    return;
+  }
+  const isDir = kind === "dir";
+  const raw = await uiPrompt({
+    title: isDir ? "📁 新建目录" : "📝 新建 Markdown 文档",
+    description: parentRel
+      ? `将创建在目录「${parentRel}」下${isDir ? "（不在工作舱标准 layout 中的目录仅在巡检时发出提醒）" : ""}`
+      : "将创建在数据卷根目录下",
+    defaultValue: isDir ? "" : "untitled.md",
+    placeholder: isDir ? "例如：参考笔记 或 notes" : "例如：调研纪要.md",
+    confirmText: isDir ? "创建目录" : "创建并打开",
+  });
+  if (!raw || !raw.trim()) return;
+  const r = await apiPost("/api/volumes/create-entry", {
+    parent_rel: parentRel,
+    name: raw.trim(),
+    kind: isDir ? "dir" : "md",
+  });
+  if (!r || !r.ok) {
+    showToast(r?.message || r?.error_code || "新建失败", 3800);
+    return;
+  }
+  if (parentRel) state.volExpandedDirs.add(parentRel);
+  expandAncestorsForPath(r.rel_path);
+  await loadVolumeBrowser({ silent: true, full: true });
+  if (isDir) {
+    await selectVolumeDir(r.rel_path);
+    showToast(r.notice || `已新建目录：${r.name}`, 3200);
+  } else {
+    state.studioViewMode = "split";
+    await openVolumeBrowserFile({ rel_path: r.rel_path, name: r.name, ext: ".md", writable: true });
+    showToast(`已新建文档：${r.name}`, 2400);
+  }
+}
 
 // ================= Top-Level Deliverables Volume Browser (Directory & File Explorer) =================
 
@@ -40,7 +112,11 @@ function fmtMtime(ts) {
 
 function volumeFileIcon(node) {
   if (!node) return "📄";
-  if (node.type === "dir") return "📁";
+  if (node.type === "dir") {
+    if (node.name === "分享给我" || node.rel_path === "分享给我") return "📥";
+    if (node.name === "_inbox") return "📬";
+    return "📁";
+  }
   const ext = String(node.ext || "").toLowerCase();
   const nm = String(node.name || "");
   if (/^MAI?NIFEST-.*\.md$/i.test(nm)) return "📋";
@@ -224,11 +300,15 @@ function renderVolumeTree({ revealSelected = false } = {}) {
 
       if (n.type === "dir") {
         const hasKids = Boolean(n.lazy || n.has_children || (n.children || []).length > 0);
-        const ico = depth === 0 ? domainIcon(n.domain) : (isOpen ? "📂" : "📁");
+        const ico = (n.name === "分享给我" || n.rel_path === "分享给我")
+          ? "📥"
+          : (n.name === "_inbox" ? "📬" : (depth === 0 ? domainIcon(n.domain) : (isOpen ? "📂" : "📁")));
+        const roTag = (depth === 0 && n.readonly_mount) ? `<span class="badge" style="font-size:10px;padding:1px 5px">只读</span>` : "";
         row.innerHTML = `
           <span class="vol-tree-chev ${isOpen ? "open" : ""}" style="${hasKids ? "" : "opacity:0.2"}">▸</span>
           <span class="vol-tree-ico">${ico}</span>
           <span class="vol-tree-name">${escapeHtml(n.name)}</span>
+          ${roTag}
           ${n.file_count > 0 ? `<span class="vol-tree-cnt">${n.file_count}</span>` : (n.lazy ? `<span class="vol-tree-cnt">…</span>` : "")}
         `;
         row.onclick = async () => {
@@ -403,11 +483,16 @@ function renderVolumeBrowserMain() {
           <div class="row-gap" style="justify-content:center">
             <span class="badge">${fmtBytes(meta.size_bytes)}</span>
             ${meta.mtime ? `<span class="badge">${fmtMtime(meta.mtime)}</span>` : ""}
-            <span class="badge">${meta.writable ? "可写" : "只读 0444"}</span>
+            <span class="badge">${meta.readonly_mount || isReadonlySharePath(meta.rel_path) ? "只读收件箱" : (meta.writable ? "可写" : "只读 0444")}</span>
           </div>
-          <a class="btn btn-primary" style="text-decoration:none;margin-top:8px" href="${dlUrl}" download>⬇️ 下载到本地查看</a>
+          <div class="btn-group" style="margin-top:8px;justify-content:center">
+            <a class="btn btn-primary" style="text-decoration:none" href="${dlUrl}" download>⬇️ 下载到本地查看</a>
+            <button type="button" class="btn" data-handoff-copilot="1">✨ 交给副驾处理</button>
+          </div>
         </div>
       `;
+      const bHo = stage.querySelector("[data-handoff-copilot]");
+      if (bHo) bHo.onclick = () => handoffPathToCopilot(meta.rel_path, `请帮我查看并处理压缩包/附件 @${meta.rel_path} （如需解包或导入工作舱，请先说明内容并询问我）`);
       pane.appendChild(stage);
       return;
     }
@@ -462,6 +547,24 @@ function renderVolumeBrowserMain() {
       }
     }
   }
+  const isRoDir = Boolean(dirNode && (dirNode.readonly_mount || isReadonlySharePath(dirNode.rel_path)));
+  if (!isRoDir) {
+    const bNewDir = document.createElement("button");
+    bNewDir.className = "btn btn-sm";
+    bNewDir.textContent = "📁 新建目录";
+    bNewDir.onclick = () => promptCreateVolumeEntry("dir", dirNode ? dirNode.rel_path : "");
+    const bNewMd = document.createElement("button");
+    bNewMd.className = "btn btn-sm btn-primary";
+    bNewMd.textContent = "📝 新建 MD";
+    bNewMd.onclick = () => promptCreateVolumeEntry("md", dirNode ? dirNode.rel_path : "");
+    hActs.append(bNewDir, bNewMd);
+  } else {
+    const bAsk = document.createElement("button");
+    bAsk.className = "btn btn-sm btn-primary";
+    bAsk.textContent = "✨ 交给副驾处理";
+    bAsk.onclick = () => handoffPathToCopilot(dirNode.rel_path, `请帮我查看并处理只读目录 @${dirNode.rel_path} 里的分享内容：`);
+    hActs.appendChild(bAsk);
+  }
   const bLoc = document.createElement("button");
   bLoc.className = "btn btn-sm";
   bLoc.textContent = "📂 打开所在位置";
@@ -474,6 +577,14 @@ function renderVolumeBrowserMain() {
   hActs.appendChild(bLoc);
   head.appendChild(hActs);
   stage.appendChild(head);
+
+  if (isRoDir) {
+    const roBanner = document.createElement("div");
+    roBanner.className = "card";
+    roBanner.style.cssText = "padding:10px 14px;border-color:var(--border);background:var(--panel-2);font-size:12.5px;color:var(--muted)";
+    roBanner.innerHTML = `🔒 <strong>只读挂载区</strong>：<code>分享给我/_inbox</code> 保存协同广场聊天记录与收到的压缩包附件，禁止直接编辑；如需解包、分析或归档进工作舱，请点击上方「✨ 交给副驾处理」。`;
+    stage.appendChild(roBanner);
+  }
 
   if (!entries.length) {
     const empty = document.createElement("div");
@@ -532,7 +643,7 @@ function renderVolumeBrowser() {
 }
 
 
-  const _api = { collectAllDirPaths, expandAncestorsForPath, expandLazyVolumeDir, filterVolumeNodes, findVolumeNode, fmtBytes, fmtMtime, loadVolumeBrowser, openVolumeBrowserFile, renderVolumeBrowser, renderVolumeBrowserMain, renderVolumeTree, selectVolumeDir, volumeFileIcon };
+  const _api = { collectAllDirPaths, expandAncestorsForPath, expandLazyVolumeDir, filterVolumeNodes, findVolumeNode, fmtBytes, fmtMtime, handoffPathToCopilot, isReadonlySharePath, loadVolumeBrowser, openVolumeBrowserFile, promptCreateVolumeEntry, renderVolumeBrowser, renderVolumeBrowserMain, renderVolumeTree, selectVolumeDir, volumeFileIcon };
   Object.assign(ctx, _api);
   ctx["_ready_volume_browser"] = true;
   return _api;

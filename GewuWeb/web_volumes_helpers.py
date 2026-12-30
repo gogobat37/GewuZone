@@ -42,14 +42,23 @@ _APP_BASE = _load_web_submod("_gewu_web_approvals", "web_approvals.py")
 globals().update({k: v for k, v in _APP_BASE.__dict__.items() if not k.startswith("__")})
 
 
+_READONLY_TOP_VOLS = frozenset({"_peer-mounts", "_nas-shared", "分享给我"})
+
+
 class WebVolumesAndTasksMixin:
     """Volume directory browser, document preview, review stamping & task directory helpers."""
 
-    def _is_rel_writable(self, dom_name: str, sub_rel: str) -> bool:
+    def _is_rel_writable(self, dom_name: str, sub_rel: str, *, full_rel: str = "") -> bool:
+        top_seg = Path(full_rel).parts[0] if full_rel else dom_name
+        if dom_name in _READONLY_TOP_VOLS or top_seg in _READONLY_TOP_VOLS:
+            return False
         parts = Path(sub_rel).parts
-        if any(p.lower() in ("90-system", "s10-system", ".git") for p in parts):
+        if any(p.lower() in ("90-system", "s10-system", ".git", ".obsidian") for p in parts):
             return False
         if any(p in ("G01-dropzone", "G01a-dropzone", "00-dropzone", "M02-workbench", "K02-workbench", "60-workbench", "M01-decision", "K01-decision") for p in parts):
+            return True
+        # Non-domain user root folder (not ending in -data and not a protected mount): writable
+        if full_rel and not top_seg.endswith("-data"):
             return True
         dmod = self.server.daemon_mod
         if dmod is not None and hasattr(dmod, "parse_domain_layout_zones"):
@@ -75,7 +84,21 @@ class WebVolumesAndTasksMixin:
                 check_rel = sub_rel
                 if pol.get("scope_mode") != "singleton" and "/" in sub_rel:
                     check_rel = sub_rel.split("/", 1)[1]
-                return bool(dmod._match_writable_rel(check_rel, pol))
+                if bool(dmod._match_writable_rel(check_rel, pol)):
+                    return True
+                # User-created custom folder outside declared layout partitions: writable unless sealed 0444
+                first_sub = Path(check_rel).parts[0] if Path(check_rel).parts else ""
+                ro_roots = set(pol.get("readonly_dirs") or ()) | set(pol.get("sealed_dirs") or ())
+                is_declared_gate = bool(re.match(r"^(?:G\d+[a-z]?|S\d+|M\d+|K\d+|\d{2})-", first_sub, re.I))
+                if first_sub and not is_declared_gate and first_sub not in ro_roots and full_rel:
+                    cand = _safe_resolve_under(self.server.data_root, full_rel, forbid_hidden=True)
+                    if cand is not None and cand.is_file():
+                        try:
+                            if bool(cand.stat().st_mode & 0o200):
+                                return True
+                        except OSError:
+                            pass
+                return False
         return any(p in ("K02-workbench", "60-workbench", "05-dropzone", "00-dropzone", "G01a-dropzone", "10-journal", "K01-decision") for p in parts)
 
     def _collect_volumes_tree(self) -> Dict[str, Any]:
@@ -189,6 +212,7 @@ class WebVolumesAndTasksMixin:
                     if not show_system and nm in sys_skip:
                         continue
                     rel_p = ent.relative_to(droot).as_posix()
+                    ro_mount = dom_name in _READONLY_TOP_VOLS
                     node_count += 1
                     total_dirs += 1
                     if max_depth > 0 and depth >= eff_max_depth:
@@ -198,6 +222,7 @@ class WebVolumesAndTasksMixin:
                             "name": nm,
                             "rel_path": rel_p,
                             "domain": dom_name,
+                            "readonly_mount": ro_mount,
                             "file_count": 0,
                             "lazy": has_vis,
                             "has_children": has_vis,
@@ -211,6 +236,7 @@ class WebVolumesAndTasksMixin:
                             "name": nm,
                             "rel_path": rel_p,
                             "domain": dom_name,
+                            "readonly_mount": ro_mount,
                             "file_count": cnt,
                             "lazy": False,
                             "has_children": bool(sub_ch),
@@ -219,8 +245,9 @@ class WebVolumesAndTasksMixin:
                 elif ent.is_file():
                     rel_p = ent.relative_to(droot).as_posix()
                     sub_rel = ent.relative_to(vol_root).as_posix()
-                    writable = False if dom_name in ("_peer-mounts", "_nas-shared") else self._is_rel_writable(dom_name, sub_rel)
-                    unlocked = rel_p in unlk_rels
+                    ro_mount = dom_name in _READONLY_TOP_VOLS
+                    writable = False if ro_mount else self._is_rel_writable(dom_name, sub_rel, full_rel=rel_p)
+                    unlocked = False if ro_mount else (rel_p in unlk_rels)
                     m_cid = re.match(r"^([A-Za-z]{2,8}-[0-9a-zA-Z]{4,16})(?:[-.]|$)", nm)
                     try:
                         st = ent.stat()
@@ -239,6 +266,7 @@ class WebVolumesAndTasksMixin:
                         "ext": ent.suffix.lower(),
                         "size_bytes": sz,
                         "mtime": mt,
+                        "readonly_mount": ro_mount,
                         "writable": writable,
                         "unlocked": unlocked,
                         "sealed": not writable and not unlocked,
@@ -278,6 +306,7 @@ class WebVolumesAndTasksMixin:
                     "name": ch.name,
                     "rel_path": ch.name,
                     "domain": dom_name,
+                    "readonly_mount": dom_name in _READONLY_TOP_VOLS,
                     "file_count": cnt,
                     "lazy": False,
                     "has_children": bool(sub_ch),
@@ -1610,8 +1639,9 @@ class WebVolumesAndTasksMixin:
         top = Path(rp).parts[0]
         dom_name = top[:-5] if top.endswith("-data") else top
         sub_rel = "/".join(Path(rp).parts[1:])
-        writable = False if top == "_peer-mounts" else self._is_rel_writable(dom_name, sub_rel)
-        unlocked = False if top == "_peer-mounts" else self._is_rel_unlocked(rp)
+        ro_mount = top in _READONLY_TOP_VOLS
+        writable = False if ro_mount else self._is_rel_writable(dom_name, sub_rel, full_rel=rp)
+        unlocked = False if ro_mount else self._is_rel_unlocked(rp)
         m_cid = re.match(r"^([A-Za-z]{2,8}-[0-9a-zA-Z]{2,16})(?:[-.]|$)", fp.name)
         text = fp.read_text("utf-8", errors="replace")
         review_by = ""
@@ -1652,6 +1682,7 @@ class WebVolumesAndTasksMixin:
             "reviewed_at": reviewed_at,
             "writable": writable,
             "unlocked": unlocked,
+            "readonly_mount": ro_mount,
             "sealed": not writable and not unlocked,
             "sha16": hashlib.sha256(text.encode("utf-8")).hexdigest()[:16],
             "content": text,
