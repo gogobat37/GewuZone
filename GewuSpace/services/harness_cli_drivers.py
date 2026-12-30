@@ -8,6 +8,7 @@ import hashlib
 import http.client
 import importlib.util
 import json
+import locale
 import os
 from pathlib import Path
 import queue
@@ -59,6 +60,149 @@ def _safe_is_dir(p: Path) -> bool:
         return p.is_dir() and not p.is_symlink()
     except OSError:
         return False
+
+
+def _decode_cli_bytes(raw: bytes) -> str:
+    """Decode CLI output bytes: strict UTF-8 first, then Windows local codepage (GB18030/CP936)."""
+    if not raw:
+        return ""
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        pass
+    seen: set = {"utf-8", "utf8"}
+    for enc in (locale.getpreferredencoding(False) or "", "gb18030", "cp936"):
+        norm = enc.strip().lower().replace("_", "-")
+        if not norm or norm in seen:
+            continue
+        seen.add(norm)
+        try:
+            return raw.decode(enc)
+        except (LookupError, UnicodeDecodeError):
+            continue
+    return raw.decode("utf-8", errors="replace")
+
+
+def _split_win_cmd_tokens(line: str) -> List[str]:
+    tokens: List[str] = []
+    cur: List[str] = []
+    in_q = False
+    for ch in line:
+        if ch == '"':
+            in_q = not in_q
+            continue
+        if not in_q and ch.isspace():
+            if cur:
+                tokens.append("".join(cur))
+                cur = []
+            continue
+        cur.append(ch)
+    if cur:
+        tokens.append("".join(cur))
+    return tokens
+
+
+def _unwrap_windows_cmd_shim(bin_p: str, env: Mapping[str, str], *, force_parse: bool = False) -> Tuple[List[str], Dict[str, str]]:
+    """Bypass Windows .cmd/.bat shims (npm / Electron-as-Node / exe wrappers) to invoke native .exe directly.
+
+    Avoids cmd.exe's 8191-byte limit, multi-line/angle-bracket argument corruption, and GBK error output.
+    """
+    p = Path(bin_p)
+    if (not force_parse and os.name != "nt") or p.suffix.lower() not in (".cmd", ".bat") or not p.is_file():
+        return [bin_p], {}
+    try:
+        raw_txt = _decode_cli_bytes(p.read_bytes())
+    except OSError:
+        return [bin_p], {}
+
+    bin_dir = p.resolve().parent
+    dp0_sep = str(bin_dir) + ("\\" if "\\" in str(bin_dir) else os.sep)
+    vars_map: Dict[str, str] = {"dp0": str(bin_dir)}
+    extra_env: Dict[str, str] = {}
+    internal_vars = frozenset({
+        "dp0", "_prog", "dir", "basedir", "bindir", "script", "node_exe",
+        "pathext", "comspec", "errorlevel",
+    })
+
+    def _expand(s: str) -> str:
+        out = re.sub(r"%~dp0[\\/]*", lambda _: dp0_sep, s, flags=re.I)
+        out = re.sub(r"%dp0%[\\/]+", lambda _: dp0_sep, out, flags=re.I)
+        for _ in range(3):
+            prev = out
+            def _sub(m: re.Match) -> str:
+                k = m.group(1).lower()
+                if k in vars_map:
+                    return vars_map[k]
+                for ek, ev in env.items():
+                    if ek.lower() == k:
+                        return str(ev)
+                return m.group(0)
+            out = re.sub(r"%([A-Za-z0-9_]+)%", _sub, out)
+            if out == prev:
+                break
+        return out
+
+    exec_line = ""
+    for raw_ln in raw_txt.splitlines():
+        s = raw_ln.strip()
+        if not s or s.lower().startswith(("rem ", "::")):
+            continue
+        m_set = re.match(r'^@?set\s+"?([A-Za-z0-9_]+)=([^"\r\n]*)"?$', s, flags=re.I)
+        if m_set:
+            vk = m_set.group(1)
+            vk_l = vk.lower()
+            vv = _expand(m_set.group(2).strip())
+            # For npm shim `IF EXIST node.exe SET _prog=... ELSE SET _prog=node`, keep existing file path.
+            if vk_l == "_prog" and "_prog" in vars_map and Path(vars_map["_prog"]).is_file():
+                continue
+            vars_map[vk_l] = vv
+            if vk_l not in internal_vars and "%" not in vv:
+                extra_env[vk] = vv
+            continue
+        if "%*" in s:
+            exec_line = s
+
+    if not exec_line:
+        return [bin_p], {}
+
+    # Strip npm preamble like `endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "..." %*`
+    if "&" in exec_line:
+        exec_line = exec_line.rsplit("&", 1)[-1].strip()
+    exec_line = re.sub(r"^@?(?:call\s+)?", "", exec_line, flags=re.I)
+    exec_line = re.sub(r'\s+"?%\*"?\s*$', "", exec_line).strip()
+    expanded = _expand(exec_line)
+    tokens = _split_win_cmd_tokens(expanded)
+    if not tokens:
+        return [bin_p], {}
+
+    prog = tokens[0]
+    resolved_prog = ""
+    if Path(prog).is_file():
+        resolved_prog = str(Path(prog).resolve())
+    else:
+        search_path = str(env.get("PATH") or "")
+        w = shutil.which(prog, path=search_path)
+        if w and Path(w).suffix.lower() not in (".cmd", ".bat"):
+            resolved_prog = w
+        elif prog.lower() in ("node", "node.exe"):
+            for cand in (
+                bin_dir / "node.exe",
+                bin_dir.parent / "node.exe",
+                bin_dir.parent / "node" / "node.exe",
+                bin_dir.parent.parent / "node" / "node.exe",
+            ):
+                if cand.is_file():
+                    resolved_prog = str(cand.resolve())
+                    break
+
+    if not resolved_prog:
+        return [bin_p], {}
+
+    resolved_args: List[str] = []
+    for tok in tokens[1:]:
+        tp = Path(tok)
+        resolved_args.append(str(tp.resolve()) if tp.exists() else tok)
+    return [resolved_prog, *resolved_args], extra_env
 
 
 def _strip_dsh_yaml_comment(line: str) -> str:
@@ -712,6 +856,8 @@ class HarnessCliDriversMixin:
         env.setdefault("HOME", str(home))
         env.setdefault("TERM", "dumb")
         env.setdefault("NO_COLOR", "1")
+        env.setdefault("PYTHONUTF8", "1")
+        env.setdefault("PYTHONIOENCODING", "utf-8")
         if isinstance(sess, Mapping):
             if sess.get("gewu_session_id"):
                 env["GEWU_SESSION_ID"] = str(sess["gewu_session_id"])
@@ -2080,7 +2226,10 @@ class HarnessCliDriversMixin:
                 cmd.extend(["--add-dir", ext_data_dir])
             if sess.get("dsh_session_id"):
                 cmd.extend(["--session-id", str(sess["dsh_session_id"])])
-            safe_dsh_txt = (" " + eff_text) if eff_text.startswith("-") else eff_text
+            dsh_eff = eff_text
+            if os.name == "nt" and len(dsh_eff) > 26000:
+                dsh_eff = dsh_eff[:26000] + "\n...(内容过长已截断以适配 Windows 命令行上限)"
+            safe_dsh_txt = (" " + dsh_eff) if dsh_eff.startswith("-") else dsh_eff
             cmd.append(safe_dsh_txt)
         elif engine == "openclaw":
             oc_agent_id = self._ensure_openclaw_workspace_agent(bin_p, cwd)
@@ -2182,19 +2331,25 @@ class HarnessCliDriversMixin:
         _MAX_OPENCLAW_RAW_CHARS = 16 * 1024 * 1024
         was_interrupted = False
         try:
-            proc = subprocess.Popen(
-                cmd,
-                cwd=cwd,
-                env=self._build_cli_env(sess, engine=engine, turn_id=turn_id),
-                stdin=subprocess.PIPE if stdin_payload is not None else subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                bufsize=1,
-                start_new_session=(os.name == "posix"),
-            )
+            cli_env = self._build_cli_env(sess, engine=engine, turn_id=turn_id)
+            if os.name == "nt" and cmd:
+                unwrapped, shim_env = _unwrap_windows_cmd_shim(cmd[0], cli_env)
+                if unwrapped:
+                    cmd = [*unwrapped, *cmd[1:]]
+                if shim_env:
+                    cli_env.update(shim_env)
+            popen_kw: Dict[str, Any] = {
+                "cwd": cwd,
+                "env": cli_env,
+                "stdin": subprocess.PIPE if stdin_payload is not None else subprocess.DEVNULL,
+                "stdout": subprocess.PIPE,
+                "stderr": subprocess.PIPE,
+                "text": False,
+                "start_new_session": (os.name == "posix"),
+            }
+            if os.name == "nt":
+                popen_kw["creationflags"] = 0x08000000  # CREATE_NO_WINDOW
+            proc = subprocess.Popen(cmd, **popen_kw)
             with self._lock:
                 self._active_procs[sid] = proc
 
@@ -2206,11 +2361,11 @@ class HarnessCliDriversMixin:
                 if proc is None or proc.stderr is None:
                     return
                 try:
-                    for sln in proc.stderr:
+                    for raw_b in proc.stderr:
                         if stop_read.is_set():
                             break
                         if len(stderr_lines) < 40:
-                            stderr_lines.append(sln.rstrip("\n"))
+                            stderr_lines.append(_decode_cli_bytes(raw_b).rstrip("\r\n"))
                 except (OSError, ValueError):
                     pass
 
@@ -2233,8 +2388,8 @@ class HarnessCliDriversMixin:
                     _put_q(None)
                     return
                 try:
-                    for raw_l in proc.stdout:
-                        if not _put_q(raw_l):
+                    for raw_b in proc.stdout:
+                        if not _put_q(_decode_cli_bytes(raw_b)):
                             break
                 except (OSError, ValueError):
                     pass
@@ -2249,7 +2404,8 @@ class HarnessCliDriversMixin:
                 def _feed_stdin() -> None:
                     try:
                         if proc is not None and proc.stdin is not None:
-                            proc.stdin.write(stdin_payload)
+                            proc.stdin.write(stdin_payload.encode("utf-8"))
+                            proc.stdin.flush()
                             proc.stdin.close()
                     except (OSError, ValueError):
                         pass
