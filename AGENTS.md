@@ -2,7 +2,7 @@
 
 开始任务前先阅读本文件；涉及空间治理、环境自举与包管理时查看 [GewuSpace/SPACE.md](GewuSpace/SPACE.md)，进入具体业务域目录时继续阅读对应的 `AGENTS.md` 与 `DOMAIN.md`，遵守目录边界、只读固件约束与交付门禁。
 
-- [GewuSpace 空间中枢](GewuSpace/SPACE.md)：统一空间身份、单调治理基线（`policies/governance.yaml`）、程序包台账（`packages/`）、逻辑数据卷目录（`catalog/`）、空间技术规范（[references/](GewuSpace/references/space-01-architecture-and-governance-boundary.md)）与跨平台空间运维工具（`tools/`）；运行时独立于母机与业务域，演进由 `GewuForge` 统一管理。
+- [GewuSpace 空间中枢](GewuSpace/SPACE.md) · [space-playbook](GewuSpace/skills/space-playbook/SKILL.md)：统一空间身份、单调治理基线（`policies/governance.yaml`）、鉴权/超管提权/签发手册、程序包台账（`packages/`）、逻辑数据卷目录（`catalog/`）、空间技术规范（[references/](GewuSpace/references/space-01-architecture-and-governance-boundary.md)）与跨平台空间运维工具（`tools/`）；运行时独立于母机与业务域，演进由 `GewuForge` 统一管理。
 - [GewuForge 域入口](GewuForge/AGENTS.md)：造域母机、待分发母本库（`substrate/`）、造域工程卷与包发布入口。
 - [GewuTicket 域入口](GewuTicket/AGENTS.md)：标准协同工单（`SYS`/`MSG`/`DEC`/`PROC`/`DLV`）、按状态分桶、防重放审阅与冷归档入口。
 - [forge-companion](GewuForge/skills/forge-companion/SKILL.md) · [forge-draft](GewuForge/skills/forge-draft/SKILL.md) · [forge-trial](GewuForge/skills/forge-trial/SKILL.md) · [forge-certify](GewuForge/skills/forge-certify/SKILL.md) · [forge-optimize](GewuForge/skills/forge-optimize/SKILL.md) · [forge-publish](GewuForge/skills/forge-publish/SKILL.md) · [forge-audit](GewuForge/skills/forge-audit/SKILL.md) · [forge-ops](GewuForge/skills/forge-ops/SKILL.md)：伴游录制、契约草拟、沙盘实境试车、出厂认证、归因优化、净室打包、合规审计与运维入口。

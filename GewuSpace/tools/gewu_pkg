@@ -1915,6 +1915,8 @@ def cmd_delete(ws_root: Path, domain_id: str) -> Tuple[int, Dict[str, Any]]:
 def cmd_init(ws_root: Path) -> Tuple[int, Dict[str, Any]]:
     _, arch_dir, _, reg_path = _pkg_dirs(ws_root)
     (ws_root / ".agents/skills").mkdir(parents=True, exist_ok=True)
+    if (ws_root / "GewuSpace/skills").is_dir():
+        _sync_domain_skills(ws_root, ws_root / "GewuSpace", remove=False)
     _volumes_root(ws_root).mkdir(parents=True, exist_ok=True)
     reg = _load_registry(reg_path)
     req_sealed = _is_sealed_releases_required(ws_root)
