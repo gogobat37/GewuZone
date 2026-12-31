@@ -1,0 +1,30 @@
+{
+  "objects": {
+    "compile_job": {
+      "set": {
+        "compile_tier": "O1",
+        "evidence_mode": "grounded",
+        "domain_axiom_header": "语义编译须在强类型论断图锁死符号引用与切片锚点后再发射目标散文",
+        "required_facets": ["核心机制"]
+      }
+    },
+    "claim": {
+      "set": {
+        "epistemic_kind": "FACT",
+        "evidence_mode": "grounded",
+        "facet": "核心机制",
+        "assertion": "局部修改不触发无关下游重审，主键寻址与子锚点溯源保持确定性收敛",
+        "exact_quote": "未引用独立章节，用于核验局部修改不触发无关下游重审"
+      }
+    },
+    "emission": {
+      "set": {
+        "compile_tier": "O1",
+        "target_lang": "zh"
+      },
+      "extra_sections": [
+        "## 编译定版技术叙事\n\n传统一步成文极易在多轮打回时顾此失彼。先锁死骨架。格物语义编译器将自由推演与确定性拓扑校验拆入前后两道工序，在中间表示层提前消解引用悬空与逻辑环路。证据锚点直连切片。只读探针仅在物理隔离的局部上下文中判定单条蕴涵谓词，不再通篇泛泛挑刺。假设未清零绝不过门。当全部上游论断节点通过校验并冻结指纹后，后端渲染器只需按目标体裁专注打磨自然流畅的技术叙事节奏。"
+      ]
+    }
+  }
+}

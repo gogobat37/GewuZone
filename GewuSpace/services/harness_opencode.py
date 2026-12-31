@@ -439,7 +439,8 @@ class HarnessOpencodeMixin:
         if sid:
             with self._lock:
                 sess = dict(self._sessions[sid]) if sid in self._sessions else None
-        target_oc = str(oc_session_id or (sess or {}).get("opencode_session_id") or "").strip()
+        sess_eng = str((sess or {}).get("engine") or "").strip().lower()
+        target_oc = str(oc_session_id or ((sess or {}).get("opencode_session_id") if (not sess or sess_eng in ("", "opencode")) else "") or "").strip()
         if not target_oc:
             local_msgs: List[Dict[str, Any]] = []
             for idx, t in enumerate((sess or {}).get("turns") or []):
@@ -1072,6 +1073,9 @@ class HarnessOpencodeMixin:
             sys_p = str(saved.get("system_prompt") or "").strip()
             if sys_p:
                 ctx_blocks.append(f"<user_instructions>\n{sys_p}\n</user_instructions>")
+            prior_blk = self._build_prior_turns_context(sess) if hasattr(self, "_build_prior_turns_context") else ""
+            if prior_blk:
+                ctx_blocks.append(prior_blk)
         self._ensure_session_actor(sess, "opencode", eff_model)
         anchor_blk = self._build_fast_anchor_context(sess, eff_perm=eff_perm, mode=_mode, is_first=is_first)
         if anchor_blk:
@@ -1504,4 +1508,156 @@ class HarnessOpencodeMixin:
             "reasoning": final_reasoning,
             "message": turn_err,
         })
+
+    _VALID_ENGINES = ("opencode", "antigravity", "codex", "deepseek", "openclaw", "local-gateway", "external")
+
+    def _build_prior_turns_context(self, sess: Mapping[str, Any], *, max_turns: int = 6, max_chars: int = 3600) -> str:
+        """Compact recap of prior local turns so a newly switched engine inherits conversation context."""
+        raw_turns = sess.get("turns") if isinstance(sess.get("turns"), list) else []
+        if not raw_turns:
+            return ""
+        chunks: List[str] = []
+        used = 0
+        for t in raw_turns[-max_turns:]:
+            if not isinstance(t, Mapping):
+                continue
+            u_txt = str(t.get("user") or "").strip()
+            a_txt = str(t.get("assistant") or "").strip()
+            if not u_txt and not a_txt:
+                continue
+            if len(u_txt) > 500:
+                u_txt = u_txt[:500] + "…"
+            if len(a_txt) > 800:
+                a_txt = a_txt[:800] + "…"
+            part = f"User: {u_txt}\nAssistant: {a_txt}"
+            if used + len(part) > max_chars and chunks:
+                break
+            chunks.append(part)
+            used += len(part)
+        if not chunks:
+            return ""
+        return (
+            "<prior_conversation_history>\n"
+            "以下为本会话切换执行引擎前的历史对话摘录，请在此上下文基础上继续协同：\n"
+            + "\n---\n".join(chunks)
+            + "\n</prior_conversation_history>"
+        )
+
+    def _snapshot_opencode_turns_if_empty(self, oc_sid: str) -> List[Dict[str, Any]]:
+        """Best-effort snapshot of OpenCode remote turns into local turns before detaching OpenCode."""
+        if not oc_sid or not hasattr(self, "get_session_history"):
+            return []
+        try:
+            hist = self.get_session_history("", oc_session_id=oc_sid)
+        except Exception:  # noqa: BLE001
+            return []
+        if not isinstance(hist, Mapping) or not hist.get("ok"):
+            return []
+        msgs = hist.get("messages") if isinstance(hist.get("messages"), list) else []
+        turns_out: List[Dict[str, Any]] = []
+        cur_u: Optional[Dict[str, Any]] = None
+        for m in msgs:
+            if not isinstance(m, Mapping):
+                continue
+            role = str(m.get("role") or "")
+            if role == "user":
+                if cur_u is not None:
+                    turns_out.append(cur_u)
+                cur_u = {
+                    "ts": str(m.get("ts") or _utc_now()),
+                    "turn_id": str(m.get("turn_id") or ""),
+                    "user": str(m.get("text") or ""),
+                    "assistant": "",
+                    "reasoning": "",
+                    "tools": [],
+                    "model": "",
+                    "linked_files": list(m.get("linked_files") or []),
+                }
+            elif role == "assistant":
+                if cur_u is None:
+                    cur_u = {
+                        "ts": str(m.get("ts") or _utc_now()),
+                        "turn_id": str(m.get("turn_id") or ""),
+                        "user": "",
+                        "assistant": "",
+                        "reasoning": "",
+                        "tools": [],
+                        "model": "",
+                        "linked_files": [],
+                    }
+                if m.get("text"):
+                    cur_u["assistant"] = (cur_u["assistant"] + "\n\n" + str(m["text"])).strip() if cur_u["assistant"] else str(m["text"])
+                if m.get("reasoning"):
+                    cur_u["reasoning"] = str(m["reasoning"])
+                if m.get("tools"):
+                    cur_u["tools"] = list(m["tools"])
+                if m.get("model"):
+                    cur_u["model"] = str(m["model"])
+                if m.get("tokens"):
+                    cur_u["tokens"] = dict(m["tokens"]) if isinstance(m["tokens"], Mapping) else {}
+                turns_out.append(cur_u)
+                cur_u = None
+        if cur_u is not None:
+            turns_out.append(cur_u)
+        return turns_out[-self._MAX_TURNS_PER_SESSION :]
+
+    def _switch_session_engine(self, sid: str, new_engine: str) -> Dict[str, Any]:
+        """Switch an existing session's execution engine in-place while preserving local conversation history."""
+        sid_clean = str(sid or "").strip()
+        eng = str(new_engine or "").strip().lower()[:32]
+        if eng not in self._VALID_ENGINES:
+            return {"schema": HARNESS_SCHEMA, "ok": False, "error_code": "E_INVALID_ENGINE", "message": f"不支持的引擎 '{eng}'"}
+
+        need_oc_snapshot = ""
+        with self._lock:
+            sess = self._sessions.get(sid_clean)
+            if sess is None:
+                return {"schema": HARNESS_SCHEMA, "ok": False, "error_code": "E_SESSION_NOT_FOUND"}
+            prev_eng = str(sess.get("engine") or "local-gateway").strip().lower()
+            if prev_eng == eng:
+                return {"schema": HARNESS_SCHEMA, "ok": True, "action": "session_updated", "changed": False, "session": dict(sess)}
+            if sid_clean in self._active_turns or (sid_clean in self._active_procs and self._active_procs[sid_clean].poll() is None):
+                return {"schema": HARNESS_SCHEMA, "ok": False, "error_code": "E_SESSION_BUSY", "message": "当前会话正在生成中，请先停止后再切换引擎"}
+            old_oc = str(sess.get("opencode_session_id") or "").strip()
+            if prev_eng == "opencode" and old_oc and not (sess.get("turns") or []):
+                need_oc_snapshot = old_oc
+
+        snap_turns = self._snapshot_opencode_turns_if_empty(need_oc_snapshot) if need_oc_snapshot else []
+
+        with self._lock:
+            sess = self._sessions.get(sid_clean)
+            if sess is None:
+                return {"schema": HARNESS_SCHEMA, "ok": False, "error_code": "E_SESSION_NOT_FOUND"}
+            if sid_clean in self._active_turns or (sid_clean in self._active_procs and self._active_procs[sid_clean].poll() is None):
+                return {"schema": HARNESS_SCHEMA, "ok": False, "error_code": "E_SESSION_BUSY", "message": "当前会话正在生成中，请先停止后再切换引擎"}
+            if snap_turns and not (sess.get("turns") or []):
+                sess["turns"] = snap_turns
+            old_oc = str(sess.get("opencode_session_id") or "").strip()
+            if old_oc:
+                self._deleted_oc_sessions.add(old_oc)
+                self._busy_oc_sessions.discard(old_oc)
+                self._fg_streaming_oc.discard(old_oc)
+            for k in (
+                "opencode_session_id", "agy_conversation_id", "codex_thread_id",
+                "dsh_session_id", "openclaw_session_id", "openclaw_agent_id",
+                "last_oc_file", "last_oc_file_sha", "last_oc_model",
+                "last_oc_thinking", "last_oc_perm", "requested_model",
+                "last_cli_file", "last_cli_file_sha",
+                "last_anchored_scope", "last_anchored_perm",
+                "gewu_actor", "gewu_session_id", "gewu_badge",
+            ):
+                sess.pop(k, None)
+            sess["engine"] = eng
+            sess["updated_at"] = _utc_now()
+            out = dict(sess)
+        self._save_persisted_sessions()
+        self.event_hub.publish("session.updated", {
+            "session_id": sid_clean,
+            "engine": str(out.get("engine") or ""),
+            "title": str(out.get("title") or ""),
+            "pinned": bool(out.get("pinned")),
+            "domain": str(out.get("domain") or ""),
+            "scope": str(out.get("scope") or ""),
+        })
+        return {"schema": HARNESS_SCHEMA, "ok": True, "action": "session_updated", "changed": True, "session": out}
 

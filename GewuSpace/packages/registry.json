@@ -17,6 +17,21 @@
       "substrate_version": "3.0.0",
       "version": "v15"
     },
+    "GewuCompile": {
+      "archived_zip": "GewuSpace/packages/archive/GewuCompile-v1.zip",
+      "assets_files_sha16": "01b441ec93b6982e",
+      "assets_sealed_at": "2026-12-31T07:34:22Z",
+      "cli_alias": "semc",
+      "domain_id": "GewuCompile",
+      "env_sync": "no-isolated-venv",
+      "firmware_files_sha16": "a9c55eca8ee7704d",
+      "online_at": "2026-12-31T07:34:22Z",
+      "pack_sha256_16": "01083b12f953a42b",
+      "sealed_release": true,
+      "status": "active",
+      "substrate_version": "3.0.0",
+      "version": "v1"
+    },
     "GewuForge": {
       "archived_zip": "GewuSpace/packages/archive/GewuForge-v60.zip",
       "assets_files_sha16": "dd88b1302708c94d",

@@ -590,8 +590,11 @@ class WebPostRoutesMixin:
                     upd_sid,
                     title=(str(body.get("title") or "") if "title" in body else None),
                     pinned=(bool(body.get("pinned")) if "pinned" in body else None),
+                    engine=(str(body.get("engine") or "") if "engine" in body else None),
                 )
-                self._send_json(200 if res.get("ok") else 404, res)
+                code_err = str(res.get("error_code") or "")
+                http_st = 200 if res.get("ok") else (409 if code_err == "E_SESSION_BUSY" else (400 if code_err == "E_INVALID_ENGINE" else 404))
+                self._send_json(http_st, res)
                 return
             res = self.server.harness.create_session(
                 engine=str(body.get("engine") or "local-gateway"),
@@ -738,6 +741,7 @@ class WebPostRoutesMixin:
             self.end_headers()
 
             sid_req = str(body.get("session_id") or "")
+            engine_req = str(body.get("engine") or "").strip().lower()
             sess_scope_req = "default"
             if sid_req:
                 with self.server.harness._lock:
@@ -748,6 +752,7 @@ class WebPostRoutesMixin:
                 run_rec, sub_q = self.server.task_auto.start_background_turn(
                     sid_req,
                     str(body.get("prompt") or ""),
+                    engine=engine_req,
                     active_file=str(body.get("active_file") or ""),
                     model=str(body.get("model") or ""),
                     thinking=str(body.get("thinking") or ""),
@@ -805,6 +810,7 @@ class WebPostRoutesMixin:
                 sid_req,
                 str(body.get("prompt") or ""),
                 _emit_sse,
+                engine=engine_req,
                 active_file=str(body.get("active_file") or ""),
                 model=str(body.get("model") or ""),
                 thinking=str(body.get("thinking") or ""),
@@ -822,6 +828,7 @@ class WebPostRoutesMixin:
             res = self.server.harness.run_turn(
                 str(body.get("session_id") or ""),
                 str(body.get("prompt") or ""),
+                engine=str(body.get("engine") or "").strip().lower(),
                 active_file=str(body.get("active_file") or ""),
                 model=str(body.get("model") or ""),
                 thinking=str(body.get("thinking") or ""),

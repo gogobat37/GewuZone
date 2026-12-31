@@ -1,0 +1,234 @@
+schema: "gewu.blueprint/v1"
+layout:
+  system_dir: "S10-system"
+  cold_dir: "_inactive"
+  system_subdirs: ["archives", "assets", "decisions", "history/retired", "ir", "logs", "slices", "state", "tmp"]
+  snapshot_ignore_dirs: ["archives", "assets", "tmp"]
+  decision_archive: {subdir: "decisions", prefix: "DEC", doc_type: "decision", title_suffix: "前提假设拍板记录"}
+  id_mode: "compact_hash"
+  scope_mode: "scoped_instance"
+  scope_id_mode: "yymm_time_hash"
+  scope_prefix: "CMP"
+  strict_root_clean: true
+  root_files: ["INDEX.md"]
+  scan_skip_dirs: ["C00-dropzone", "M01-decision", "M02-workbench", "M03-exports", "S10-system"]
+  zones:
+    C00-dropzone:
+      kind: "staging"
+      subdirs: ["evidence", "profiles"]
+      on_ingest: "move"
+      report_in_status: true
+      empty_hint: "投递区 C00-dropzone/ 为空：可投递参考资料至 evidence/，或直接以 pure_gen 模式创建 JOB 编译作业单"
+      nonempty_hint: "C00-dropzone/ 存在待入库文件：请经 fmt-convert 转译并 put --attach origin_file=... 入账至 C02-evidence/"
+    M01-decision: {kind: "unmanaged", on_ingest: "keep"}
+    M02-workbench: {kind: "unmanaged", on_ingest: "move"}
+    M03-exports: {kind: "output"}
+  partitions:
+    compile_job: "C01-specs"
+    style_profile: "C01-specs"
+    source: "C02-evidence"
+    claim: "C03-claims"
+    ir_graph: "C04-ir"
+    figure: "C05-emits"
+    emission: "C05-emits"
+
+objects:
+  compile_job:
+    prefix: "JOB"
+    partition: "compile_job"
+    path_template: "C01-specs/{id}-{slug}.md"
+    cold_path_template: "C01-specs/_inactive/{id}-{slug}.md"
+    defaults: {compile_tier: "O1", evidence_mode: "grounded"}
+    types: {required_facets: "list[str]"}
+    required: ["title", "compile_tier", "evidence_mode", "domain_axiom_header"]
+    optional: ["required_facets", "target_audience", "summary", "tags", "prior_active_status", "offline_note"]
+    enums: {compile_tier: ["O0", "O1", "O2"], evidence_mode: ["grounded", "pure_gen"]}
+    statuses: ["draft", "confirmed", "completed", "frozen", "offline", "retired"]
+
+  style_profile:
+    prefix: "PRF"
+    partition: "style_profile"
+    path_template: "C01-specs/{id}-{slug}.md"
+    cold_path_template: "C01-specs/_inactive/{id}-{slug}.md"
+    defaults: {target_lang: "zh", min_sentence_stdev: 5.5}
+    types: {min_sentence_stdev: "float", extra_blacklist: "list[str]"}
+    required: ["title", "target_lang", "genre"]
+    optional: ["min_sentence_stdev", "extra_blacklist", "syntax_rules", "summary", "tags", "prior_active_status", "offline_note"]
+    enums: {target_lang: ["zh", "en"], genre: ["geek_essay", "arch_rfc", "exec_brief", "tech_blog"]}
+    statuses: ["active", "frozen", "offline", "retired"]
+
+  source:
+    prefix: "SRC"
+    partition: "source"
+    path_template: "C02-evidence/{id}-{slug}.md"
+    cold_path_template: "C02-evidence/_inactive/{id}-{slug}.md"
+    allow_delete: false
+    types: {slice_count: "int", asset_count: "int"}
+    subitem_index: {slot: "slices_dir", index_file: "index.json", items_key: "slices", id_key: "id", sha_key: "sha16", text_key: "text", title_key: "chapter", search_zone: "slices", target_stem_template: "{card_id}-{sub_id}"}
+    attachments:
+      origin_file: {path: "S10-system/archives/{id}-{source_name}", kind: "file", format: "raw", sha_field: "source_sha256", path_field: "original_path", name_field: "source_name", consume_source: true, ingest_attach: true, verify_on_gate: false, hidden_from_export: true}
+      assets_dir: {path: "S10-system/assets/{id}-{slug}", kind: "dir", allowed_exts: [".png", ".jpg", ".jpeg", ".webp", ".svg", ".gif"], sanitize: "media", hidden_from_export: false}
+      slices_dir: {path: "S10-system/slices/{id}", kind: "dir", allowed_exts: [".json", ".md"], sanitize: "utf8", json_index_file: "index.json", hidden_from_export: true}
+    required: ["title", "source_kind"]
+    optional: ["source_sha256", "source_url", "source_name", "original_path", "slice_count", "asset_count", "summary", "tags", "prior_active_status", "offline_note"]
+    enums: {source_kind: ["file", "url", "upstream_research"]}
+    statuses: ["active", "frozen", "superseded", "offline", "retired"]
+
+  claim:
+    prefix: "CLM"
+    partition: "claim"
+    path_template: "C03-claims/{id}-{slug}.md"
+    cold_path_template: "C03-claims/_inactive/{id}-{slug}.md"
+    upstream_types: ["source", "claim", "compile_job"]
+    citation_field: "source_citations"
+    prefer_subitem_links: true
+    required: ["title", "job_id", "epistemic_kind", "facet", "assertion", "evidence_mode"]
+    optional: ["upstream_ids", "source_citations", "exact_quote", "tags", "prior_active_status", "offline_note"]
+    enums:
+      epistemic_kind: ["FACT", "ASSUMPTION", "AXIOM", "PREMISE", "DEDUCTION", "COUNTER"]
+      evidence_mode: ["grounded", "pure_gen"]
+    lifecycle_protection: "offline_before_delete"
+    statuses: ["pending", "verified", "frozen", "superseded", "offline", "retired"]
+
+  ir_graph:
+    prefix: "IR"
+    partition: "ir_graph"
+    path_template: "C04-ir/{id}-{slug}.md"
+    cold_path_template: "C04-ir/_inactive/{id}-{slug}.md"
+    upstream_types: ["claim", "compile_job"]
+    attachments:
+      dag_topology: {path: "S10-system/ir/{id}-dag.json", kind: "file", format: "json", sha_field: "dag_sha256", hidden_from_export: true}
+    required: ["title", "job_id", "core_thesis", "upstream_ids"]
+    optional: ["dag_sha256", "assumption_summary", "gap_notes", "tags", "prior_active_status", "offline_note"]
+    lifecycle_protection: "offline_before_delete"
+    statuses: ["draft", "locked", "frozen", "revising", "offline", "retired"]
+
+  figure:
+    prefix: "FIG"
+    partition: "figure"
+    path_template: "C05-emits/figures/{id}-{slug}.md"
+    cold_path_template: "C05-emits/figures/_inactive/{id}-{slug}.md"
+    upstream_types: ["ir_graph", "claim", "source"]
+    attachments:
+      assets_dir: {path: "S10-system/assets/{id}-{slug}", kind: "dir", allowed_exts: [".svg", ".png", ".webp"], sanitize: "media"}
+    required: ["title", "figure_kind"]
+    optional: ["upstream_ids", "asset_path", "summary", "tags", "prior_active_status", "offline_note"]
+    enums: {figure_kind: ["svg_architecture", "topology_dag", "data_chart"]}
+    statuses: ["active", "frozen", "offline", "retired"]
+
+  emission:
+    prefix: "EMT"
+    role: "package"
+    partition: "emission"
+    path_template: "C05-emits/{id}-{slug}.md"
+    cold_path_template: "C05-emits/_inactive/{id}-{slug}.md"
+    package_policy:
+      member_fields: ["member_ids"]
+      freeze_rules: [{types: ["compile_job", "style_profile", "ir_graph", "claim", "figure"], lock: true}]
+    upstream_types: ["compile_job", "style_profile", "ir_graph", "claim", "figure", "source"]
+    citation_field: "source_citations"
+    prefer_subitem_links: true
+    required: ["title", "job_id", "profile_id", "target_lang", "compile_tier"]
+    optional: ["ir_id", "member_ids", "upstream_ids", "source_citations", "summary", "tags", "prior_active_status", "offline_note"]
+    enums: {target_lang: ["zh", "en"], compile_tier: ["O0", "O1", "O2"]}
+    permanent_retirement: true
+    statuses: ["drafting", "in_review", "approved", "frozen", "offline", "retired"]
+
+review_policy:
+  enable_carried_pass: true
+  max_rounds_before_escalate: 3
+  forbid_self_review: false
+  allow_degraded_self_review: true
+  require_verdict_note: true
+  require_reviewer_ref: false
+
+gates:
+  - id: "G01"
+    name: "前端规格与证据切片就绪（C01 JOB/PRF 与 S10-system/slices 核验）"
+    required_objects: ["compile_job", "style_profile"]
+    question_policy: "D->G04"
+  - id: "G02"
+    name: "中端符号拓扑与切片摘录硬门（DAG 无环、CSP 根因与归一化子串）"
+    depends_on: ["G01"]
+    enforce_upstream_freshness: true
+    question_policy: "D->G04"
+    hooks: ["hooks/dag_grounding_check.py"]
+  - id: "G03"
+    name: "神经符号分片探针与 IR 骨架锁定（物理剥离盲审与熔断转假设）"
+    depends_on: ["G02"]
+    target_types: ["claim", "ir_graph"]
+    enforce_upstream_freshness: true
+    question_policy: "D->G04"
+    hooks: ["hooks/dag_grounding_check.py"]
+    rubric: "rubrics/g3-neural-probe.md"
+  - id: "G04"
+    name: "后端多目标文风发射与反向事实定版（假设清零与双语散文清洗）"
+    depends_on: ["G03"]
+    gate_scope: "package"
+    required_objects: ["emission", "compile_job", "style_profile"]
+    target_types: ["emission", "ir_graph", "claim", "style_profile", "figure"]
+    inherit_pass_from: ["G03"]
+    status_in: {emission: ["in_review", "approved", "frozen"]}
+    enforce_upstream_freshness: true
+    question_policy: "H"
+    human_signoff_required: true
+    freeze_on_signoff: true
+    hooks: ["hooks/prose_style_check.py"]
+    rubric: "rubrics/g4-reverse-fact-diff.md"
+    conditional_checks:
+      - when: 'pkg.compile_tier == "O1"'
+        required_objects: ["claim", "ir_graph"]
+        hooks: ["hooks/dag_grounding_check.py"]
+      - when: 'pkg.compile_tier == "O2"'
+        required_objects: ["claim", "ir_graph"]
+        hooks: ["hooks/dag_grounding_check.py"]
+
+starlark: |-
+  """GewuCompile starlark_lite 进程内纯函数守卫（零 I/O、必然停机、< 5ms）。"""
+  COLD_TUP = ("superseded", "offline", "retired")
+  SLICE_ANCHOR_RE = r"^SRC-(?:[0-9]{4,}|[0-9a-f]{6,12})#S\d{4,}$"
+  EXACT_PCT_RE = r"\d+(?:\.\d+)?%"
+  SLC_SC_RE = r"(?m)^slices_dir=[0-9a-f]{16}$"
+  PLACEHOLDER_RE = r"(?:\bTBD\b|\bTODO\b|待补充|Lorem ipsum)"
+
+  def invariant_compile_job(card):
+      hdr = strip(str(card.domain_axiom_header))
+      check(len(hdr) >= 8 and len(hdr) <= 160, "JOB domain_axiom_header 须控制在 8~160 字以内：" + card.id, blame=[card.id])
+      check(not matches(card.body, PLACEHOLDER_RE), "JOB 正文禁止残留待补充占位符：" + card.id, blame=[card.id])
+
+  def invariant_claim(card):
+      a = strip(str(card.assertion))
+      check(len(a) >= 8 and len(a) <= 220, "CLM 单卡 assertion 须为 8~220 字单一原子判断：" + card.id, blame=[card.id])
+      check(not matches(card.body, PLACEHOLDER_RE), "CLM 正文禁止残留待补充占位符：" + card.id, blame=[card.id])
+      k = card.epistemic_kind
+      m = card.evidence_mode
+      src_refs = list(card.source_citations or ()) + [u for u in list(card.upstream_ids or ()) if starts_with(u, "SRC-")]
+      ups = [u for u in list(card.upstream_card_ids or ()) if starts_with(u, "CLM-")]
+      q = strip(str(card.exact_quote))
+
+      if m == "grounded":
+          check(k not in ("AXIOM", "PREMISE"), "有源挂载模式禁止使用 AXIOM/PREMISE 根节点，请改用 FACT 或 ASSUMPTION：" + card.id, blame=[card.id])
+          if k == "FACT":
+              check(len(src_refs) >= 1 and all([matches(c, SLICE_ANCHOR_RE) for c in src_refs]), "FACT 卡必须绑定 SRC-xxxx#S0001 切片锚点（严禁裸引 SRC 原文）：" + card.id, blame=[card.id])
+              check(len(q) >= 6, "FACT 卡必须提供不少于 6 字的原文摘录子串 exact_quote：" + card.id, blame=[card.id])
+      else:
+          check(k != "FACT", "pure_gen 无源纯生成模式禁止伪造外部 FACT 卡：" + card.id, blame=[card.id])
+          if matches(a, EXACT_PCT_RE):
+              check(k == "ASSUMPTION", "无源模式下包含精确百分比统计数字的论断必须显式标为 ASSUMPTION：" + card.id, blame=[card.id])
+
+      if k in ("DEDUCTION", "COUNTER"):
+          check(len(ups) >= 1, "DEDUCTION 与 COUNTER 卡必须通过 upstream_ids 指向至少 1 张上游 CLM 卡：" + card.id, blame=[card.id])
+
+  def gate_g01(cards):
+      for job in cards.compile_job:
+          if job.evidence_mode == "grounded" and job.compile_tier != "O0":
+              check(len(cards.source) >= 1, "G01 有源编译模式（grounded）至少须入库 1 张 SRC 证据卡", blame=[job.id])
+      for src in cards.source:
+          if src.status not in COLD_TUP:
+              idx = src.attachments.slices_dir
+              check(idx and matches(src.sidecar_shas, SLC_SC_RE) and lower(idx.edition_sha16) == src.body_sha256 and idx.covered_lines == idx.total_lines and idx.slice_count >= 1, "G01 证据卡缺少 S10-system/slices 切片或正文变动未重切：" + src.id, blame=[src.id])
+
+  def gate_g04(cards, pkg):
+      if pkg.compile_tier in ("O1", "O2"):
+          irs = [m for m in list(pkg.all_members or ()) if m.object_type == "ir_graph"]
+          check(len(irs) >= 1, "G04 O1/O2 编译成品包必须在 member_ids 中绑定锁定的 IR 骨架卡：" + pkg.id, blame=[pkg.id])

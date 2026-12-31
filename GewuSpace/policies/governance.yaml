@@ -1,6 +1,6 @@
 schema: "gewu.governance/v1"
 identity_mode: "enforce"
-require_badge: false
+require_badge: true
 acl_mode: "off"
 human_control_level: "delegated"
 domain_human_control_levels: {}

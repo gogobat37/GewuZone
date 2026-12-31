@@ -11,6 +11,14 @@
       "status": "online"
     },
     {
+      "domain_id": "GewuCompile",
+      "cli_alias": "semc",
+      "volume_name": "GewuCompile-data",
+      "logical_uri": "vol://GewuCompile",
+      "scope_mode": "scoped_instance",
+      "status": "online"
+    },
+    {
       "domain_id": "GewuForge",
       "cli_alias": "forge",
       "volume_name": "GewuForge-data",

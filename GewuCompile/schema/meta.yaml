@@ -1,0 +1,131 @@
+# gewu-compiled-from: blueprint.yaml | bp_sha16=4b285f2db64603ab | content_sha16=952188d1c7bab518
+strict_fields: true
+objects:
+  compile_job:
+    prefix: "JOB"
+    partition: "compile_job"
+    path_template: "C01-specs/{id}-{slug}.md"
+    cold_path_template: "C01-specs/_inactive/{id}-{slug}.md"
+    defaults: {compile_tier: "O1", evidence_mode: "grounded"}
+    types: {required_facets: "list[str]"}
+    required: ["title", "compile_tier", "evidence_mode", "domain_axiom_header"]
+    optional: ["required_facets", "target_audience", "summary", "tags", "prior_active_status", "offline_note"]
+    enums: {compile_tier: ["O0", "O1", "O2"], evidence_mode: ["grounded", "pure_gen"]}
+    statuses: ["draft", "confirmed", "completed", "frozen", "offline", "retired"]
+  style_profile:
+    prefix: "PRF"
+    partition: "style_profile"
+    path_template: "C01-specs/{id}-{slug}.md"
+    cold_path_template: "C01-specs/_inactive/{id}-{slug}.md"
+    defaults: {target_lang: "zh", min_sentence_stdev: 5.5}
+    types: {min_sentence_stdev: "float", extra_blacklist: "list[str]"}
+    required: ["title", "target_lang", "genre"]
+    optional: ["min_sentence_stdev", "extra_blacklist", "syntax_rules", "summary", "tags", "prior_active_status", "offline_note"]
+    enums: {target_lang: ["zh", "en"], genre: ["geek_essay", "arch_rfc", "exec_brief", "tech_blog"]}
+    statuses: ["active", "frozen", "offline", "retired"]
+  source:
+    prefix: "SRC"
+    partition: "source"
+    path_template: "C02-evidence/{id}-{slug}.md"
+    cold_path_template: "C02-evidence/_inactive/{id}-{slug}.md"
+    types: {slice_count: "int", asset_count: "int"}
+    subitem_index:
+      slot: "slices_dir"
+      index_file: "index.json"
+      items_key: "slices"
+      id_key: "id"
+      sha_key: "sha16"
+      text_key: "text"
+      title_key: "chapter"
+      search_zone: "slices"
+      target_stem_template: "{card_id}-{sub_id}"
+    attachments:
+      origin_file:
+        path: "S10-system/archives/{id}-{source_name}"
+        kind: "file"
+        format: "raw"
+        sha_field: "source_sha256"
+        path_field: "original_path"
+        name_field: "source_name"
+        consume_source: true
+        ingest_attach: true
+        verify_on_gate: false
+        hidden_from_export: true
+      assets_dir:
+        path: "S10-system/assets/{id}-{slug}"
+        kind: "dir"
+        allowed_exts: [".png", ".jpg", ".jpeg", ".webp", ".svg", ".gif"]
+        sanitize: "media"
+        hidden_from_export: false
+      slices_dir:
+        path: "S10-system/slices/{id}"
+        kind: "dir"
+        allowed_exts: [".json", ".md"]
+        sanitize: "utf8"
+        json_index_file: "index.json"
+        hidden_from_export: true
+    required: ["title", "source_kind"]
+    optional:
+      - "source_sha256"
+      - "source_url"
+      - "source_name"
+      - "original_path"
+      - "slice_count"
+      - "asset_count"
+      - "summary"
+      - "tags"
+      - "prior_active_status"
+      - "offline_note"
+    enums: {source_kind: ["file", "url", "upstream_research"]}
+    statuses: ["active", "frozen", "superseded", "offline", "retired"]
+    allow_delete: false
+  claim:
+    prefix: "CLM"
+    partition: "claim"
+    path_template: "C03-claims/{id}-{slug}.md"
+    cold_path_template: "C03-claims/_inactive/{id}-{slug}.md"
+    upstream_types: ["source", "claim", "compile_job"]
+    citation_field: "source_citations"
+    prefer_subitem_links: true
+    required: ["title", "job_id", "epistemic_kind", "facet", "assertion", "evidence_mode"]
+    optional: ["upstream_ids", "source_citations", "exact_quote", "tags", "prior_active_status", "offline_note"]
+    enums: {epistemic_kind: ["FACT", "ASSUMPTION", "AXIOM", "PREMISE", "DEDUCTION", "COUNTER"], evidence_mode: ["grounded", "pure_gen"]}
+    statuses: ["pending", "verified", "frozen", "superseded", "offline", "retired"]
+    lifecycle_protection: "offline_before_delete"
+  ir_graph:
+    prefix: "IR"
+    partition: "ir_graph"
+    path_template: "C04-ir/{id}-{slug}.md"
+    cold_path_template: "C04-ir/_inactive/{id}-{slug}.md"
+    upstream_types: ["claim", "compile_job"]
+    attachments: {dag_topology: {path: "S10-system/ir/{id}-dag.json", kind: "file", format: "json", sha_field: "dag_sha256", hidden_from_export: true}}
+    required: ["title", "job_id", "core_thesis", "upstream_ids"]
+    optional: ["dag_sha256", "assumption_summary", "gap_notes", "tags", "prior_active_status", "offline_note"]
+    statuses: ["draft", "locked", "frozen", "revising", "offline", "retired"]
+    lifecycle_protection: "offline_before_delete"
+  figure:
+    prefix: "FIG"
+    partition: "figure"
+    path_template: "C05-emits/figures/{id}-{slug}.md"
+    cold_path_template: "C05-emits/figures/_inactive/{id}-{slug}.md"
+    upstream_types: ["ir_graph", "claim", "source"]
+    attachments: {assets_dir: {path: "S10-system/assets/{id}-{slug}", kind: "dir", allowed_exts: [".svg", ".png", ".webp"], sanitize: "media"}}
+    required: ["title", "figure_kind"]
+    optional: ["upstream_ids", "asset_path", "summary", "tags", "prior_active_status", "offline_note"]
+    enums: {figure_kind: ["svg_architecture", "topology_dag", "data_chart"]}
+    statuses: ["active", "frozen", "offline", "retired"]
+  emission:
+    prefix: "EMT"
+    role: "package"
+    partition: "emission"
+    path_template: "C05-emits/{id}-{slug}.md"
+    cold_path_template: "C05-emits/_inactive/{id}-{slug}.md"
+    package_policy: {member_fields: ["member_ids"], freeze_rules: [{types: ["compile_job", "style_profile", "ir_graph", "claim", "figure"], lock: true}]}
+    upstream_types: ["compile_job", "style_profile", "ir_graph", "claim", "figure", "source"]
+    citation_field: "source_citations"
+    prefer_subitem_links: true
+    required: ["title", "job_id", "profile_id", "target_lang", "compile_tier"]
+    optional: ["ir_id", "member_ids", "upstream_ids", "source_citations", "summary", "tags", "prior_active_status", "offline_note"]
+    enums: {target_lang: ["zh", "en"], compile_tier: ["O0", "O1", "O2"]}
+    statuses: ["drafting", "in_review", "approved", "frozen", "offline", "retired"]
+    permanent_retirement: true

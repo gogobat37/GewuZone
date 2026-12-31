@@ -1238,11 +1238,11 @@ function renderChrome() {
       exitBtn.classList.remove("hidden");
       exitBtn.onclick = () => returnToTaskFromDeliverable();
     } else if (state.activeNav === "domains" && state.domSubView === "task") {
-      exitBtn.textContent = "← 返回域全景";
+      exitBtn.textContent = "← 返回舱全景";
       exitBtn.classList.remove("hidden");
       exitBtn.onclick = () => openDomainDetail(state.selectedDomainId);
     } else if (state.activeNav === "domains" && state.domSubView === "create_draft") {
-      exitBtn.textContent = "✕ 取消建域";
+      exitBtn.textContent = "✕ 取消建舱";
       exitBtn.classList.remove("hidden");
       exitBtn.onclick = () => goDomainsHome();
     } else {
@@ -1298,7 +1298,7 @@ function renderChrome() {
       addCrumb("🏛️ 工作舱", null);
     } else if (state.domSubView === "create_draft") {
       addCrumb("🏛️ 工作舱", () => goDomainsHome());
-      addCrumb(state.createDraftStage === 2 ? "📝 新建域 · 门禁示意草稿" : "✨ 新建业务域", null);
+      addCrumb(state.createDraftStage === 2 ? "📝 新建舱 · 门禁示意草稿" : "✨ 新建舱", null);
     } else if (state.domSubView === "detail") {
       const dm = state.domDetail?.domain || state.domOverview.find((x) => x.domain_id === state.selectedDomainId);
       addCrumb("🏛️ 工作舱", () => goDomainsHome());
@@ -1396,7 +1396,7 @@ function getAutoContextDescriptor() {
       isDom: false,
       chips: [
         { label: "📥 查收件箱", action: "chat", prompt: "帮我检查当前协同收件箱里有哪些同事分享过来的域或交付包。" },
-        { label: "✨ 新建域", action: "create_domain" },
+        { label: "✨ 新建舱", action: "create_domain" },
       ],
     };
   }
@@ -1424,11 +1424,11 @@ function getAutoContextDescriptor() {
       };
     }
     return {
-      pin: pr ? `📝 ${pr.domain.title}` : "✨ 新建域",
+      pin: pr ? `📝 ${pr.domain.title}` : "✨ 新建舱",
       isDom: true,
       chips: [
-        { label: "🔀 加并行支干", action: "chat", prompt: "请在当前新建域草稿中增加一条并行支干并汇合到终审门禁，返回 gewu-domain-patch 供我在全画布预览。" },
-        { label: "↩ 加回跳环", action: "chat", prompt: "请给当前新建域草稿的终审关卡增加一条不通过时退回前一步返修的 loopback 规则，返回 gewu-domain-patch。" },
+        { label: "🔀 加并行支干", action: "chat", prompt: "请在当前新建舱草稿中增加一条并行支干并汇合到终审门禁，返回 gewu-domain-patch 供我在全画布预览。" },
+        { label: "↩ 加回跳环", action: "chat", prompt: "请给当前新建舱草稿的终审关卡增加一条不通过时退回前一步返修的 loopback 规则，返回 gewu-domain-patch。" },
       ],
     };
   }
@@ -1492,7 +1492,7 @@ function getAutoContextDescriptor() {
     pin: "🏛️ 工作舱",
     isDom: false,
     chips: [
-      { label: "✨ 新建域", action: "create_domain" },
+      { label: "✨ 新建舱", action: "create_domain" },
       { label: "🔔 待拍板", action: "open_pending" },
       { label: "⏪ Git 快照", action: "git_history", alias: state.domOverview[0]?.cli_alias || "research", domainTitle: state.domOverview[0]?.title || "默认域" },
     ],
@@ -1952,6 +1952,94 @@ async function confirmDeleteTask(deleteVolumeData) {
 }
 
 let _catalogRetryTimer = null;
+
+let _engineSwitchSeq = 0;
+
+async function switchActiveEngine(nextEngine, { silentToast = false } = {}) {
+  const nextEng = String(nextEngine || "").trim().toLowerCase();
+  if (!nextEng) return false;
+  const seq = ++_engineSwitchSeq;
+  if (state._catalogRetryTimer) {
+    clearTimeout(state._catalogRetryTimer);
+    state._catalogRetryTimer = null;
+  }
+
+  state.engine = nextEng;
+  state.selectedModel = "";
+  const sel = $("engine-select");
+  if (sel && [...sel.options].some((o) => o.value === nextEng)) {
+    sel.value = nextEng;
+    syncStitchSelect(sel);
+  }
+  populateComposerPickers();
+  if ($("model-select")) syncStitchSelect($("model-select"));
+  if ($("thinking-select")) syncStitchSelect($("thinking-select"));
+
+  if (!silentToast) {
+    showToast(`已切换副驾引擎为：${ENGINE_SHORT_NAMES[nextEng] || nextEng}`);
+  }
+
+  await saveWebosSettings({ selected_engine: nextEng }, true);
+  if (seq !== _engineSwitchSeq) return false;
+
+  // Ensure catalog models for the newly selected engine are loaded
+  if (isLiveHarnessEngine(nextEng) && !getEngineModels(nextEng).length) {
+    const cat = await apiGet("/api/harness/catalog");
+    if (seq !== _engineSwitchSeq) return false;
+    if (cat && cat.ok) {
+      state.catalog = cat;
+      populateComposerPickers();
+      if ($("model-select")) syncStitchSelect($("model-select"));
+      if ($("thinking-select")) syncStitchSelect($("thinking-select"));
+    }
+  }
+
+  const curSid = state.sessionId;
+  if (curSid) {
+    if (isSessionBusy(curSid)) {
+      showToast(`默认引擎已改为 ${ENGINE_SHORT_NAMES[nextEng] || nextEng}；当前对话生成中，待本轮结束后生效`, 3000);
+    } else {
+      const ur = await apiPost("/api/harness/sessions", { update_session_id: curSid, engine: nextEng });
+      if (seq !== _engineSwitchSeq) return false;
+      if (ur && ur.ok && ur.session) {
+        state.sessionId = ur.session.session_id || curSid;
+        state.sessionDomain = ur.session.domain || state.sessionDomain;
+        state.sessionScope = ur.session.scope || state.sessionScope;
+        (state.allConversations || []).forEach((s) => {
+          if (s && s.session_id === state.sessionId) {
+            s.engine = nextEng;
+            s.model = "";
+          }
+        });
+        (state.taskSessions || []).forEach((s) => {
+          if (s && s.session_id === state.sessionId) {
+            s.engine = nextEng;
+            s.model = "";
+          }
+        });
+        await refreshSessionListBar(state.sessionDomain, state.sessionScope);
+      } else if (ur && ur.error_code === "E_SESSION_NOT_FOUND") {
+        state.sessionId = "";
+        await syncCopilotSessionForTask(
+          state.sessionDomain || state.selectedDomainId || "GewuResearch",
+          state.sessionScope || "default",
+          { forceReloadHistory: true }
+        );
+      } else if (ur && ur.error_code === "E_SESSION_BUSY") {
+        showToast(`默认引擎已改为 ${ENGINE_SHORT_NAMES[nextEng] || nextEng}；当前对话生成中，待本轮结束后生效`, 3000);
+      }
+    }
+  }
+
+  updateLiveConnectionPill();
+  if (state.activeNav === "tasks" || (state.allConversations && state.allConversations.length)) {
+    loadTasksCenter({ silent: true });
+  }
+  if (!$("modal-settings")?.classList.contains("hidden")) {
+    await loadEnginesStage();
+  }
+  return true;
+}
 
 async function saveWebosSettings(patch, silent = false) {
   const r = await apiPost("/api/harness/settings", patch);
@@ -2630,15 +2718,7 @@ function bindEvents() {
     if (a && a.dataset.card) handleWikilinkClick(a.dataset.card, a.dataset.heading || "");
   });
   $("engine-select").onchange = async (e) => {
-    state.engine = e.target.value;
-    state.selectedModel = "";
-    state.sessionId = "";
-    await saveWebosSettings({ selected_engine: state.engine }, true);
-    populateComposerPickers();
-    await syncCopilotSessionForTask(state.sessionDomain || state.selectedDomainId || "GewuResearch", state.sessionScope || "default", { forceReloadHistory: true });
-    if (!$("modal-settings")?.classList.contains("hidden")) {
-      loadEnginesStage();
-    }
+    await switchActiveEngine(e.target.value);
   };
   $("model-select").onchange = async (e) => {
     state.selectedModel = e.target.value;
@@ -2791,7 +2871,7 @@ function closeCompactActionMenu() {
 // ================= Native ES Module Context Bus & On-Demand Lazy Loader =================
 const _lazyPromises = new Map();
 const ctx = {};
-Object.assign(ctx, { $, COND_FIELD_PLAIN, COND_VALUE_PLAIN, CSRF, ENGINE_SHORT_NAMES, LIVE_HARNESS_ENGINES, OBJ_PLAIN_DICT, STATUS_PLAIN_DICT, apiGet, apiPost, applySpaceNameBadge, applyTaskRenameFromResp, applyVisualSettings, applyVolReadingMode, attachCopilotTurnLinks, bindEvents, boot, closeCompactActionMenu, closeDeleteTaskModal, closeUiDialog, confirmDeleteTask, connectSSE, copyTextSafe, cycleVolReadingMode, discardEphemeralIfUntouched, domainIcon, escapeHtml, extractRubricBullets, fmtGateCode, fmtGateFull, fmtGateShortName, getActiveDocEl, getActiveDocShell, getAutoContextDescriptor, getChatDraftStorageKey, getCuratedModels, getEngineDefaultModel, getEngineModels, getEngineSavedModel, getEngineWhitelist, goDomainsHome, hydrateMarkdownEl, hydrateMarkdownView, isGatePassedStatus, isLiveHarnessEngine, isPreviewableImageExt, isPreviewableOfficeExt, isPreviewablePdfExt, isReadableTextExt, isStreamNearBottom, jumpToCopilotTurn, loadDesktopState, loadDomainsOverview, loadVaultTree, markActiveTaskTouched, objPlainInfo, openBatchDeleteChoiceModal, openDeleteTaskModal, openDeliverableView, openDomainDetail, openFullCanvasCreateDomain, openSettingsModal, openTaskSideQuest, parseDomainScopeFromRelPath, parseMarkdownFrontmatter, populateComposerPickers, populateThinkingPicker, quickStartZeroFrictionTask, renderChrome, renderCopilotContext, renderDomainRingHtml, renderDomainsSpace, renderLeftRailFileTree, renderMarkdownSafe, renderRichMarkdown, restoreChatDraft, returnToTaskFromDeliverable, runTermCmd, saveChatDraft, saveWebosSettings, scrollToMarkdownHeading, setSelectVisible, setVolReadingMode, showGitSnapshotsInChat, showToast, splitFrontmatter, state, statusPlainList, switchNav, toggleCenterCollapse, toggleCopilot, translateConditionWhen, translateGateToPlain, translateHomework, translateQuestionPolicy, translateSignoff, uiConfirm, uiPrompt });
+Object.assign(ctx, { $, COND_FIELD_PLAIN, COND_VALUE_PLAIN, CSRF, ENGINE_SHORT_NAMES, LIVE_HARNESS_ENGINES, OBJ_PLAIN_DICT, STATUS_PLAIN_DICT, apiGet, apiPost, applySpaceNameBadge, applyTaskRenameFromResp, applyVisualSettings, applyVolReadingMode, attachCopilotTurnLinks, bindEvents, boot, closeCompactActionMenu, closeDeleteTaskModal, closeUiDialog, confirmDeleteTask, connectSSE, copyTextSafe, cycleVolReadingMode, discardEphemeralIfUntouched, domainIcon, escapeHtml, extractRubricBullets, fmtGateCode, fmtGateFull, fmtGateShortName, getActiveDocEl, getActiveDocShell, getAutoContextDescriptor, getChatDraftStorageKey, getCuratedModels, getEngineDefaultModel, getEngineModels, getEngineSavedModel, getEngineWhitelist, goDomainsHome, hydrateMarkdownEl, hydrateMarkdownView, isGatePassedStatus, isLiveHarnessEngine, isPreviewableImageExt, isPreviewableOfficeExt, isPreviewablePdfExt, isReadableTextExt, isStreamNearBottom, jumpToCopilotTurn, loadDesktopState, loadDomainsOverview, loadVaultTree, markActiveTaskTouched, objPlainInfo, openBatchDeleteChoiceModal, openDeleteTaskModal, openDeliverableView, openDomainDetail, openFullCanvasCreateDomain, openSettingsModal, openTaskSideQuest, parseDomainScopeFromRelPath, parseMarkdownFrontmatter, populateComposerPickers, populateThinkingPicker, quickStartZeroFrictionTask, renderChrome, renderCopilotContext, renderDomainRingHtml, renderDomainsSpace, renderLeftRailFileTree, renderMarkdownSafe, renderRichMarkdown, restoreChatDraft, returnToTaskFromDeliverable, runTermCmd, saveChatDraft, saveWebosSettings, scrollToMarkdownHeading, setSelectVisible, setVolReadingMode, showGitSnapshotsInChat, showToast, splitFrontmatter, state, statusPlainList, switchActiveEngine, switchNav, toggleCenterCollapse, toggleCopilot, translateConditionWhen, translateGateToPlain, translateHomework, translateQuestionPolicy, translateSignoff, uiConfirm, uiPrompt });
 
 async function ensureLazyModule(modId) {
   if (!_lazyPromises.has(modId)) {

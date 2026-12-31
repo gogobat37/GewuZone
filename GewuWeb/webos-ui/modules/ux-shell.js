@@ -510,7 +510,7 @@ function renderCmdPalette(query = "") {
 
   const isDark = document.documentElement.classList.contains("dark");
   const actions = [
-    { ico: "✨", title: "新建业务域", sub: "全画布草稿", run: () => openFullCanvasCreateDomain() },
+    { ico: "✨", title: "新建舱", sub: "工作舱 · 全画布草稿", run: () => openFullCanvasCreateDomain() },
     { ico: isDark ? "☀️" : "🌙", title: isDark ? "切换为浅色主题" : "切换为深色主题", sub: "外观", run: () => toggleTheme() },
     { ico: "🔔", title: "打开待我拍板中心", sub: "审批与裁决", run: () => openPendingModal() },
     { ico: "⚙️", title: "打开设置与引擎", sub: "⌘,", run: () => openSettingsModal() },
@@ -715,7 +715,7 @@ function renderDomainsOverview(container) {
         <input id="ov-search" class="search-pill-input" type="text" placeholder="搜索工作舱、任务或标签…" value="${escapeHtml(state.domSearch)}" />
       </div>
       <button id="ov-btn-import" class="btn btn-sm">⬆️ 导入</button>
-      <button id="ov-btn-create" class="btn btn-primary">＋ 新建域</button>
+      <button id="ov-btn-create" class="btn btn-primary">＋ 新建舱</button>
     </div>
   `;
   inner.appendChild(hdr);
@@ -824,7 +824,7 @@ function renderDomainsOverview(container) {
       };
     } else {
       listWrap.className = "dom-cards-stack";
-      listWrap.innerHTML = `<div class="card" style="text-align:center;padding:36px 24px"><div class="card-meta" style="margin:0">没有匹配的工作舱。点击右上角「＋ 新建域」即可用大白话创建专属工作流。</div></div>`;
+      listWrap.innerHTML = `<div class="card" style="text-align:center;padding:36px 24px"><div class="card-meta" style="margin:0">没有匹配的工作舱。点击右上角「＋ 新建舱」即可用大白话创建专属工作舱。</div></div>`;
     }
   } else {
     filtered.forEach((d) => {

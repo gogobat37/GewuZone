@@ -1400,8 +1400,19 @@ class HarnessBridge(_CLI_MOD.HarnessCliDriversMixin, _OC_MOD.HarnessOpencodeMixi
         self._save_persisted_sessions()
         return {"schema": HARNESS_SCHEMA, "ok": True, "action": "session_selected", "session": out}
 
-    def update_session(self, sid: str, *, title: Optional[str] = None, pinned: Optional[bool] = None) -> Dict[str, Any]:
+    def update_session(
+        self,
+        sid: str,
+        *,
+        title: Optional[str] = None,
+        pinned: Optional[bool] = None,
+        engine: Optional[str] = None,
+    ) -> Dict[str, Any]:
         sid_clean = str(sid or "").strip()
+        if engine is not None:
+            eng_res = self._switch_session_engine(sid_clean, engine)
+            if not eng_res.get("ok") or (title is None and pinned is None):
+                return eng_res
         with self._lock:
             sess = self._sessions.get(sid_clean)
             if sess is None:
@@ -1415,11 +1426,9 @@ class HarnessBridge(_CLI_MOD.HarnessCliDriversMixin, _OC_MOD.HarnessOpencodeMixi
             out = dict(sess)
         self._save_persisted_sessions()
         self.event_hub.publish("session.updated", {
-            "session_id": sid_clean,
-            "title": str(out.get("title") or ""),
-            "pinned": bool(out.get("pinned")),
-            "domain": str(out.get("domain") or ""),
-            "scope": str(out.get("scope") or ""),
+            "session_id": sid_clean, "engine": str(out.get("engine") or ""),
+            "title": str(out.get("title") or ""), "pinned": bool(out.get("pinned")),
+            "domain": str(out.get("domain") or ""), "scope": str(out.get("scope") or ""),
         })
         return {"schema": HARNESS_SCHEMA, "ok": True, "action": "session_updated", "session": out}
 
@@ -1804,6 +1813,7 @@ class HarnessBridge(_CLI_MOD.HarnessCliDriversMixin, _OC_MOD.HarnessOpencodeMixi
         prompt: str,
         emit_chunk: Callable[[Dict[str, Any]], None],
         *,
+        engine: str = "",
         active_file: str = "",
         model: str = "",
         thinking: str = "",
@@ -1823,6 +1833,18 @@ class HarnessBridge(_CLI_MOD.HarnessCliDriversMixin, _OC_MOD.HarnessOpencodeMixi
         if not text:
             emit_chunk({"type": "error", "error_code": "E_EMPTY_PROMPT", "message": "消息不能为空"})
             return
+
+        req_eng = str(engine or "").strip().lower()
+        if req_eng and req_eng in self._VALID_ENGINES and req_eng != str(sess.get("engine") or "").strip().lower():
+            sw = self._switch_session_engine(sid, req_eng)
+            if not sw.get("ok"):
+                emit_chunk({"type": "error", "error_code": str(sw.get("error_code") or "E_SWITCH_ENGINE"), "message": str(sw.get("message") or "切换会话引擎失败")})
+                return
+            with self._lock:
+                sess = self._sessions.get(sid)
+            if sess is None:
+                emit_chunk({"type": "error", "error_code": "E_SESSION_NOT_FOUND", "message": f"未知会话 '{sid}'"})
+                return
 
         engine = sess["engine"]
         is_builtin_slash = (
@@ -1915,6 +1937,7 @@ class HarnessBridge(_CLI_MOD.HarnessCliDriversMixin, _OC_MOD.HarnessOpencodeMixi
         sid: str,
         prompt: str,
         *,
+        engine: str = "",
         active_file: str = "",
         model: str = "",
         thinking: str = "",
@@ -1932,6 +1955,16 @@ class HarnessBridge(_CLI_MOD.HarnessCliDriversMixin, _OC_MOD.HarnessOpencodeMixi
         text = str(prompt or "").strip()
         if not text:
             return {"schema": HARNESS_SCHEMA, "ok": False, "error_code": "E_EMPTY_PROMPT", "message": "消息不能为空"}
+
+        req_eng = str(engine or "").strip().lower()
+        if req_eng and req_eng in self._VALID_ENGINES and req_eng != str(sess.get("engine") or "").strip().lower():
+            sw = self._switch_session_engine(sid, req_eng)
+            if not sw.get("ok"):
+                return sw
+            with self._lock:
+                sess = self._sessions.get(sid)
+            if sess is None:
+                return {"schema": HARNESS_SCHEMA, "ok": False, "error_code": "E_SESSION_NOT_FOUND", "message": f"未知会话 '{sid}'"}
 
         # Built-in Claudian-style slash commands (/compact, /clear, /plan)
         if text.lower() == "/compact":

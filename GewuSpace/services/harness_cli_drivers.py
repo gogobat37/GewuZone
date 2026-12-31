@@ -1977,6 +1977,9 @@ class HarnessCliDriversMixin:
             sys_p = str(saved.get("system_prompt") or "").strip()
             if sys_p:
                 ctx_blocks.append(f"<user_instructions>\n{sys_p}\n</user_instructions>")
+            prior_blk = self._build_prior_turns_context(sess) if hasattr(self, "_build_prior_turns_context") else ""
+            if prior_blk:
+                ctx_blocks.append(prior_blk)
         anchor_blk = self._build_fast_anchor_context(sess, eff_perm=permission_mode, mode="ring1_local", is_first=is_first)
         if anchor_blk:
             ctx_blocks.append(anchor_blk)
@@ -2104,14 +2107,75 @@ class HarnessCliDriversMixin:
             cmd = [bin_p, "--output-format", "stream-json", "--mode", mode_flag]
             if ext_data_dir:
                 cmd.extend(["--add-dir", ext_data_dir])
-            if eff_model and _SAFE_MODEL_RE.fullmatch(eff_model):
-                cmd.extend(["--model", eff_model])
-            if eff_think and eff_think != "default" and eff_think in ("none", "low", "medium", "high", "xhigh", "max"):
-                cmd.extend(["--effort", eff_think])
+            agy_model = eff_model
+            agy_effort = eff_think if (eff_think and eff_think != "default" and eff_think in ("none", "low", "medium", "high", "xhigh", "max")) else ""
+            if agy_model and re.search(r"-(none|low|medium|high|xhigh|max)$", agy_model):
+                if agy_effort:
+                    cand_slug = re.sub(r"-(none|low|medium|high|xhigh|max)$", f"-{agy_effort}", agy_model)
+                    known_ids = {str(m.get("raw_id") or "") for m in models_list}
+                    if cand_slug in known_ids:
+                        agy_model = cand_slug
+                agy_effort = ""
+            if agy_model and _SAFE_MODEL_RE.fullmatch(agy_model):
+                cmd.extend(["--model", agy_model])
+            if agy_effort:
+                cmd.extend(["--effort", agy_effort])
             if sess.get("agy_conversation_id"):
                 cmd.extend(["--conversation", str(sess["agy_conversation_id"])])
             if eff_perm == "auto":
                 cmd.append("--dangerously-skip-permissions")
+            else:
+                if eff_perm == "plan":
+                    agy_allow = [
+                        r"command(regex:(?:\./|\.\\)?gewu(?:\.command|\.cmd)? (?:whoami|space (?:doctor|status|whoami)|[a-z0-9_-]+ (?:status|describe|search|query)(?: .*)?))",
+                        "command(git status)",
+                        "command(git diff)",
+                        "command(git log)",
+                    ]
+                else:
+                    agy_allow = [
+                        "command(./gewu.command)",
+                        "command(./gewu)",
+                        "command(gewu)",
+                        "command(bash ./gewu.command)",
+                        "command(sh ./gewu.command)",
+                        r"command(regex:(?:\./|\.\\)?gewu(?:\.command|\.cmd)?(?: .*)?)",
+                        "command(python3)",
+                        "command(python)",
+                        r"command(regex:python3?(?: .*)?)",
+                        "command(git)",
+                        "command(node)",
+                        "command(npm)",
+                        "command(npx)",
+                        "command(cd)",
+                        "command(cat)",
+                        "command(head)",
+                        "command(tail)",
+                        "command(wc)",
+                        "command(echo)",
+                        "command(mkdir)",
+                        "command(cp)",
+                        "command(rg)",
+                        "command(sed)",
+                        "command(awk)",
+                        "command(sort)",
+                        "command(uniq)",
+                        "command(curl)",
+                    ]
+                agy_settings = {
+                    "artifactReviewPolicy": "always-proceed",
+                    "permissions": {"allow": agy_allow},
+                }
+                self.runtime_root.mkdir(parents=True, exist_ok=True)
+                fd_agy, tname_agy = tempfile.mkstemp(prefix=".agy-settings-", suffix=".json", dir=str(self.runtime_root))
+                with os.fdopen(fd_agy, "w", encoding="utf-8", newline="\n") as afp:
+                    afp.write(json.dumps(agy_settings, ensure_ascii=False) + "\n")
+                try:
+                    os.chmod(tname_agy, 0o600)
+                except OSError:
+                    pass
+                tmp_patch_path = Path(tname_agy)
+                cmd.extend(["--settings", str(tmp_patch_path)])
             safe_agy_txt = (" " + eff_text) if eff_text.startswith("-") else eff_text
             cmd.extend(["-p", safe_agy_txt])
         elif engine == "codex":

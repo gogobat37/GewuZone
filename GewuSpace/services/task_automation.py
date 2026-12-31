@@ -857,6 +857,7 @@ class TaskAutomationManager:
         *,
         domain: str = "",
         scope: str = "",
+        engine: str = "",
         active_file: str = "",
         model: str = "",
         thinking: str = "",
@@ -966,18 +967,22 @@ class TaskAutomationManager:
                         done_chunk = dict(chunk)
                     _broadcast(chunk)
 
-                self.harness.stream_turn(
-                    sid,
-                    prompt,
-                    _emit_wrap,
-                    active_file=active_file,
-                    model=model,
-                    thinking=thinking,
-                    permission_mode=permission_mode,
-                    link_active_file=link_active_file,
-                    selection_text=selection_text,
-                    domain_context=domain_context,
-                )
+                turn_kw: Dict[str, Any] = {
+                    "active_file": active_file,
+                    "model": model,
+                    "thinking": thinking,
+                    "permission_mode": permission_mode,
+                    "link_active_file": link_active_file,
+                    "selection_text": selection_text,
+                    "domain_context": domain_context,
+                }
+                if engine:
+                    turn_kw["engine"] = engine
+                try:
+                    self.harness.stream_turn(sid, prompt, _emit_wrap, **turn_kw)
+                except TypeError:
+                    turn_kw.pop("engine", None)
+                    self.harness.stream_turn(sid, prompt, _emit_wrap, **turn_kw)
             except Exception as exc:  # noqa: BLE001
                 err_c = {"type": "error", "error_code": "E_TURN_WORKER", "message": str(exc)[:300]}
                 done_chunk = {"ok": False, "error": str(exc)[:300]}

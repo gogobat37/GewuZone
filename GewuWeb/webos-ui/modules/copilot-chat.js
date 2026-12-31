@@ -115,13 +115,13 @@ function buildHumanDiffRows(patch) {
   const oldOrder = oldGates.map((g) => g.id);
 
   if (act === "create_domain") {
-    rows.push({ kind: "add", text: `🟢 业务域方案「${patch.title || patch.domain_id}」（${patch.domain_id || "Draft"}）` });
+    rows.push({ kind: "add", text: `🟢 工作舱方案「${patch.title || patch.domain_id}」（${patch.domain_id || "Draft"}）` });
     (patch.gates || []).forEach((g, idx) => {
       const sg = translateSignoff(g).short;
       const lbs = (g.loopbacks || []).length ? ` · ↩ 含回跳环` : "";
       rows.push({ kind: "add", text: `🟢 第 ${idx + 1} 关「${g.name || g.id}」· ${sg}${lbs}` });
     });
-    return { title: state.domSubView === "create_draft" ? "草稿门禁方案预览" : "新建工作流提案", rows };
+    return { title: state.domSubView === "create_draft" ? "新建舱草稿门禁方案预览" : "新建工作舱提案", rows };
   }
   if (act === "clone_and_update") {
     rows.push({ kind: "info", text: `🧬 保持原版「${patch.source_domain}」不动，派生专属副本「${patch.title || patch.new_domain_id}」：` });
@@ -155,7 +155,7 @@ function buildHumanDiffRows(patch) {
       rows.push({ kind: "mod", text: `🟡 更新 ${lbl} 规则配置` });
     }
   });
-  if (!rows.length) rows.push({ kind: "info", text: `更新域「${patch.domain_id || patch.new_domain_id || ""}」流程规则` });
+  if (!rows.length) rows.push({ kind: "info", text: `更新工作舱「${patch.domain_id || patch.new_domain_id || ""}」流程规则` });
   return { title: "流程改动白话确认", rows };
 }
 
@@ -194,7 +194,7 @@ function attachDomainPatchCards(containerEl, mdText) {
         const merged = {
           domain_id: patch.domain_id || base.domain?.domain_id || state.createDraftSpec.domain_id || "GewuCustomFlow",
           cli_alias: patch.cli_alias || base.domain?.cli_alias || state.createDraftSpec.cli_alias || "customflow",
-          title: patch.title || base.domain?.title || state.createDraftSpec.title || "新建业务域",
+          title: patch.title || base.domain?.title || state.createDraftSpec.title || "新建工作舱",
           story_summary: patch.story_summary || base.domain?.story_summary || "",
           template: patch.template || base.domain?.template || state.createDraftSpec.template || "parallel_branches",
           objects: patch.objects || base.objects,
@@ -219,7 +219,7 @@ function attachDomainPatchCards(containerEl, mdText) {
     }
 
     const bApply = document.createElement("button");
-    const origApplyLabel = state.domSubView === "create_draft" ? "✅ 直接确认落盘建域" : "✅ 确认应用";
+    const origApplyLabel = state.domSubView === "create_draft" ? "✅ 直接确认落盘建舱" : "✅ 确认应用";
     bApply.className = state.domSubView === "create_draft" ? "btn btn-sm" : "btn btn-sm btn-primary";
     bApply.textContent = origApplyLabel;
     bApply.onclick = async () => {
@@ -1463,6 +1463,7 @@ async function sendChatTurn(queuedPrompt = "") {
       headers: hdrs,
       body: JSON.stringify({
         session_id: sid,
+        engine: state.engine,
         prompt: effPrompt,
         active_file: (state.domSubView === "task" || state.domSubView === "deliverable" || state.activeNav === "deliverables") ? state.activeFile : "",
         model: state.selectedModel,

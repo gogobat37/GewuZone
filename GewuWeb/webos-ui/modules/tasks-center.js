@@ -673,11 +673,13 @@ async function _openConversationInCopilot(s) {
     state.activeTaskScope = s.scope;
   }
   const sEng = String(s.engine || "").trim().toLowerCase();
-  if (sEng && sEng !== state.engine) {
+  const hasPreferredEngine = Boolean(String(state.settings?.selected_engine || "").trim());
+  const sEngOnline = (state.enginesList || []).some((e) => e && e.id === sEng && e.online);
+  if (sEng && (!state.engine || (state.engine === "local-gateway" && !hasPreferredEngine && sEngOnline))) {
     state.engine = sEng;
     if ($("engine-select")) $("engine-select").value = sEng;
   }
-  if (s.model) {
+  if (s.model && sEng === state.engine) {
     state.selectedModel = String(s.model).trim();
   } else {
     state.selectedModel = "";
@@ -689,7 +691,7 @@ async function _openConversationInCopilot(s) {
   }
   if (!state.copilotOpen && typeof toggleCopilot === "function") toggleCopilot(true);
   await syncCopilotSessionForTask(s.domain || "GewuResearch", s.scope || "default", { selectSid: s.session_id, forceReloadHistory: true });
-  renderConversationsCenter();
+  renderTasksCenter();
 }
 
 function _buildConversationCard(s, { selected = false, checked = false, onToggleCheck = null, onSelect = null } = {}) {

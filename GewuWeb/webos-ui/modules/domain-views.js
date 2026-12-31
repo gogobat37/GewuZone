@@ -1008,8 +1008,8 @@ function renderFullCanvasCreateDomain(container) {
 
     const head = document.createElement("div");
     head.innerHTML = `
-      <h1 class="stage-h1">✨ 新建业务域 · 第 1 步：口述流程与起步骨架</h1>
-      <div class="stage-sub">先在宽敞的主画布中生成「门禁主干 / 分叉 / 回跳示意草图」，配合右侧副驾自由对话微调；你确认满意后，再真正落盘生成 <code>DOMAIN.md</code> 与 <code>schema/*.yaml</code>。</div>
+      <h1 class="stage-h1">✨ 新建舱 · 第 1 步：口述流程与起步骨架</h1>
+      <div class="stage-sub">先在宽敞的主画布中生成「门禁主干 / 分叉 / 回跳示意草图」，配合右侧副驾自由对话微调；你确认满意后，再真正落盘生成工作舱 <code>DOMAIN.md</code> 与 <code>schema/*.yaml</code>。</div>
     `;
     inner.appendChild(head);
 
@@ -1019,7 +1019,7 @@ function renderFullCanvasCreateDomain(container) {
     card.innerHTML = `
       <div class="form-field" style="margin-bottom:16px">
         <span style="font-weight:650;color:var(--text)">1. 用几句话描述你的工作流（可选，也可以直接挑一个起步骨架再和右侧副驾聊着改）</span>
-        <textarea id="draft-prompt" rows="3" placeholder="例如：我想建一个合同法务审查域：先把合同原文归档 → 并行做技术风控和商务合规两路评估 → 汇总生成意见书由我亲手盖章，汇总存疑允许退回两路重审。">${escapeHtml(sp.prompt)}</textarea>
+        <textarea id="draft-prompt" rows="3" placeholder="例如：我想建一个合同法务审查舱：先把合同原文归档 → 并行做技术风控和商务合规两路评估 → 汇总生成意见书由我亲手盖章，汇总存疑允许退回两路重审。">${escapeHtml(sp.prompt)}</textarea>
       </div>
       <div style="font-weight:650;color:var(--text);font-size:14px;margin-bottom:10px">2. 选择起步门禁骨架（生成预览后可随时让右侧副驾任意加减门禁、分叉与回跳环）</div>
       <div id="draft-tpl-grid" class="tpl-card-grid"></div>
@@ -1048,7 +1048,7 @@ function renderFullCanvasCreateDomain(container) {
 
     const syncFields = () => {
       sp.prompt = card.querySelector("#draft-prompt").value.trim();
-      sp.title = card.querySelector("#draft-title").value.trim() || "我的新业务域";
+      sp.title = card.querySelector("#draft-title").value.trim() || "我的新工作舱";
       sp.domain_id = card.querySelector("#draft-id").value.trim() || "GewuCustomFlow";
       sp.cli_alias = card.querySelector("#draft-alias").value.trim().toLowerCase() || "customflow";
       sp.story_summary = sp.prompt;
@@ -1091,8 +1091,8 @@ function renderFullCanvasCreateDomain(container) {
       }
       toggleCopilot(true);
       $("chat-input").value = sp.prompt
-        ? `请根据我的想法帮我设计这个新业务域「${sp.title}」（${sp.domain_id} / ${sp.cli_alias}）的完整门禁主干、并行或条件支干以及回跳环（loopbacks），输出 gewu-domain-patch 供我在全画布预览：\n${sp.prompt}`
-        : `我想新建一个业务域「${sp.title}」，请帮我设计清晰的门禁主干、分叉和回跳闭环，输出 gewu-domain-patch 供我在全画布预览。`;
+        ? `请根据我的想法帮我设计这个新工作舱「${sp.title}」（${sp.domain_id} / ${sp.cli_alias}）的完整门禁主干、并行或条件支干以及回跳环（loopbacks），输出 gewu-domain-patch 供我在全画布预览：\n${sp.prompt}`
+        : `我想新建一个工作舱「${sp.title}」，请帮我设计清晰的门禁主干、分叉和回跳闭环，输出 gewu-domain-patch 供我在全画布预览。`;
       sendChatTurn();
     };
 
@@ -1111,12 +1111,12 @@ function renderFullCanvasCreateDomain(container) {
   banner.className = "draft-banner";
   banner.innerHTML = `
     <div>
-      <div class="draft-banner-title">📝 草稿预览 · 尚未写入 DOMAIN.md 与 schema/*.yaml</div>
-      <div class="draft-banner-sub">点击下方任意门禁节点即可在右侧副驾对话微调主干、支干、回跳环或盲审标准；满意后点右侧按钮正式建域。</div>
+      <div class="draft-banner-title">📝 新建舱草稿预览 · 尚未写入 DOMAIN.md 与 schema/*.yaml</div>
+      <div class="draft-banner-sub">点击下方任意门禁节点即可在右侧副驾对话微调主干、支干、回跳环或盲审标准；满意后点右侧按钮正式建舱。</div>
     </div>
     <div class="btn-group">
       <button id="btn-draft-back" class="btn btn-sm">← 修改名称与骨架</button>
-      <button id="btn-draft-materialize" class="btn btn-primary">✅ 确认流程，生成 DOMAIN.md 与 schema</button>
+      <button id="btn-draft-materialize" class="btn btn-primary">✅ 确认建舱，生成 DOMAIN.md 与 schema</button>
     </div>
   `;
   banner.querySelector("#btn-draft-back").onclick = () => {
@@ -1147,7 +1147,7 @@ function renderFullCanvasCreateDomain(container) {
       await openDomainDetail(r.domain_id);
     } else {
       b.disabled = false;
-      b.textContent = "✅ 确认流程，生成 DOMAIN.md 与 schema";
+      b.textContent = "✅ 确认建舱，生成 DOMAIN.md 与 schema";
       showToast(`落盘失败：${r.message || r.error_code}`, 5000);
     }
   };
@@ -2763,9 +2763,9 @@ function captureStudioSelection() {
 // ================= Import Domain Form Helper =================
 
 function buildImportDomainForm(box, onClose) {
-  box.innerHTML = `<div class="card-title"><span>📥 导入别人分享的工作流 (.zip)</span><span class="badge badge-sealed">自动零内核安检</span></div>
+  box.innerHTML = `<div class="card-title"><span>📥 导入别人分享的工作舱 (.zip)</span><span class="badge badge-sealed">自动零内核安检</span></div>
     <div class="form-grid">
-      <label class="form-field">选择 .zip 工作流包<input id="imp-dom-file" type="file" accept=".zip" /></label>
+      <label class="form-field">选择 .zip 工作舱包<input id="imp-dom-file" type="file" accept=".zip" /></label>
       <label class="form-field">可选：改新中文名<input id="imp-dom-title" type="text" placeholder="留空沿用原名" /></label>
       <label class="form-field">可选：改新英文标识<input id="imp-dom-id" type="text" placeholder="重名时填写" /></label>
       <label class="form-field">可选：改新命令名<input id="imp-dom-alias" type="text" placeholder="重名时填写" /></label>
@@ -2789,7 +2789,7 @@ function buildImportDomainForm(box, onClose) {
       override_title: box.querySelector("#imp-dom-title").value.trim(),
     });
     if (r.ok) {
-      showToast(`已安全导入工作流「${r.title || r.domain_id}」！`, 4000);
+      showToast(`已安全导入工作舱「${r.title || r.domain_id}」！`, 4000);
       onClose();
       await loadDesktopState();
       await loadDomainsOverview(r.domain_id);

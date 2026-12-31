@@ -1,0 +1,43 @@
+# gewu-compiled-from: blueprint.yaml | bp_sha16=4b285f2db64603ab | content_sha16=096aabb904902f99
+enable_carried_pass: true
+max_rounds_before_escalate: 3
+forbid_self_review: false
+allow_degraded_self_review: true
+require_verdict_note: true
+require_reviewer_ref: false
+gates:
+  - id: "G01"
+    name: "前端规格与证据切片就绪（C01 JOB/PRF 与 S10-system/slices 核验）"
+    required_objects: ["compile_job", "style_profile"]
+    question_policy: "D->G04"
+  - id: "G02"
+    name: "中端符号拓扑与切片摘录硬门（DAG 无环、CSP 根因与归一化子串）"
+    depends_on: ["G01"]
+    enforce_upstream_freshness: true
+    question_policy: "D->G04"
+    hooks: ["hooks/dag_grounding_check.py"]
+  - id: "G03"
+    name: "神经符号分片探针与 IR 骨架锁定（物理剥离盲审与熔断转假设）"
+    depends_on: ["G02"]
+    target_types: ["claim", "ir_graph"]
+    enforce_upstream_freshness: true
+    question_policy: "D->G04"
+    hooks: ["hooks/dag_grounding_check.py"]
+    rubric: "rubrics/g3-neural-probe.md"
+  - id: "G04"
+    name: "后端多目标文风发射与反向事实定版（假设清零与双语散文清洗）"
+    depends_on: ["G03"]
+    gate_scope: "package"
+    required_objects: ["emission", "compile_job", "style_profile"]
+    target_types: ["emission", "ir_graph", "claim", "style_profile", "figure"]
+    inherit_pass_from: ["G03"]
+    status_in: {emission: ["in_review", "approved", "frozen"]}
+    enforce_upstream_freshness: true
+    question_policy: "H"
+    human_signoff_required: true
+    freeze_on_signoff: true
+    hooks: ["hooks/prose_style_check.py"]
+    rubric: "rubrics/g4-reverse-fact-diff.md"
+    conditional_checks:
+      - {when: "pkg.compile_tier == \"O1\"", required_objects: ["claim", "ir_graph"], hooks: ["hooks/dag_grounding_check.py"]}
+      - {when: "pkg.compile_tier == \"O2\"", required_objects: ["claim", "ir_graph"], hooks: ["hooks/dag_grounding_check.py"]}

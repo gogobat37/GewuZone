@@ -1,0 +1,32 @@
+# gewu-compiled-from: blueprint.yaml | bp_sha16=4b285f2db64603ab | content_sha16=18f5c8f5f0c1c638
+system_dir: "S10-system"
+cold_dir: "_inactive"
+system_subdirs: ["archives", "assets", "decisions", "history/retired", "ir", "logs", "slices", "state", "tmp"]
+snapshot_ignore_dirs: ["archives", "assets", "tmp"]
+decision_archive: {subdir: "decisions", prefix: "DEC", doc_type: "decision", title_suffix: "前提假设拍板记录"}
+id_mode: "compact_hash"
+scope_mode: "scoped_instance"
+scope_id_mode: "yymm_time_hash"
+scope_prefix: "CMP"
+strict_root_clean: true
+root_files: ["INDEX.md"]
+scan_skip_dirs: ["C00-dropzone", "M01-decision", "M02-workbench", "M03-exports", "S10-system"]
+zones:
+  C00-dropzone:
+    kind: "staging"
+    subdirs: ["evidence", "profiles"]
+    on_ingest: "move"
+    report_in_status: true
+    empty_hint: "投递区 C00-dropzone/ 为空：可投递参考资料至 evidence/，或直接以 pure_gen 模式创建 JOB 编译作业单"
+    nonempty_hint: "C00-dropzone/ 存在待入库文件：请经 fmt-convert 转译并 put --attach origin_file=... 入账至 C02-evidence/"
+  M01-decision: {kind: "unmanaged", on_ingest: "keep"}
+  M02-workbench: {kind: "unmanaged", on_ingest: "move"}
+  M03-exports: {kind: "output"}
+partitions:
+  compile_job: "C01-specs"
+  style_profile: "C01-specs"
+  source: "C02-evidence"
+  claim: "C03-claims"
+  ir_graph: "C04-ir"
+  figure: "C05-emits"
+  emission: "C05-emits"

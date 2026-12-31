@@ -18,6 +18,7 @@ export function mount(ctx) {
   const renderPeerSelfChips = (...a) => ctx.renderPeerSelfChips(...a);
   const saveWebosSettings = (...a) => ctx.saveWebosSettings(...a);
   const showToast = (...a) => ctx.showToast(...a);
+  const switchActiveEngine = (...a) => ctx.switchActiveEngine(...a);
   const syncCopilotSessionForTask = (...a) => ctx.syncCopilotSessionForTask(...a);
 
 async function loadEnginesStage({ isRetry = false } = {}) {
@@ -275,15 +276,7 @@ async function loadEnginesStage({ isRetry = false } = {}) {
     useBtn.textContent = isCurrent ? "✓ 当前使用" : "设为当前引擎";
     useBtn.disabled = isCurrent || (!e.online && e.id !== "local-gateway" && e.id !== "external");
     useBtn.onclick = async () => {
-      state.engine = e.id;
-      state.selectedModel = "";
-      state.sessionId = "";
-      if (sel) sel.value = e.id;
-      populateComposerPickers();
-      showToast(`已切换副驾引擎为：${ENGINE_SHORT_NAMES[e.id] || e.id}`);
-      await saveWebosSettings({ selected_engine: e.id }, true);
-      loadEnginesStage();
-      syncCopilotSessionForTask(state.sessionDomain || state.selectedDomainId || "GewuResearch", state.sessionScope || "default", { forceReloadHistory: true });
+      await switchActiveEngine(e.id);
     };
     headRow.querySelector(".row-gap").appendChild(useBtn);
     c.appendChild(headRow);
