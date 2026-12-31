@@ -21,7 +21,7 @@ description: GewuResearch G01-G02 投递区（G01-dropzone）泛化无损净化�
 
 ## 2. `M02-workbench` 课题草稿一键收编
 
-当前任务的 `M02-workbench/` 免检；收编时剥离无效双链后原子迁入 `G07-artifacts/`（加 `--keep-draft` 可保留原稿）：
+当前任务的 `M02-workbench/` 免检；收编时剥离无效双链后原子迁入 `G06-artifacts/`（加 `--keep-draft` 可保留原稿）：
 
 ```bash
 ./gewu.command research put --scope <任务目录> --type artifact --set report_framework=adopted_note --ingest-from "M02-workbench/草稿.md"

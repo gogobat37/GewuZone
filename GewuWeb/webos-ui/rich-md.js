@@ -1008,7 +1008,7 @@ function appendDvValue(parentEl, val, onOpenFile) {
 
 function tryRenderBuiltinManifestDv(code, dv) {
   const src = String(code || "");
-  if (!src.includes("G02-source") || !src.includes("G07-artifacts") || !src.includes("dv.table(")) {
+  if (!src.includes("G02-source") || (!src.includes("G06-artifacts") && !src.includes("G07-artifacts")) || !src.includes("dv.table(")) {
     return false;
   }
   const cur = dv.current();
@@ -1032,11 +1032,14 @@ function tryRenderBuiltinManifestDv(code, dv) {
   const byName = (a, b) => a.file.name.localeCompare(b.file.name);
   const byPath = (a, b) => a.file.path.localeCompare(b.file.path);
   const figLabel = src.includes("G04-figures（图解卡）") ? "G04-figures（图解卡）" : "G04-figures（读图与图解）";
-  const atomLabel = src.includes("G05-atoms（原子与书签）") ? "G05-atoms（原子与书签）" : "G05-atoms（原子卡与书签）";
+  const legAtomLabel = src.includes("G05-atoms（原子与书签）") ? "G05-atoms（原子与书签）" : "G05-atoms（原子卡与书签）";
   const secs = [
     ["G02-source（来源与问询）", "G02-source", ["编号", "文档", "类型", "状态", "审批/已读", "更新时间"], (p) => [p.id ?? "", docLink(p), p.object_type ?? "", p.status ?? "", p.review_by ?? "", fmtDate(p)], byName],
+    ["G04-atoms（原子与书签）", "G04-atoms", ["编号", "文档", "认识论", "状态", "审批/已读", "更新时间"], (p) => [p.id ?? "", docLink(p), p.epistemic_type ?? "", p.status ?? "", p.review_by ?? "", fmtDate(p)], byName],
+    ["G05-moc（概念地图）", "G05-moc", ["编号", "文档", "覆盖领域", "状态", "审批/已读", "更新时间"], (p) => [p.id ?? "", docLink(p), p.coverage_domain ?? "", p.status ?? "", p.review_by ?? "", fmtDate(p)], byName],
+    ["G06-artifacts（成果物与图解）", "G06-artifacts", ["编号", "文档", "框架/类型", "状态", "审批/已读", "更新时间"], (p) => [p.id ?? "", docLink(p), p.report_framework ?? p.figure_kind ?? "", p.status ?? "", p.review_by ?? "", fmtDate(p)], byRound],
     [figLabel, "G04-figures", ["编号", "文档", "图解类型", "状态", "更新时间"], (p) => [p.id ?? "", docLink(p), p.figure_kind ?? "", p.status ?? "", fmtDate(p)], byName],
-    [atomLabel, "G05-atoms", ["编号", "文档", "认识论", "状态", "审批/已读", "更新时间"], (p) => [p.id ?? "", docLink(p), p.epistemic_type ?? "", p.status ?? "", p.review_by ?? "", fmtDate(p)], byName],
+    [legAtomLabel, "G05-atoms", ["编号", "文档", "认识论", "状态", "审批/已读", "更新时间"], (p) => [p.id ?? "", docLink(p), p.epistemic_type ?? "", p.status ?? "", p.review_by ?? "", fmtDate(p)], byName],
     ["G06-moc（概念地图）", "G06-moc", ["编号", "文档", "覆盖领域", "状态", "审批/已读", "更新时间"], (p) => [p.id ?? "", docLink(p), p.coverage_domain ?? "", p.status ?? "", p.review_by ?? "", fmtDate(p)], byName],
     ["G07-artifacts（成果物）", "G07-artifacts", ["编号", "文档", "框架", "状态", "审批/已读", "更新时间"], (p) => [p.id ?? "", docLink(p), p.report_framework ?? "", p.status ?? "", p.review_by ?? "", fmtDate(p)], byRound],
     ["M01-decision（冲突裁决）", "M01-decision", ["文档", "状态", "更新时间"], (p) => [docLink(p), p.status ?? "", fmtDate(p)], byName],

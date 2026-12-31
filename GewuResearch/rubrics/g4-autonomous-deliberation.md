@@ -1,4 +1,4 @@
-# G4 门禁审阅标准单 · 自主论证研报分级复核（autonomous_deliberation）
+# G06 门禁审阅标准单 · 自主论证研报分级复核（autonomous_deliberation）
 
 ## 核查维度
 

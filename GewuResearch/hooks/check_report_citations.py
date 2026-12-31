@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""G4 read-only gate probe: pruned os.walk verify 30-artifacts ART- slice citations, wikilink integrity, tables & --draft-file precheck."""
+"""G06 read-only gate probe: pruned os.walk verify G06-artifacts ART- slice citations, wikilink integrity, tables & --draft-file precheck."""
 from __future__ import annotations
 import argparse, json, os, re, sys
 from pathlib import Path
@@ -10,7 +10,7 @@ SKIP_DIRS = {"G01-dropzone", "G03-slices", "M02-workbench", "S10-system", "M01-d
 WIKILINK_FULL_RE, CARD_ID_RE = re.compile(r"(?<!!)\[\[([^\]|\n]+)(?:\|[^\]]*)?\]\]"), re.compile(r"^((?:PRJ|INQ|SRC|ATM|MOC|FIG|SLP|ART)-(?:[0-9]{4,}|[0-9a-f]{6,12}))\b")
 SLICE_STEM_RE, SLICE_HASH_RE = re.compile(r"^(SRC-(?:[0-9]{4,}|[0-9a-f]{6,12}))-(S\d{4})$"), re.compile(r"^(SRC-(?:[0-9]{4,}|[0-9a-f]{6,12}))(?:-[^#]+)?#(S\d{4})(?::L\d+(?:-L?\d+)?)?$")
 CEREMONY_RE, TABLE_SEP_RE = re.compile(r"(?:架构委员会审批|EAC会签|SAG评审单|十八张矩阵总表)"), re.compile(r"(?m)^\s*\|(?:\s*:?-{3,}:?\s*\|)+\s*$")
-PFX_SUB = {"ART-": ("G07-artifacts",), "SRC-": ("G02-source",), "ATM-": ("G05-atoms",), "MOC-": ("G06-moc",), "FIG-": ("G04-figures",), "SLP-": ("G05-atoms",)}
+PFX_SUB = {"ART-": ("G06-artifacts", "G07-artifacts"), "SRC-": ("G02-source",), "ATM-": ("G04-atoms", "G05-atoms"), "MOC-": ("G05-moc", "G06-moc"), "FIG-": ("G06-artifacts", "G04-figures"), "SLP-": ("G04-atoms", "G05-atoms")}
 
 
 def _resolve_pkg_proj(snap: Optional[Path], args: argparse.Namespace) -> Optional[str]:
@@ -88,7 +88,7 @@ def _ensure_cross_ref(snap: Optional[Path], tproj: Optional[str], cid: str, card
 
 
 def main(argv: Optional[List[str]] = None) -> int:
-    ap = argparse.ArgumentParser(description="Read-only G4 citation and framework probe for GewuResearch ART deliverables")
+    ap = argparse.ArgumentParser(description="Read-only G06 citation and framework probe for GewuResearch ART deliverables")
     for flg, dflt in (("--snapshot-root", ""), ("--package", ""), ("--draft-file", ""), ("--report-framework", "general_research"), ("--citations", "")): ap.add_argument(flg, default=dflt)
     args = ap.parse_args(argv)
     if not args.snapshot_root and not args.draft_file: raise SystemExit("--snapshot-root or --draft-file required")

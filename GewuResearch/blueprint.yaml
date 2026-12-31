@@ -19,11 +19,11 @@ layout:
     project: "G02-source"
     inquiry: "G02-source"
     source: "G02-source"
-    figure: "G04-figures"
-    atomic: "G05-atoms"
-    slip: "G05-atoms"
-    moc: "G06-moc"
-    artifact: "G07-artifacts"
+    atomic: "G04-atoms"
+    slip: "G04-atoms"
+    moc: "G05-moc"
+    figure: "G06-artifacts"
+    artifact: "G06-artifacts"
 objects:
   source:
     prefix: "SRC"
@@ -45,8 +45,8 @@ objects:
   atomic:
     prefix: "ATM"
     partition: "atomic"
-    path_template: "G05-atoms/{id}-{slug}.md"
-    cold_path_template: "G05-atoms/_inactive/{id}-{slug}.md"
+    path_template: "G04-atoms/{id}-{slug}.md"
+    cold_path_template: "G04-atoms/_inactive/{id}-{slug}.md"
     upstream_types: ["source", "slip"]
     citation_field: "source_citations"
     prefer_subitem_links: true
@@ -61,8 +61,8 @@ objects:
   moc:
     prefix: "MOC"
     partition: "moc"
-    path_template: "G06-moc/{id}-{slug}.md"
-    cold_path_template: "G06-moc/_inactive/{id}-{slug}.md"
+    path_template: "G05-moc/{id}-{slug}.md"
+    cold_path_template: "G05-moc/_inactive/{id}-{slug}.md"
     upstream_types: ["atomic", "source", "slip"]
     citation_field: "source_citations"
     prefer_subitem_links: true
@@ -74,8 +74,8 @@ objects:
   figure:
     prefix: "FIG"
     partition: "figure"
-    path_template: "G04-figures/{id}-{slug}.md"
-    cold_path_template: "G04-figures/_inactive/{id}-{slug}.md"
+    path_template: "G06-artifacts/{id}-{slug}.md"
+    cold_path_template: "G06-artifacts/_inactive/{id}-{slug}.md"
     types: {asset_count: "int"}
     attachments:
       assets_dir: {path: "S10-system/assets/{id}-{slug}", kind: "dir", allowed_exts: [".png", ".jpg", ".jpeg", ".webp", ".svg", ".gif", ".bmp"], sanitize: "none", max_file_bytes: 15728640, max_bytes: 52428800}
@@ -90,8 +90,8 @@ objects:
   slip:
     prefix: "SLP"
     partition: "slip"
-    path_template: "G05-atoms/{id}-{slug}.md"
-    cold_path_template: "G05-atoms/_inactive/{id}-{slug}.md"
+    path_template: "G04-atoms/{id}-{slug}.md"
+    cold_path_template: "G04-atoms/_inactive/{id}-{slug}.md"
     types: {asset_count: "int"}
     attachments:
       assets_dir: {path: "S10-system/assets/{id}-{slug}", kind: "dir", allowed_exts: [".png", ".jpg", ".jpeg", ".webp", ".svg", ".gif", ".bmp", ".pdf", ".csv", ".txt", ".md", ".json"], sanitize: "none", max_file_bytes: 15728640, max_bytes: 52428800}
@@ -109,7 +109,7 @@ objects:
     when_path_templates:
       - {when: "card.manifest_stem", path: "MANIFEST-{manifest_stem}.md"}
     cold_path_template: "S10-system/archives/MANIFEST-{project_id}.md"
-    init_subdirs: ["G01-dropzone", "G02-source", "G03-slices", "G04-figures", "G05-atoms", "G06-moc", "G07-artifacts", "M01-decision", "M02-workbench", "S10-system/assets", "S10-system/templates", "S10-system/archives", "S10-system/log", "S10-system/history", "S10-system/state", "S10-system/tmp"]
+    init_subdirs: ["G01-dropzone", "G02-source", "G03-slices", "G04-atoms", "G05-moc", "G06-artifacts", "M01-decision", "M02-workbench", "S10-system/assets", "S10-system/templates", "S10-system/archives", "S10-system/log", "S10-system/history", "S10-system/state", "S10-system/tmp"]
     defaults: {current_round: "01", research_mode: "interactive_focus"}
     required: ["title", "project_id", "research_mode"]
     optional: ["short_title", "manifest_stem", "current_round", "summary", "research_directions", "active_inquiry_id", "active_artifact_ids", "tags", "prior_active_status", "offline_note", "review_by", "reviewed_at", "schema", "domain_id", "domain_title", "cli_alias", "task_id", "current_gate", "gates_json", "signed_deliverables_json", "gate_signoffs_json"]
@@ -134,8 +134,8 @@ objects:
     prefix: "ART"
     role: "package"
     partition: "artifact"
-    path_template: "G07-artifacts/{id}-{slug}.md"
-    cold_path_template: "G07-artifacts/_inactive/{id}-{slug}.md"
+    path_template: "G06-artifacts/{id}-{slug}.md"
+    cold_path_template: "G06-artifacts/_inactive/{id}-{slug}.md"
     defaults: {ingested: false}
     types: {asset_count: "int"}
     attachments:
@@ -151,19 +151,52 @@ objects:
     statuses: ["framing", "drafting", "in_review", "revising", "approved", "frozen", "published", "offline", "retired"]
 review_policy: {enable_carried_pass: true, max_rounds_before_escalate: 3, forbid_self_review: false, allow_degraded_self_review: true, require_verdict_note: true, require_reviewer_ref: true}
 gates:
-  - {id: "G01", name: "投递区清空（G01-dropzone 入库后清空）", question_policy: "D->G07"}
-  - {id: "G02", name: "源文档转义入库（G02-source 与 archives 归档）", depends_on: ["G01"], required_objects: ["source"], status_in: {source: ["active", "frozen", "superseded", "offline", "retired"]}, question_policy: "D->G07", hooks: ["hooks/check_card_style.py"]}
-  - {id: "G03", name: "语义切片全覆盖（G03-slices 行覆盖与指纹锁）", depends_on: ["G02"], required_objects: ["source"], status_in: {source: ["active", "frozen", "superseded", "offline", "retired"]}, question_policy: "D->G07"}
-  - {id: "G04", name: "读图与配图归档（G04-figures 与 assets 双链核验）", depends_on: ["G03"], question_policy: "D->G07", hooks: ["hooks/check_card_style.py"]}
-  - {id: "G05", name: "认识论原子蒸馏（G05-atoms 四分法与切片溯源）", depends_on: ["G04"], required_objects: ["atomic"], status_in: {atomic: ["active", "frozen", "superseded", "offline", "retired"]}, enforce_upstream_freshness: true, question_policy: "D->G07", hooks: ["hooks/check_card_style.py"], rubric: "rubrics/g2-epistemic-atomics.md"}
-  - {id: "G06", name: "概念地图织网（G06-moc 双链织网与闭环评估）", depends_on: ["G05"], required_objects: ["moc"], status_in: {moc: ["active", "frozen", "offline", "retired"]}, enforce_upstream_freshness: true, question_policy: "D->G07", hooks: ["hooks/check_card_style.py"], rubric: "rubrics/g3-moc-weave.md"}
-  - id: "G07"
-    name: "成果物盲审定稿（G07-artifacts 按包条件盲审与消疑）"
-    depends_on: ["G06"]
+  - {id: "G01", name: "投递区清空（G01-dropzone 入库后清空）", question_policy: "D->G06"}
+  - {id: "G02", name: "源文档转义入库（G02-source 与 archives 归档）", depends_on: ["G01"], required_objects: ["source"], status_in: {source: ["active", "frozen", "superseded", "offline", "retired"]}, question_policy: "D->G06", hooks: ["hooks/check_card_style.py"]}
+  - {id: "G03", name: "语义切片与配图归档（G03-slices 行覆盖与 assets 挂载）", depends_on: ["G02"], required_objects: ["source"], status_in: {source: ["active", "frozen", "superseded", "offline", "retired"]}, question_policy: "D->G06"}
+  - id: "G04"
+    name: "认识论原子蒸馏（G04-atoms 四分法与切片溯源）"
+    depends_on: ["G03"]
+    target_types: ["atomic"]
+    status_in: {atomic: ["active", "frozen", "superseded", "offline", "retired"]}
+    enforce_upstream_freshness: true
+    question_policy: "D->G06"
+    hooks: ["hooks/check_card_style.py"]
+    conditional_checks:
+      - {when: "len(cards.atomic) > 0", required_objects: ["atomic"], rubric: "rubrics/g2-epistemic-atomics.md"}
+      - {when: "any(p.research_mode == \"autonomous_deliberation\" for p in cards.project)", required_objects: ["atomic"], rubric: "rubrics/g2-epistemic-atomics.md"}
+      - {when: "any(a.report_framework == \"autonomous_deliberation\" for a in cards.artifact)", required_objects: ["atomic"], rubric: "rubrics/g2-epistemic-atomics.md"}
+  - id: "G04F"
+    name: "问询聚焦快轨（INQ 议题收敛与切片直连预检）"
+    depends_on: ["G03"]
+    target_types: ["inquiry"]
+    status_in: {inquiry: ["draft", "confirmed", "completed", "superseded", "offline", "retired"]}
+    enforce_upstream_freshness: true
+    question_policy: "D->G06"
+    hooks: ["hooks/check_card_style.py"]
+    conditional_checks:
+      - {when: "len(cards.artifact) == 0 and any(p.research_mode == \"interactive_focus\" for p in cards.project)", required_objects: ["inquiry"]}
+      - {when: "any(a.report_framework == \"interactive_focus\" for a in cards.artifact)", required_objects: ["inquiry"]}
+  - id: "G05"
+    name: "概念地图织网（G05-moc 双链织网与闭环评估）"
+    depends_on: ["G04"]
+    target_types: ["moc"]
+    status_in: {moc: ["active", "frozen", "offline", "retired"]}
+    enforce_upstream_freshness: true
+    question_policy: "D->G06"
+    hooks: ["hooks/check_card_style.py"]
+    conditional_checks:
+      - {when: "len(cards.moc) > 0", required_objects: ["moc"], rubric: "rubrics/g3-moc-weave.md"}
+      - {when: "any(p.research_mode == \"autonomous_deliberation\" for p in cards.project)", required_objects: ["moc"], rubric: "rubrics/g3-moc-weave.md"}
+      - {when: "any(a.report_framework == \"autonomous_deliberation\" for a in cards.artifact)", required_objects: ["moc"], rubric: "rubrics/g3-moc-weave.md"}
+      - {when: "any(a.report_framework == \"general_research\" for a in cards.artifact)", required_objects: ["moc"], rubric: "rubrics/g3-moc-weave.md"}
+  - id: "G06"
+    name: "成果物盲审定稿（G06-artifacts 按包条件盲审与消疑）"
+    depends_on: ["G05", "G04F"]
     gate_scope: "package"
     required_objects: ["artifact"]
     target_types: ["artifact", "inquiry", "moc", "atomic"]
-    inherit_pass_from: ["G05", "G06"]
+    inherit_pass_from: ["G04", "G05"]
     status_in: {artifact: ["in_review", "approved", "frozen", "published", "offline", "retired"]}
     enforce_upstream_freshness: true
     question_policy: "H"
@@ -186,7 +219,7 @@ dicts:
     placeholder_regex: "(?:\\bTBD\\b|\\bTODO\\b|待补充|Lorem ipsum)"
     ceremony_ban_regex: "(?:架构委员会审批|EAC会签|SAG评审单|十八张矩阵总表)"
 starlark: |-
-  """GewuResearch starlark_lite 规则集（G01-dropzone..G07-artifacts / M01-decision / M02-workbench / S10-system）。"""
+  """GewuResearch starlark_lite 规则集（G01-dropzone..G06-artifacts / G04F 快轨 / M01-decision / M02-workbench / S10-system）。"""
 
   COLD_TUP = ("superseded", "offline", "retired")
   IMG_EXT = r"(?i:png|jpe?g|webp|svg|gif|bmp|avif)"
@@ -318,10 +351,9 @@ starlark: |-
       + "const byName = (a, b) => a.file.name.localeCompare(b.file.name);\n"
       + "const secs = [\n"
       + "  [\"G02-source（来源与问询）\", \"G02-source\", [\"编号\", \"文档\", \"类型\", \"状态\", \"审批/已读\", \"更新时间\"], p => [p.id ?? \"\", docLink(p), p.object_type ?? \"\", p.status ?? \"\", p.review_by ?? \"\", fmtDate(p)], byName],\n"
-      + "  [\"G04-figures（图解卡）\", \"G04-figures\", [\"编号\", \"文档\", \"图解类型\", \"状态\", \"更新时间\"], p => [p.id ?? \"\", docLink(p), p.figure_kind ?? \"\", p.status ?? \"\", fmtDate(p)], byName],\n"
-      + "  [\"G05-atoms（原子与书签）\", \"G05-atoms\", [\"编号\", \"文档\", \"认识论\", \"状态\", \"审批/已读\", \"更新时间\"], p => [p.id ?? \"\", docLink(p), p.epistemic_type ?? \"\", p.status ?? \"\", p.review_by ?? \"\", fmtDate(p)], byName],\n"
-      + "  [\"G06-moc（概念地图）\", \"G06-moc\", [\"编号\", \"文档\", \"覆盖领域\", \"状态\", \"审批/已读\", \"更新时间\"], p => [p.id ?? \"\", docLink(p), p.coverage_domain ?? \"\", p.status ?? \"\", p.review_by ?? \"\", fmtDate(p)], byName],\n"
-      + "  [\"G07-artifacts（成果物）\", \"G07-artifacts\", [\"编号\", \"文档\", \"框架\", \"状态\", \"审批/已读\", \"更新时间\"], p => [p.id ?? \"\", docLink(p), p.report_framework ?? \"\", p.status ?? \"\", p.review_by ?? \"\", fmtDate(p)], byRound],\n"
+      + "  [\"G04-atoms（原子与书签）\", \"G04-atoms\", [\"编号\", \"文档\", \"认识论\", \"状态\", \"审批/已读\", \"更新时间\"], p => [p.id ?? \"\", docLink(p), p.epistemic_type ?? \"\", p.status ?? \"\", p.review_by ?? \"\", fmtDate(p)], byName],\n"
+      + "  [\"G05-moc（概念地图）\", \"G05-moc\", [\"编号\", \"文档\", \"覆盖领域\", \"状态\", \"审批/已读\", \"更新时间\"], p => [p.id ?? \"\", docLink(p), p.coverage_domain ?? \"\", p.status ?? \"\", p.review_by ?? \"\", fmtDate(p)], byName],\n"
+      + "  [\"G06-artifacts（成果物与图解）\", \"G06-artifacts\", [\"编号\", \"文档\", \"框架/类型\", \"状态\", \"审批/已读\", \"更新时间\"], p => [p.id ?? \"\", docLink(p), p.report_framework ?? p.figure_kind ?? \"\", p.status ?? \"\", p.review_by ?? \"\", fmtDate(p)], byRound],\n"
       + "  [\"M01-decision（冲突裁决）\", \"M01-decision\", [\"文档\", \"状态\", \"更新时间\"], p => [docLink(p), p.status ?? \"\", fmtDate(p)], byName],\n"
       + "  [\"M02-workbench（人类工作台）\", \"M02-workbench\", [\"文档\", \"子目录\", \"修改时间\"], p => [docLink(p), p.file.folder === base + \"/M02-workbench\" ? \"-\" : p.file.folder.slice((base + \"/M02-workbench/\").length), p.file.mtime.toFormat(\"yyyy-MM-dd HH:mm\")], (a, b) => a.file.path.localeCompare(b.file.path)],\n"
       + "];\n"
@@ -343,7 +375,7 @@ starlark: |-
               first = False
               continue
           code = split(blk, "```")[0]
-          if matches(code, "G02-source") and matches(code, "G07-artifacts"):
+          if matches(code, "G02-source") and (matches(code, "G06-artifacts") or matches(code, "G07-artifacts")):
               return True
       return False
 
@@ -394,7 +426,7 @@ starlark: |-
               check(not matches(pr, MD_SRC_IMG_RE), label + " 归档图片须使用 ![[S10-system/assets/{id}-{slug}/{file}]] 双链嵌入：" + card.id)
 
   def invariant_project(card, dicts):
-      check(has_prj_dv(card.body), "PRJ 课题清单须包含基于 dataviewjs 的 G02-G07 / M01 / M02 按需文档索引：" + card.id)
+      check(has_prj_dv(card.body), "PRJ 课题清单须包含基于 dataviewjs 的 G02-G06 / M01 / M02 按需文档索引：" + card.id)
 
   def invariant_source(card, dicts):
       chk_pure_assets(card, "SRC", True)
@@ -463,7 +495,7 @@ starlark: |-
       if src.status in COLD_TUP:
           return
       if src.asset_count or matches(src.body, DOC_AST_RE):
-          check(matches(src.sidecar_shas, AST_SC_RE), "G04 含图来源须挂载 --attach assets_dir=... 归入 S10-system/assets/：" + src.id, blame=[src.id])
+          check(matches(src.sidecar_shas, AST_SC_RE), "G03 含图来源须挂载 --attach assets_dir=... 归入 S10-system/assets/：" + src.id, blame=[src.id])
 
   def gate_g01(cards):
       check(len(cards.source) >= 1, "G01 尚未受理入库任何来源文档（SRC）：请先将原件放入 G01-dropzone/ 转译入库，或经网页抓取/对话来源入账至少 1 张 SRC 卡后再推进 G01")
@@ -475,26 +507,30 @@ starlark: |-
   def gate_g03(cards):
       for src in cards.source:
           chk_src_slices(src)
-
-  def gate_g04(cards):
-      for src in cards.source:
           chk_src_assets(src)
 
-  def gate_g05(cards):
+  def gate_g04(cards):
       sm = None
       for atm in cards.atomic:
           if has_bare_src(atm):
               if sm == None: sm = sid_map(cards)
               chk_slice_refs(atm, sm)
 
-  def gate_g06(cards):
+  def gate_g04f(cards):
+      sm = None
+      for iq in cards.inquiry:
+          if has_bare_src(iq):
+              if sm == None: sm = sid_map(cards)
+              chk_slice_refs(iq, sm)
+
+  def gate_g05(cards):
       sm = None
       for moc in cards.moc:
           if has_bare_src(moc):
               if sm == None: sm = sid_map(cards)
               chk_slice_refs(moc, sm)
 
-  def gate_g07(cards, pkg):
+  def gate_g06(cards, pkg):
       if pkg.report_framework != "adopted_note" and has_bare_src(pkg):
           chk_slice_refs(pkg, sid_map(cards))
       ref_sids = {}

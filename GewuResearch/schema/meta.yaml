@@ -1,4 +1,4 @@
-# gewu-compiled-from: blueprint.yaml | bp_sha16=9b99c21e03c998c9 | content_sha16=c5101fcb64203eba
+# gewu-compiled-from: blueprint.yaml | bp_sha16=c64ec7ada34d0e6b | content_sha16=bc1cb18a5f52ee5a
 strict_fields: true
 objects:
   source:
@@ -91,8 +91,8 @@ objects:
   atomic:
     prefix: "ATM"
     partition: "atomic"
-    path_template: "G05-atoms/{id}-{slug}.md"
-    cold_path_template: "G05-atoms/_inactive/{id}-{slug}.md"
+    path_template: "G04-atoms/{id}-{slug}.md"
+    cold_path_template: "G04-atoms/_inactive/{id}-{slug}.md"
     upstream_types: ["source", "slip"]
     citation_field: "source_citations"
     prefer_subitem_links: true
@@ -119,8 +119,8 @@ objects:
   moc:
     prefix: "MOC"
     partition: "moc"
-    path_template: "G06-moc/{id}-{slug}.md"
-    cold_path_template: "G06-moc/_inactive/{id}-{slug}.md"
+    path_template: "G05-moc/{id}-{slug}.md"
+    cold_path_template: "G05-moc/_inactive/{id}-{slug}.md"
     upstream_types: ["atomic", "source", "slip"]
     citation_field: "source_citations"
     prefer_subitem_links: true
@@ -142,8 +142,8 @@ objects:
   figure:
     prefix: "FIG"
     partition: "figure"
-    path_template: "G04-figures/{id}-{slug}.md"
-    cold_path_template: "G04-figures/_inactive/{id}-{slug}.md"
+    path_template: "G06-artifacts/{id}-{slug}.md"
+    cold_path_template: "G06-artifacts/_inactive/{id}-{slug}.md"
     types: {asset_count: "int"}
     attachments:
       assets_dir:
@@ -175,8 +175,8 @@ objects:
   slip:
     prefix: "SLP"
     partition: "slip"
-    path_template: "G05-atoms/{id}-{slug}.md"
-    cold_path_template: "G05-atoms/_inactive/{id}-{slug}.md"
+    path_template: "G04-atoms/{id}-{slug}.md"
+    cold_path_template: "G04-atoms/_inactive/{id}-{slug}.md"
     types: {asset_count: "int"}
     attachments:
       assets_dir:
@@ -216,10 +216,9 @@ objects:
       - "G01-dropzone"
       - "G02-source"
       - "G03-slices"
-      - "G04-figures"
-      - "G05-atoms"
-      - "G06-moc"
-      - "G07-artifacts"
+      - "G04-atoms"
+      - "G05-moc"
+      - "G06-artifacts"
       - "M01-decision"
       - "M02-workbench"
       - "S10-system/assets"
@@ -283,8 +282,8 @@ objects:
     prefix: "ART"
     role: "package"
     partition: "artifact"
-    path_template: "G07-artifacts/{id}-{slug}.md"
-    cold_path_template: "G07-artifacts/_inactive/{id}-{slug}.md"
+    path_template: "G06-artifacts/{id}-{slug}.md"
+    cold_path_template: "G06-artifacts/_inactive/{id}-{slug}.md"
     defaults: {ingested: false}
     types: {asset_count: "int"}
     attachments:

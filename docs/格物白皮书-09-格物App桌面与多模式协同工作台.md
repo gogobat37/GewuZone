@@ -160,7 +160,7 @@ flowchart LR
 | **草稿台 `Workbench`** | 作业目录 `M02-workbench/`、`S10-system/tmp/`（`active_workbenches`）与 `G01-dropzone/` 投递暂存区 |
 | **门禁 `Gate`（硬门禁 + 软门禁 + 人工审批）** | `./gewu.command <alias> gate`（前置 `rules.star` + `hooks/*.py` 确定性算子硬校验 + 后置 `subagent_blind` 只读盲审/对抗 + `human-signoff`） |
 | **工单 `Ticket` / 签批 `Sign-off`** | `GewuTicket`（`DEC` 裁决单 / `DLV` 交付单 / `PROC` 协同单 / `SYS` 变更单）与 `gate --mode signoff` |
-| **交付物 `Artifact`** | 经 `put` 校验落盘的正式阶段卡片（如 `G07-artifacts/ART-*`、`G13-spec/SPEC-*`）与 `60-exports/` 交付归档包 |
+| **交付物 `Artifact`** | 经 `put` 校验落盘的正式阶段卡片（如 `G06-artifacts/ART-*`、`G13-spec/SPEC-*`）与 `60-exports/` 交付归档包 |
 
 **读表指引**：对外产品层与文档规范统一使用左侧 `Gewu Zone` 术语（避免暴露底层工程黑话），研发与运维在配置、排障与二次开发时按右侧映射直达对应目录与命令。
 
@@ -183,7 +183,7 @@ flowchart LR
   - **多格式离线阅读与沙箱预览**：内置富文本 Markdown 阅读器（支持 `[[双链]]` 跳转、Mermaid 图表、数学公式与沉浸三栏全屏）、带严格 CSP 隔离的离线 HTML 交互原型双视口预览，以及表格/文档直览。
 - **右侧上下文 AI 副驾（所见即所聊）**：
   - 打开任意任务或文档时，副驾自动锚定当前 `domain`、`scope` 与活动文件上下文；输入框支持 `/` 调出域技能与快捷指令、`@` 精确引用任务内文件。
-  - 底部一键切换模型、思考深度与**「规划 / 共创 / 自主」**三档协作模式，对话渐长时可通过 `🗜️` 一键执行 `/compact` 提炼摘要释放上下文窗口。
+  - 底部一键切换模型、思考深度与「**规划 / 共创 / 自主**」三档协作模式，对话渐长时可通过 `🗜️` 一键执行 `/compact` 提炼摘要释放上下文窗口。
 - **人类关键拍板与 `3` 秒无损快照回滚**：
   - 顶部「`🔔` 待拍板」聚合全空间待盖章门禁、待审工单与待裁决疑问，人类只需在关键出口做选择题或签批盖章。
   - 每次过门禁或重锁正式卡片均自动生成本地分域 Git 快照；若对 AI 某轮改稿不满意，可在对话流一键「`⏪ 3` 秒无损回滚」还原正式账本，且草稿台（`M02-workbench`）零损耗。
@@ -226,7 +226,7 @@ flowchart LR
    - 格物微内核本身绝不依赖任何编辑器插件；但在空间初始化或切换数据卷时，`GewuSpace/tools` 会自动将 `GewuSpace/obpack.zip` 同步部署至数据卷根目录 `.obsidian/` 及各域 `<Domain>-data/.obsidian/`。
    - 用户既可以把整个 `volumes/` 作为总库打开（跨课题、跨产品、跨工单全局检索），也可以单独把某个 `<Domain>-data/` 作为专注库打开，双链关系图谱、YAML 属性栏、`.base` 动态数据库台账（如工单总调度台）与课题 `MANIFEST` 索引即刻生效。
 2. **人工主权最高原则（随手直改，绝不覆写）**：
-   - 用户在 Obsidian 中阅读 `G05-atoms` 知识原子卡、`G06-moc` 地图或 `G07-requirement` 需求卡时，可直接动手润色正文、补充判断或删减冗余卡片，也可在 `M02-workbench/` 自由记录不受门禁约束的灵感草稿。
+   - 用户在 Obsidian 中阅读 `G04-atoms` 知识原子卡、`G05-moc` 地图或 `G07-requirement` 需求卡时，可直接动手润色正文、补充判断或删减冗余卡片，也可在 `M02-workbench/` 自由记录不受门禁约束的灵感草稿。
    - 下一次外部 Agent 调用 `./gewu.command <domain> put` 或 `gate` 时，微内核自动感知人工修订指纹并先行融合；对人工主动删除的卡片严守“不追问、不擅自恢复、仅清理死链”铁律。
 
 ```mermaid

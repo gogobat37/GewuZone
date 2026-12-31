@@ -1,5 +1,5 @@
-# gewu-compiled-from: blueprint.yaml | bp_sha16=9b99c21e03c998c9 | content_sha16=3088b49370ff8aa3
-"""GewuResearch starlark_lite 规则集（G01-dropzone..G07-artifacts / M01-decision / M02-workbench / S10-system）。"""
+# gewu-compiled-from: blueprint.yaml | bp_sha16=c64ec7ada34d0e6b | content_sha16=45e3cc948f3c3fc0
+"""GewuResearch starlark_lite 规则集（G01-dropzone..G06-artifacts / G04F 快轨 / M01-decision / M02-workbench / S10-system）。"""
 
 COLD_TUP = ("superseded", "offline", "retired")
 IMG_EXT = r"(?i:png|jpe?g|webp|svg|gif|bmp|avif)"
@@ -131,10 +131,9 @@ PRJ_DV_SEC = (
     + "const byName = (a, b) => a.file.name.localeCompare(b.file.name);\n"
     + "const secs = [\n"
     + "  [\"G02-source（来源与问询）\", \"G02-source\", [\"编号\", \"文档\", \"类型\", \"状态\", \"审批/已读\", \"更新时间\"], p => [p.id ?? \"\", docLink(p), p.object_type ?? \"\", p.status ?? \"\", p.review_by ?? \"\", fmtDate(p)], byName],\n"
-    + "  [\"G04-figures（图解卡）\", \"G04-figures\", [\"编号\", \"文档\", \"图解类型\", \"状态\", \"更新时间\"], p => [p.id ?? \"\", docLink(p), p.figure_kind ?? \"\", p.status ?? \"\", fmtDate(p)], byName],\n"
-    + "  [\"G05-atoms（原子与书签）\", \"G05-atoms\", [\"编号\", \"文档\", \"认识论\", \"状态\", \"审批/已读\", \"更新时间\"], p => [p.id ?? \"\", docLink(p), p.epistemic_type ?? \"\", p.status ?? \"\", p.review_by ?? \"\", fmtDate(p)], byName],\n"
-    + "  [\"G06-moc（概念地图）\", \"G06-moc\", [\"编号\", \"文档\", \"覆盖领域\", \"状态\", \"审批/已读\", \"更新时间\"], p => [p.id ?? \"\", docLink(p), p.coverage_domain ?? \"\", p.status ?? \"\", p.review_by ?? \"\", fmtDate(p)], byName],\n"
-    + "  [\"G07-artifacts（成果物）\", \"G07-artifacts\", [\"编号\", \"文档\", \"框架\", \"状态\", \"审批/已读\", \"更新时间\"], p => [p.id ?? \"\", docLink(p), p.report_framework ?? \"\", p.status ?? \"\", p.review_by ?? \"\", fmtDate(p)], byRound],\n"
+    + "  [\"G04-atoms（原子与书签）\", \"G04-atoms\", [\"编号\", \"文档\", \"认识论\", \"状态\", \"审批/已读\", \"更新时间\"], p => [p.id ?? \"\", docLink(p), p.epistemic_type ?? \"\", p.status ?? \"\", p.review_by ?? \"\", fmtDate(p)], byName],\n"
+    + "  [\"G05-moc（概念地图）\", \"G05-moc\", [\"编号\", \"文档\", \"覆盖领域\", \"状态\", \"审批/已读\", \"更新时间\"], p => [p.id ?? \"\", docLink(p), p.coverage_domain ?? \"\", p.status ?? \"\", p.review_by ?? \"\", fmtDate(p)], byName],\n"
+    + "  [\"G06-artifacts（成果物与图解）\", \"G06-artifacts\", [\"编号\", \"文档\", \"框架/类型\", \"状态\", \"审批/已读\", \"更新时间\"], p => [p.id ?? \"\", docLink(p), p.report_framework ?? p.figure_kind ?? \"\", p.status ?? \"\", p.review_by ?? \"\", fmtDate(p)], byRound],\n"
     + "  [\"M01-decision（冲突裁决）\", \"M01-decision\", [\"文档\", \"状态\", \"更新时间\"], p => [docLink(p), p.status ?? \"\", fmtDate(p)], byName],\n"
     + "  [\"M02-workbench（人类工作台）\", \"M02-workbench\", [\"文档\", \"子目录\", \"修改时间\"], p => [docLink(p), p.file.folder === base + \"/M02-workbench\" ? \"-\" : p.file.folder.slice((base + \"/M02-workbench/\").length), p.file.mtime.toFormat(\"yyyy-MM-dd HH:mm\")], (a, b) => a.file.path.localeCompare(b.file.path)],\n"
     + "];\n"
@@ -156,7 +155,7 @@ def has_prj_dv(body):
             first = False
             continue
         code = split(blk, "```")[0]
-        if matches(code, "G02-source") and matches(code, "G07-artifacts"):
+        if matches(code, "G02-source") and (matches(code, "G06-artifacts") or matches(code, "G07-artifacts")):
             return True
     return False
 
@@ -207,7 +206,7 @@ def chk_pure_assets(card, label, wiki_img=False):
             check(not matches(pr, MD_SRC_IMG_RE), label + " 归档图片须使用 ![[S10-system/assets/{id}-{slug}/{file}]] 双链嵌入：" + card.id)
 
 def invariant_project(card, dicts):
-    check(has_prj_dv(card.body), "PRJ 课题清单须包含基于 dataviewjs 的 G02-G07 / M01 / M02 按需文档索引：" + card.id)
+    check(has_prj_dv(card.body), "PRJ 课题清单须包含基于 dataviewjs 的 G02-G06 / M01 / M02 按需文档索引：" + card.id)
 
 def invariant_source(card, dicts):
     chk_pure_assets(card, "SRC", True)
@@ -276,7 +275,7 @@ def chk_src_assets(src):
     if src.status in COLD_TUP:
         return
     if src.asset_count or matches(src.body, DOC_AST_RE):
-        check(matches(src.sidecar_shas, AST_SC_RE), "G04 含图来源须挂载 --attach assets_dir=... 归入 S10-system/assets/：" + src.id, blame=[src.id])
+        check(matches(src.sidecar_shas, AST_SC_RE), "G03 含图来源须挂载 --attach assets_dir=... 归入 S10-system/assets/：" + src.id, blame=[src.id])
 
 def gate_g01(cards):
     check(len(cards.source) >= 1, "G01 尚未受理入库任何来源文档（SRC）：请先将原件放入 G01-dropzone/ 转译入库，或经网页抓取/对话来源入账至少 1 张 SRC 卡后再推进 G01")
@@ -288,26 +287,30 @@ def gate_g02(cards):
 def gate_g03(cards):
     for src in cards.source:
         chk_src_slices(src)
-
-def gate_g04(cards):
-    for src in cards.source:
         chk_src_assets(src)
 
-def gate_g05(cards):
+def gate_g04(cards):
     sm = None
     for atm in cards.atomic:
         if has_bare_src(atm):
             if sm == None: sm = sid_map(cards)
             chk_slice_refs(atm, sm)
 
-def gate_g06(cards):
+def gate_g04f(cards):
+    sm = None
+    for iq in cards.inquiry:
+        if has_bare_src(iq):
+            if sm == None: sm = sid_map(cards)
+            chk_slice_refs(iq, sm)
+
+def gate_g05(cards):
     sm = None
     for moc in cards.moc:
         if has_bare_src(moc):
             if sm == None: sm = sid_map(cards)
             chk_slice_refs(moc, sm)
 
-def gate_g07(cards, pkg):
+def gate_g06(cards, pkg):
     if pkg.report_framework != "adopted_note" and has_bare_src(pkg):
         chk_slice_refs(pkg, sid_map(cards))
     ref_sids = {}

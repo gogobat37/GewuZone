@@ -1,19 +1,19 @@
 # 通用实证深研母方法规范（`general_research`）
 
-## 1. 定位与认识论原子蒸馏（`G2` -> `G3`）
+## 1. 定位与认识论原子蒸馏（`G04` -> `G05`）
 
-`general_research` 是面向未知技术调研、竞品剖析与方案选型的通用实证母框架。从 `21-slices` 语义切片（经 `slice_query.py toc|read` 或 `research search --zone slices` 调阅）萃取 `ATM` 原子卡时，须脱离原文顺序提炼独立命题并区分 4 类认识论属性：
+`general_research` 是面向未知技术调研、竞品剖析与方案选型的通用实证母框架。从 `G03-slices/` 语义切片（经 `slice_query.py toc|read` 或 `research search --zone slices` 调阅）萃取 `G04-atoms/` 原子卡时，须脱离原文顺序提炼独立命题并区分 4 类认识论属性：
 
 1. **`OBJ`**：经 `S / A / B` 级来源证实的定量指标、协议约束或物理机制，写明成立前提与观测边界。
 2. **`SUB`**：特定角色或组织的目标优先级、风险偏好与成本取舍，不伪装成普适规律。
 3. **`SYN`**：两张及以上独立 `SRC / ATM` 交叉归纳出的机制洞见或张力，列出全部前提溯源。
 4. **`HYP`**：尚未被一手证据闭环的推论，在 `falsification_cond` 与正文写明推翻该假说的反证条件。
 
-## 2. 研报成文结构与分层 SVG 配图判据（`G4`）
+## 2. 研报成文结构与分层 SVG 配图判据（`G06`）
 
-`ART-*` 研究报告（`role: "package"`）须写成逻辑完整、语言流畅的独立文章，通过 `source_citations`、`member_ids` 与文末 `## 参考来源` 锚定切片（`SRC-xxxx#S0001`）及活跃 `MOC`，**严禁读取或直接引用 `20-library` 原文 `SRC-` 卡**。正文闭环 4 项要素：
+`G06-artifacts/ART-*` 研究报告（`role: "package"`）须写成逻辑完整、语言流畅的独立文章，通过 `source_citations`、`member_ids` 与文末 `## 参考来源` 锚定切片（`SRC-xxxx#S0001`）及活跃 `MOC`，**严禁读取或直接引用 `G02-source/` 原文 `SRC-` 卡**。正文闭环 4 项要素：
 
 1. **核心裁决与翻转边界**：开篇直给结论、推荐路径及结论翻转的规模或负载阈值。
 2. **证据基线矩阵**：用至少 1 张结构化对比表汇总核心维度、信源等级（`S/A/B/C`）、关键指标与边界条件。
-3. **跨源机制与分层可编辑 SVG**：剖析因果机制与备选方案取舍；需要矢量配图时在工作台按 `1440 * 810` 生成含 `>= 2` 个语义 `<g id="layer-...">` 与真实 `<text>` 节点的纯色 `.svg`，经 `fmt_convert.py validate-svg` 校验后由 `research put --id <ART-ID> --set asset_count=1 --attach assets_dir=...` 收编至 `90-system/assets/{id}-{slug}/`（复用时同步登记 `FIG-*` 图解卡，保持 `30-artifacts` 与 `40-memory` 仅存纯文本）。
+3. **跨源机制与分层可编辑 SVG**：剖析因果机制与备选方案取舍；需要矢量配图时在工作台按 `1440 * 810` 生成含 `>= 2` 个语义 `<g id="layer-...">` 与真实 `<text>` 节点的纯色 `.svg`，经 `fmt_convert.py validate-svg` 校验后由 `research put --scope <任务目录> --id <ART-ID> --set asset_count=1 --attach assets_dir=...` 收编至 `S10-system/assets/{id}-{slug}/`（复用时同步登记 `G06-artifacts/FIG-*` 图解卡，保持 `G02`–`G06` 仅存纯文本）。
 4. **反证挑战与缺口声明**：设 `## 逻辑闭环评估与扩展研究建议` 诚实交代反例、信息缺口与待验 `HYP`，末节附 `## 参考来源`。

@@ -7,7 +7,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import tool_sdk  # type: ignore
-TEXT_PARTS, TEXT_EXTS, UNMANAGED = frozenset({"20-library", "30-artifacts", "40-memory", "G02-source", "G04-figures", "G05-atoms", "G06-moc", "G07-artifacts"}), frozenset({".md", ".json", ".canvas"}), frozenset({"00-dropzone", "05-dropzone", "G01-dropzone", "10-journal", "50-workbench", "60-workbench", "M01-decision", "M02-workbench"})
+TEXT_PARTS, TEXT_EXTS, UNMANAGED = frozenset({"20-library", "30-artifacts", "40-memory", "G02-source", "G04-atoms", "G05-moc", "G06-artifacts", "G04-figures", "G05-atoms", "G06-moc", "G07-artifacts"}), frozenset({".md", ".json", ".canvas"}), frozenset({"00-dropzone", "05-dropzone", "G01-dropzone", "10-journal", "50-workbench", "60-workbench", "M01-decision", "M02-workbench"})
 IMG_EXTS, CARD_ID_RE = frozenset({".png", ".jpg", ".jpeg", ".webp", ".svg", ".gif", ".bmp", ".avif"}), re.compile(r"^((?:PRJ|INQ|SRC|ATM|MOC|FIG|SLP|ART|PRD|REF|STG|SCN|REQ|GRP|PG|DAT|CMP|THM|DLV)-(?:[0-9]{3,}|[0-9a-f]{6,12}))\b")
 FENCE_RE, OBS_EMB_RE, MD_LNK_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$"), re.compile(r"!\[\[([^\]|#\n]+)(?:#[^\]|\n]*)?(?:\|([^\]\n]*))?\]\]"), re.compile(r"(!?\[[^\]]*\]\(\s*)([^)\s\"']+)(\s+(?:\"[^\"]*\"|'[^']*'))?(\s*\))")
 _safe_fn, _safe_stem, _mentions = (lambda s: re.sub(r"[()\s\"'<>[\]#?]+", "-", s).strip("-") or s), (lambda s: re.sub(r'[\\/:*?"<>|\x00-\x1f]+', "-", s.strip()).strip("-.")[:80] or "unassigned"), (lambda txt, fn: (fn in txt) or ((q := urllib.parse.quote(fn)) != fn and q in txt))

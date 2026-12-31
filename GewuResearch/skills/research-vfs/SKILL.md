@@ -1,6 +1,6 @@
 ---
 name: research-vfs
-description: GewuResearch 微内核完整性校验（research status/gate G01-G07）、双链自愈安全更名、_inactive 冷冻恢复与原子卡片更新代谢技能。
+description: GewuResearch 微内核完整性校验（research status/gate G01-G06 + G04F）、双链自愈安全更名、_inactive 冷冻恢复与原子卡片更新代谢技能。
 ---
 # 完整性校验、双链自愈更名与冷冻隔离代谢（`research-vfs`）
 
@@ -9,7 +9,7 @@ description: GewuResearch 微内核完整性校验（research status/gate G01-G0
 1. **知识库完整性与死链/标脏巡检**：
    ```bash
    ./gewu.command research status --scope <任务目录> [--package <ART-ID>]
-   ./gewu.command research gate --scope <任务目录> --id <G01|G02|G03|G04|G05|G06|G07> [--package <ART-ID>] --mode check
+   ./gewu.command research gate --scope <任务目录> --id <G01|G02|G03|G04|G04F|G05|G06> [--package <ART-ID>] --mode check
    ./gewu.command research query --scope <任务目录> --stale-only
    ./gewu.command research tool assets_tidy audit --scope <任务目录> [--min-image-px 120] [--min-image-bytes 2048]
    ./gewu.command research tool assets_tidy apply --scope <任务目录> [--min-image-px 120] [--min-image-bytes 2048] [--dry-run]

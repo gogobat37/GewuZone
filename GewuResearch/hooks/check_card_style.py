@@ -5,10 +5,10 @@ import argparse, json, os, re, sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-COLD_STS, TEXT_PARTS, TEXT_EXTS, WB_DIRS = {"superseded", "offline", "retired", "declined"}, {"G02-source", "G04-figures", "G05-atoms", "G06-moc", "G07-artifacts"}, {".md", ".json", ".canvas"}, {"M02-workbench", "K02-workbench"}
+COLD_STS, TEXT_PARTS, TEXT_EXTS, WB_DIRS = {"superseded", "offline", "retired", "declined"}, {"G02-source", "G04-atoms", "G05-moc", "G06-artifacts", "G04-figures", "G05-atoms", "G06-moc", "G07-artifacts"}, {".md", ".json", ".canvas"}, {"M02-workbench", "K02-workbench"}
 PRUNE_DIRS = {"G01-dropzone", "S10-system", "M01-decision", "K01-decision", "_shadows", "_rehearsals"}
 ALLOWED_COMMENTS = ("gewu:auto:start", "gewu:auto:end", "forge:", "/forge:", "atlas:moc-index:start", "atlas:moc-index:end", "research:moc-index:start", "research:moc-index:end")
-PFX_SUB = {"ART-": ("G07-artifacts",), "SRC-": ("G02-source",), "ATM-": ("G05-atoms",), "MOC-": ("G06-moc",), "FIG-": ("G04-figures",), "SLP-": ("G05-atoms",)}
+PFX_SUB = {"ART-": ("G06-artifacts", "G07-artifacts"), "SRC-": ("G02-source",), "ATM-": ("G04-atoms", "G05-atoms"), "MOC-": ("G05-moc", "G06-moc"), "FIG-": ("G06-artifacts", "G04-figures"), "SLP-": ("G04-atoms", "G05-atoms")}
 FENCE_RE, HEADING_RE, INLINE_CODE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$"), re.compile(r"^(#{1,6})\s+(.+?)\s*$"), re.compile(r"(`+)(?!`)(?:(?!\1).)+?(?<!`)\1")
 RAW_HTML_RE, COMMENT_RE, WIKILINK_RE = re.compile(r"</?(?:br|div|span|font|center|script|table|tr|td|th)\b[^>]*>", re.I), re.compile(r"<!--(.*?)-->", re.S), re.compile(r"(!?)\[\[([^\]\n]+)\]\]")
 BOLD_SPAN_RE, FULLWIDTH_PUNCT_RE, LEG_20_ASSETS_RE = re.compile(r"(?:\*\*|~~)([^*\n~]+)(?:\*\*|~~)"), re.compile(r"[“”‘’「」『』（）《》，。、；：！？]"), re.compile(r"\]\(\s*(?:\.\./|\./)*(?:20-assets|90-system/assets)/[^)\s\"'`]+")
@@ -127,7 +127,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         for fn in (f for f in sorted(fnames) if not f.startswith(".")):
             fp = cur_p / fn
             if in_txt_p and not in_wb and (fp.suffix.lower() not in TEXT_EXTS or b"\x00" in fp.read_bytes()[:4096]):
-                failures.append(f"{fp.relative_to(snap).as_posix()}: 业务分区（G01-G04）仅允许纯文本文件，禁止二进制附件"); continue
+                failures.append(f"{fp.relative_to(snap).as_posix()}: 业务分区（G01-G06）仅允许纯文本文件，禁止二进制附件"); continue
             if fn.endswith(".canvas") and not in_wb: canvas_files.append(fp)
             elif fn.endswith(".md"):
                 if in_wb: cold_ids[fp.stem] = fp.relative_to(snap).as_posix(); continue

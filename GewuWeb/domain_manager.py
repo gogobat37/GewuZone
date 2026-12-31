@@ -713,10 +713,9 @@ _DOMAIN_FIXED_DIRS: Dict[str, List[str]] = {
         "G01-dropzone",
         "G02-source",
         "G03-slices",
-        "G04-figures",
-        "G05-atoms",
-        "G06-moc",
-        "G07-artifacts",
+        "G04-atoms",
+        "G05-moc",
+        "G06-artifacts",
     ],
     "GewuProduct": [
         "G01-dropzone",
@@ -805,10 +804,9 @@ const byRound = (a, b) => String(a.round ?? "").localeCompare(String(b.round ?? 
 const byName = (a, b) => a.file.name.localeCompare(b.file.name);
 const secs = [
   ["G02-source（来源与问询）", "G02-source", ["编号", "文档", "类型", "状态", "审批/已读", "更新时间"], p => [p.id ?? "", docLink(p), p.object_type ?? "", p.status ?? "", p.review_by ?? "", fmtDate(p)], byName],
-  ["G04-figures（读图与图解）", "G04-figures", ["编号", "文档", "图解类型", "状态", "更新时间"], p => [p.id ?? "", docLink(p), p.figure_kind ?? "", p.status ?? "", fmtDate(p)], byName],
-  ["G05-atoms（原子卡与书签）", "G05-atoms", ["编号", "文档", "认识论", "状态", "审批/已读", "更新时间"], p => [p.id ?? "", docLink(p), p.epistemic_type ?? "", p.status ?? "", p.review_by ?? "", fmtDate(p)], byName],
-  ["G06-moc（概念地图）", "G06-moc", ["编号", "文档", "覆盖领域", "状态", "审批/已读", "更新时间"], p => [p.id ?? "", docLink(p), p.coverage_domain ?? "", p.status ?? "", p.review_by ?? "", fmtDate(p)], byName],
-  ["G07-artifacts（成果物）", "G07-artifacts", ["编号", "文档", "框架", "状态", "审批/已读", "更新时间"], p => [p.id ?? "", docLink(p), p.report_framework ?? "", p.status ?? "", p.review_by ?? "", fmtDate(p)], byRound],
+  ["G04-atoms（原子与书签）", "G04-atoms", ["编号", "文档", "认识论", "状态", "审批/已读", "更新时间"], p => [p.id ?? "", docLink(p), p.epistemic_type ?? "", p.status ?? "", p.review_by ?? "", fmtDate(p)], byName],
+  ["G05-moc（概念地图）", "G05-moc", ["编号", "文档", "覆盖领域", "状态", "审批/已读", "更新时间"], p => [p.id ?? "", docLink(p), p.coverage_domain ?? "", p.status ?? "", p.review_by ?? "", fmtDate(p)], byName],
+  ["G06-artifacts（成果物与图解）", "G06-artifacts", ["编号", "文档", "框架/类型", "状态", "审批/已读", "更新时间"], p => [p.id ?? "", docLink(p), p.report_framework ?? p.figure_kind ?? "", p.status ?? "", p.review_by ?? "", fmtDate(p)], byRound],
   ["M01-decision（冲突裁决）", "M01-decision", ["文档", "状态", "更新时间"], p => [docLink(p), p.status ?? "", fmtDate(p)], byName],
   ["M02-workbench（人类工作台）", "M02-workbench", ["文档", "子目录", "修改时间"], p => [docLink(p), p.file.folder === base + "/M02-workbench" ? "-" : p.file.folder.slice((base + "/M02-workbench/").length), p.file.mtime.toFormat("yyyy-MM-dd HH:mm")], (a, b) => a.file.path.localeCompare(b.file.path)],
 ];
@@ -1725,11 +1723,6 @@ def analyze_gate_dag(gates: Sequence[Mapping[str, Any]], domain_id: str = "") ->
                 ("G07", "G06", "漏场景退回 G06"),
                 ("G12", "G10", "原型不达标退 G10"),
                 ("G13", "G12", "终审打回重验"),
-            ]
-        elif did_cf in ("gewuresearch", "gewuatlas"):
-            builtin_lbs = [
-                ("G06", "G02", "证据不足退 G02 补采"),
-                ("G07", "G06", "论证深化退 G06"),
             ]
         for fr, to, lbl in builtin_lbs:
             if fr in by_id and to in by_id and (fr, to) not in seen_lb:

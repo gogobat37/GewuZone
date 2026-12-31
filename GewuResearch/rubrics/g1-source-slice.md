@@ -1,10 +1,10 @@
-# G1 门禁审阅标准单 · 文献入库、原件与附件归档及 21-slices 完整语义切片
+# G01–G03 门禁审阅标准单 · 文献入库、原件与配图归档及 G03-slices 完整语义切片
 
 ## 核查维度
 
-1. **纯文本分区、原件与文档名附件完整**：无课题文档直落 `20-library/`，课题文档落入 `50-projects/<课题id>/20-library/`，`20-library`、`30-artifacts`、`40-memory`（含 `24-figures`、`25-slips`）仅保存纯文本文件；提取的图片与附件通过 `assets_dir` 统一归档至 `90-system/assets/{id}-{slug}/<附件图片文件>` 且正文采用指向 `90-system/assets/{id}-{slug}/` 的合法相对路径；原件经 `origin_file` 归档于 `90-system/archives/`。
-2. **四态分流与默认不读图**：目录导航页（`nav_index` / `index_candidate`）或不足 `300` 字的空壳页未混入正式文库；入库阶段默认不强做视觉读图。
-3. **完整语义切片目录（`slices_dir`）**：入库文档已通过 `packs/source-slice/scripts/slice_build.py build --render-md` 构建并挂载 `slices_dir` 至 `40-memory/21-slices/{id}/`（课题内位于 `50-projects/<课题id>/40-memory/21-slices/{id}/`），包含 `index.json`、`<ID>-TOC.md`、`<ID>-S0001.md..Sxxxx.md` 与 `<ID>-evidence.json`，各切片 16 位指纹一致、零截断全行覆盖且零物理路径泄露。
+1. **纯文本分区、原件与文档名附件完整**：来源文档落入 `G02-source/`，`G02-source`、`G04-atoms`、`G05-moc`、`G06-artifacts` 仅保存纯文本文件；提取的图片与附件通过 `assets_dir` 统一归档至 `S10-system/assets/{id}-{slug}/<附件图片文件>` 且正文采用 `![[S10-system/assets/{id}-{slug}/{file}]]` 双链或合法相对路径；原件经 `origin_file` 归档于 `S10-system/archives/` 并清空 `G01-dropzone/`。
+2. **四态分流与默认免独立读图门**：目录导航页（`nav_index` / `index_candidate`）或不足 `300` 字的空壳页未混入正式文库；`G03` 自动核验含图来源已挂载 `assets_dir`，不设空转读图门。
+3. **完整语义切片目录（`slices_dir`）**：入库文档已通过 `packs/source-slice/scripts/slice_build.py build --render-md` 构建并挂载 `slices_dir` 至 `G03-slices/{id}/`，包含 `index.json`、`<ID>-TOC.md`、`<ID>-S0001.md..Sxxxx.md` 与 `<ID>-evidence.json`，各切片 16 位指纹一致、零截断全行覆盖且零物理路径泄露。
 
 ## 判定底线
 
