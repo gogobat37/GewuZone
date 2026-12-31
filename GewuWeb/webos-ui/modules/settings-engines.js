@@ -257,7 +257,10 @@ async function loadEnginesStage({ isRetry = false } = {}) {
     let metaParts = [];
     if (e.id === "opencode") {
       metaParts.push(`端点=${e.host || "127.0.0.1"}:${e.port}`);
-      metaParts.push(`口令=${e.password_configured ? "已配置(0600)" : "未设置"}`);
+      const authDesc = e.bridge_mode === "opencode_service"
+        ? "自动发现(service.json)"
+        : (e.password_configured ? "已配置(0600)" : "未设置");
+      metaParts.push(`口令=${authDesc}`);
     } else if (e.cli_display_path) {
       metaParts.push(`CLI=${e.cli_display_path}`);
     } else if (e.host && e.port) {
@@ -292,11 +295,25 @@ async function loadEnginesStage({ isRetry = false } = {}) {
       const hIn = document.createElement("input"); hIn.type = "text"; hIn.value = e.host || defaultBridgeHost;
       const pIn = document.createElement("input"); pIn.type = "text"; pIn.value = String(e.port || 18771); pIn.style.width = "76px";
       const pwIn = document.createElement("input"); pwIn.type = "password"; pwIn.placeholder = "OPENCODE_SERVER_PASSWORD（留空保留现值）"; pwIn.style.flex = "1";
-      const bSave = document.createElement("button"); bSave.className = "btn btn-sm btn-primary"; bSave.textContent = "保存并连通测试";
+      const bSave = document.createElement("button"); bSave.className = "btn btn-sm btn-primary"; bSave.textContent = (e.status === "installed_idle" ? "启动并连通测试" : "保存并连通测试");
       bSave.onclick = async () => {
-        const r = await apiPost("/api/harness/configure-bridge", { engine: "opencode", host: hIn.value.trim(), port: Number(pIn.value) || 18771, password: pwIn.value });
-        showToast(r.ok && r.reachable && r.auth_ok ? `OpenCode 连通成功！` : (r.message || "连通失败，请核对口令与桥接"), 4500);
-        loadEnginesStage();
+        bSave.disabled = true;
+        try {
+          const r = await apiPost("/api/harness/configure-bridge", { engine: "opencode", host: hIn.value.trim(), port: Number(pIn.value) || 18771, password: pwIn.value });
+          if (r.ok && r.reachable && r.auth_ok) {
+            const okMsg = r.managed_started
+              ? `OpenCode 本地服务已自动启动并连通（${r.host}:${r.port}）！`
+              : (r.bridge_mode === "opencode_service" ? `已自动连通本机 OpenCode 后台服务（${r.host}:${r.port}）！` : "OpenCode 连通成功！");
+            showToast(okMsg, 4500);
+          } else if (r.ok && r.reachable && !r.auth_ok) {
+            showToast("OpenCode 端口已通但口令认证失败，请填入正确的 OPENCODE_SERVER_PASSWORD", 5000);
+          } else {
+            showToast(r.message || "连通失败，请核对口令与桥接", 4500);
+          }
+          await loadEnginesStage();
+        } finally {
+          bSave.disabled = false;
+        }
       };
       form.append(hIn, pIn, pwIn, bSave);
       c.appendChild(form);

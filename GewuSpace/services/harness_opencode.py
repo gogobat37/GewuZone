@@ -22,6 +22,7 @@ import tempfile
 import threading
 import time
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
+from urllib.parse import urlparse
 
 
 def _load_svc_mod(cache_name: str, filename: str) -> Any:
@@ -109,17 +110,287 @@ class HarnessOpencodeMixin:
                 pass
         return cfg
 
+    def _init_opencode_runtime(self, *, enable_bg_watcher: bool = False) -> None:
+        self._managed_oc_proc: Optional[subprocess.Popen] = None
+        self._managed_oc_target: Optional[Tuple[str, int, str]] = None
+        self._managed_oc_lock = threading.Lock()
+        if enable_bg_watcher:
+            self._maybe_start_managed_opencode_bg()
+            self._start_bg_event_watcher()
+
+    @staticmethod
+    def _opencode_mode_label(oc_mode: str) -> str:
+        if oc_mode == "host_bridge":
+            return "本机桥接"
+        if oc_mode == "opencode_service":
+            return "本机后台服务"
+        if oc_mode == "managed_local":
+            return "本地托管服务"
+        return "本地服务"
+
+    def _fetch_opencode_models(self) -> Tuple[int, Any]:
+        st_m, d_m = self._opencode_json("GET", "/api/model", timeout=1.5)
+        if st_m == 200 and isinstance(d_m, Mapping) and not (d_m.get("data") or []):
+            st_all, d_all = self._opencode_json("GET", "/api/model?all=true", timeout=2.0)
+            if st_all == 200 and isinstance(d_all, Mapping) and (d_all.get("data") or []):
+                return st_all, d_all
+        return st_m, d_m
+
+    def _discover_opencode_service_state(self) -> Optional[Tuple[str, int, str]]:
+        """Discover a live OpenCode v2.5+ local background service (`opencode serve --service`) via service.json."""
+        if Path("/.dockerenv").is_file():
+            return None
+        candidates: List[Path] = []
+        xdg_state = str(os.environ.get("XDG_STATE_HOME") or "").strip()
+        if xdg_state:
+            candidates.append(Path(xdg_state).expanduser() / "opencode" / "service.json")
+        home = Path.home()
+        if os.name == "nt":
+            local_app = str(os.environ.get("LOCALAPPDATA") or "").strip()
+            if local_app:
+                candidates.append(Path(local_app) / "opencode" / "service.json")
+            candidates.append(home / ".local" / "state" / "opencode" / "service.json")
+        else:
+            candidates.append(home / ".local" / "state" / "opencode" / "service.json")
+            if sys.platform == "darwin":
+                candidates.append(home / "Library" / "Application Support" / "opencode" / "service.json")
+        seen: set = set()
+        for p in candidates:
+            key = str(p)
+            if key in seen:
+                continue
+            seen.add(key)
+            try:
+                if not p.is_file() or p.is_symlink():
+                    continue
+                obj = json.loads(p.read_text("utf-8", errors="replace"))
+            except (OSError, json.JSONDecodeError, ValueError):
+                continue
+            if not isinstance(obj, Mapping):
+                continue
+            url_s = str(obj.get("url") or "").strip()
+            if not url_s:
+                continue
+            parsed = urlparse(url_s)
+            if parsed.scheme != "http":
+                continue
+            h_s = str(parsed.hostname or "").strip().lower()
+            p_i = int(parsed.port or 0)
+            if h_s not in ("127.0.0.1", "localhost") or p_i < 1 or p_i > 65535:
+                continue
+            pw_s = str(obj.get("password") or "").strip()
+            if _tcp_alive(h_s, p_i, timeout=0.2):
+                return h_s, p_i, pw_s
+        return None
+
+    def _stop_managed_opencode(self) -> None:
+        lock = getattr(self, "_managed_oc_lock", None)
+        proc: Optional[subprocess.Popen] = None
+        if lock is not None:
+            with lock:
+                proc = getattr(self, "_managed_oc_proc", None)
+                self._managed_oc_proc = None
+                self._managed_oc_target = None
+        else:
+            proc = getattr(self, "_managed_oc_proc", None)
+            self._managed_oc_proc = None
+            self._managed_oc_target = None
+        if proc is not None:
+            try:
+                _terminate_proc_tree(proc, wait_sec=1.5)
+            except Exception:  # noqa: BLE001
+                pass
+
+    def _save_opencode_bridge_cfg(self, host: str, port: int, password: str) -> None:
+        self.runtime_root.mkdir(parents=True, exist_ok=True)
+        cfg_p = self._bridge_cfg_path()
+        fd, tmp = tempfile.mkstemp(prefix=".ocb-", suffix=".tmp", dir=str(self.runtime_root))
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fp:
+                fp.write(
+                    json.dumps(
+                        {"host": host, "port": int(port), "password": password, "updated_at": _utc_now()},
+                        ensure_ascii=False,
+                        indent=2,
+                    )
+                    + "\n"
+                )
+                fp.flush()
+                os.fsync(fp.fileno())
+            os.chmod(tmp, 0o600)
+            os.replace(tmp, cfg_p)
+        except Exception:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
+
+    def _start_managed_opencode(
+        self,
+        *,
+        host: str = "127.0.0.1",
+        port: int = 18771,
+        password: str = "",
+        wait_sec: float = 6.0,
+        persist_cfg: bool = False,
+    ) -> Tuple[bool, Dict[str, Any]]:
+        """Spawn a WebOS-managed local `opencode serve` process on loopback when none is listening."""
+        h_clean = str(host or "127.0.0.1").strip().lower()
+        if h_clean not in ("127.0.0.1", "localhost"):
+            return False, {"error_code": "E_OPENCODE_NON_LOOPBACK", "message": "仅支持自动拉起本机回环 OpenCode 服务"}
+        oc_bin = self._find_cli_binary("opencode")
+        if not oc_bin:
+            return False, {"error_code": "E_OPENCODE_NOT_INSTALLED", "message": "未检测到本机 opencode 可执行文件"}
+        p_int = int(port or OPENCODE_PORT)
+        if p_int < 1 or p_int > 65535:
+            p_int = OPENCODE_PORT
+        eff_pw = str(password or "").strip()
+        if not eff_pw:
+            eff_pw = secrets.token_urlsafe(32)
+            persist_cfg = True
+        if persist_cfg:
+            try:
+                self._save_opencode_bridge_cfg("127.0.0.1", p_int, eff_pw)
+            except OSError:
+                pass
+
+        # If target port is already listening and healthy, reuse it without spawning a duplicate.
+        if _tcp_alive("127.0.0.1", p_int, timeout=0.25):
+            existing = self._probe_opencode("127.0.0.1", p_int, eff_pw)
+            if existing.get("reachable") and existing.get("auth_ok"):
+                self._oc_fail_until = 0.0
+                self._oc_catalog_cache = None
+                return True, {"host": "127.0.0.1", "port": p_int, "password": eff_pw, "managed_started": False, "probe": existing}
+            return False, {
+                "error_code": "E_OPENCODE_PORT_IN_USE",
+                "message": f"本机端口 {p_int} 已被占用或口令不匹配，请核对 OPENCODE_SERVER_PASSWORD 或更换端口",
+                "probe": existing,
+            }
+
+        lock = getattr(self, "_managed_oc_lock", None)
+        if lock is None:
+            lock = threading.Lock()
+            self._managed_oc_lock = lock
+        with lock:
+            old_proc = getattr(self, "_managed_oc_proc", None)
+            if old_proc is not None:
+                try:
+                    _terminate_proc_tree(old_proc, wait_sec=1.0)
+                except Exception:  # noqa: BLE001
+                    pass
+                self._managed_oc_proc = None
+                self._managed_oc_target = None
+
+            env = dict(os.environ)
+            env["OPENCODE_SERVER_PASSWORD"] = eff_pw
+            env.pop("OPENCODE_SESSION_ID", None)
+            cwd_p = str(self.ws_root or self.data_root)
+            popen_kw: Dict[str, Any] = {
+                "cwd": cwd_p,
+                "env": env,
+                "stdin": subprocess.DEVNULL,
+                "stdout": subprocess.DEVNULL,
+                "stderr": subprocess.DEVNULL,
+            }
+            if os.name == "nt":
+                popen_kw["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+            else:
+                popen_kw["start_new_session"] = True
+            try:
+                proc = subprocess.Popen(
+                    [oc_bin, "serve", "--hostname", "127.0.0.1", "--port", str(p_int)],
+                    **popen_kw,
+                )
+            except OSError as exc:
+                return False, {"error_code": "E_OPENCODE_SPAWN_FAILED", "message": f"启动本地 OpenCode 服务失败：{exc}"}
+            self._managed_oc_proc = proc
+            self._managed_oc_target = ("127.0.0.1", p_int, eff_pw)
+
+        deadline = time.monotonic() + max(1.0, float(wait_sec))
+        last_probe: Dict[str, Any] = {"reachable": False, "auth_ok": False, "version": "", "default_model": ""}
+        while time.monotonic() < deadline and not self._stop_evt.is_set():
+            if proc.poll() is not None:
+                self._stop_managed_opencode()
+                return False, {"error_code": "E_OPENCODE_EXITED", "message": f"本地 OpenCode 服务提前退出（exit={proc.returncode}）"}
+            if _tcp_alive("127.0.0.1", p_int, timeout=0.2):
+                last_probe = self._probe_opencode("127.0.0.1", p_int, eff_pw)
+                if last_probe.get("reachable") and last_probe.get("auth_ok"):
+                    self._oc_fail_until = 0.0
+                    self._oc_catalog_cache = None
+                    return True, {
+                        "host": "127.0.0.1",
+                        "port": p_int,
+                        "password": eff_pw,
+                        "managed_started": True,
+                        "probe": last_probe,
+                    }
+            time.sleep(0.25)
+
+        return False, {
+            "error_code": "E_OPENCODE_START_TIMEOUT",
+            "message": f"本地 OpenCode 服务启动中，暂未在 {wait_sec:.0f}s 内完成就绪响应（可稍后重试）",
+            "probe": last_probe,
+        }
+
+    def _maybe_start_managed_opencode_bg(self) -> None:
+        """Non-blocking startup helper for standalone `gewu web --desktop` when neither configured port nor OpenCode service is up."""
+        if Path("/.dockerenv").is_file():
+            return
+
+        def _worker() -> None:
+            try:
+                cfg = self._load_opencode_cfg()
+                host = str(cfg.get("host") or OPENCODE_HOST).strip().lower()
+                if host not in ("127.0.0.1", "localhost"):
+                    return
+                port = int(cfg.get("port") or OPENCODE_PORT)
+                if _tcp_alive("127.0.0.1", port, timeout=0.2):
+                    return
+                if port == OPENCODE_PORT and self._discover_opencode_service_state() is not None:
+                    return
+                if not self._find_cli_binary("opencode"):
+                    return
+                pw = str(cfg.get("password") or "").strip()
+                ok, _res = self._start_managed_opencode(
+                    host="127.0.0.1",
+                    port=port,
+                    password=pw,
+                    wait_sec=8.0,
+                    persist_cfg=(not pw),
+                )
+                if ok:
+                    self._oc_fail_until = 0.0
+                    self._oc_catalog_cache = None
+            except Exception:  # noqa: BLE001
+                pass
+
+        threading.Thread(target=_worker, name="gewu-oc-autostart", daemon=True).start()
+
     def _resolve_opencode_target(self) -> Tuple[str, int, str, str]:
         cfg = self._load_opencode_cfg()
         port = int(cfg.get("port") or OPENCODE_PORT)
         pw = str(cfg.get("password") or "").strip()
-        # Prefer container-local Ring 1 (127.0.0.1) if running, else configured host bridge (host.docker.internal)
+        # 1. Prefer container-local / configured loopback Ring 1 (127.0.0.1:<port>) if running.
         if _tcp_alive("127.0.0.1", port, timeout=0.2):
             return "127.0.0.1", port, pw, "ring1_local"
         host = str(cfg.get("host") or OPENCODE_HOST).strip().lower()
         if host not in _ALLOWED_BRIDGE_HOSTS:
             host = OPENCODE_HOST
-        return host, port, pw, ("ring1_local" if host in ("127.0.0.1", "localhost") else "host_bridge")
+        if host not in ("127.0.0.1", "localhost"):
+            return host, port, pw, "host_bridge"
+        # 2. Check WebOS-managed local opencode child if active.
+        managed = getattr(self, "_managed_oc_target", None)
+        if managed and len(managed) == 3:
+            m_host, m_port, m_pw = managed
+            if _tcp_alive(m_host, int(m_port), timeout=0.2):
+                return str(m_host), int(m_port), str(m_pw), "managed_local"
+        # 3. Auto-discover running OpenCode v2.5+ background service (`opencode serve --service`) when using default local port.
+        if port == OPENCODE_PORT:
+            svc = self._discover_opencode_service_state()
+            if svc is not None:
+                return svc[0], svc[1], svc[2], "opencode_service"
+        return host, port, pw, "ring1_local"
 
     def _opencode_headers(self, pw: str) -> Dict[str, str]:
         hdrs = {"Accept": "application/json", "Content-Type": "application/json"}
@@ -227,34 +498,62 @@ class HarnessOpencodeMixin:
         if p_int < 1 or p_int > 65535:
             return {"schema": HARNESS_SCHEMA, "ok": False, "error_code": "E_INVALID_PORT"}
         cur = self._load_opencode_cfg()
-        eff_pw = str(password).strip() if str(password or "").strip() else str(cur.get("password") or "")
-        self.runtime_root.mkdir(parents=True, exist_ok=True)
-        cfg_p = self._bridge_cfg_path()
-        fd, tmp = tempfile.mkstemp(prefix=".ocb-", suffix=".tmp", dir=str(self.runtime_root))
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fp:
-                fp.write(json.dumps({"host": h_clean, "port": p_int, "password": eff_pw, "updated_at": _utc_now()}, ensure_ascii=False, indent=2) + "\n")
-                fp.flush()
-                os.fsync(fp.fileno())
-            os.chmod(tmp, 0o600)
-            os.replace(tmp, cfg_p)
-        except Exception:
-            try:
-                os.unlink(tmp)
-            except OSError:
-                pass
-            raise
+        pw_input = str(password or "").strip()
+        eff_pw = pw_input if pw_input else str(cur.get("password") or "")
+        svc_live = self._discover_opencode_service_state() if h_clean in ("127.0.0.1", "localhost") else None
+        # If the user left password blank and clicked save on the auto-discovered OpenCode service endpoint,
+        # keep using that live service's credential rather than overwriting it with a stale password.
+        if not pw_input and svc_live is not None and h_clean == svc_live[0] and p_int == svc_live[1]:
+            eff_pw = svc_live[2]
+        self._save_opencode_bridge_cfg(h_clean, p_int, eff_pw)
+        self._oc_fail_until = 0.0
+        self._oc_catalog_cache = None
+
         probe = self._probe_opencode(h_clean, p_int, eff_pw)
-        return {
+        managed_started = False
+        bridge_mode = "ring1_local" if h_clean in ("127.0.0.1", "localhost") else "host_bridge"
+        eff_host, eff_port = h_clean, p_int
+        extra_msg = ""
+
+        if not probe["reachable"] and h_clean in ("127.0.0.1", "localhost"):
+            # If user kept default port without entering a new password and OpenCode v2.5+ background service is already running, reuse it directly.
+            if p_int == OPENCODE_PORT and not pw_input and svc_live is not None:
+                svc_probe = self._probe_opencode(svc_live[0], svc_live[1], svc_live[2])
+                if svc_probe.get("reachable") and svc_probe.get("auth_ok"):
+                    probe = svc_probe
+                    eff_host, eff_port = svc_live[0], svc_live[1]
+                    bridge_mode = "opencode_service"
+            if not probe["reachable"] and self._find_cli_binary("opencode"):
+                started, s_info = self._start_managed_opencode(
+                    host="127.0.0.1",
+                    port=p_int,
+                    password=eff_pw,
+                    wait_sec=6.0,
+                    persist_cfg=(not eff_pw),
+                )
+                if started:
+                    probe = s_info.get("probe") or self._probe_opencode("127.0.0.1", p_int, str(s_info.get("password") or eff_pw))
+                    eff_pw = str(s_info.get("password") or eff_pw)
+                    managed_started = bool(s_info.get("managed_started"))
+                    bridge_mode = "managed_local" if managed_started else "ring1_local"
+                elif s_info.get("message"):
+                    extra_msg = str(s_info["message"])
+
+        res_out: Dict[str, Any] = {
             "schema": HARNESS_SCHEMA,
             "ok": True,
             "action": "bridge_configured",
             "engine": "opencode",
-            "host": h_clean,
-            "port": p_int,
+            "host": eff_host,
+            "port": eff_port,
+            "bridge_mode": bridge_mode,
+            "managed_started": managed_started,
             "password_configured": bool(eff_pw),
             **probe,
         }
+        if extra_msg and not (probe.get("reachable") and probe.get("auth_ok")):
+            res_out["message"] = extra_msg
+        return res_out
 
     def _sync_opencode_sessions(self, domain: str = "", scope: str = "") -> bool:
         """Discover existing OpenCode top-level & child subagent sessions so conversations survive app restarts."""
@@ -686,6 +985,8 @@ class HarnessOpencodeMixin:
                 backoff = 1.0
                 if self._oc_online_state is not True:
                     self._oc_online_state = True
+                    self._oc_fail_until = 0.0
+                    self._oc_catalog_cache = None
                     self.event_hub.publish("harness.connection", {"opencode_online": True})
 
                 while not self._stop_evt.is_set():
