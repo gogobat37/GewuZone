@@ -1,4 +1,4 @@
-# gewu-compiled-from: blueprint.yaml | bp_sha16=6f969a8159dd21a1 | content_sha16=952188d1c7bab518
+# gewu-compiled-from: blueprint.yaml | bp_sha16=54ef05fa93246a3b | content_sha16=952188d1c7bab518
 strict_fields: true
 objects:
   compile_job:

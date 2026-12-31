@@ -8,7 +8,7 @@ description: GewuResearch 两档无状态图谱检索（packs/graph-search BM25 
 
 `packs/graph-search/scripts/graph_search.py` 采用纯只读零写盘三层词元切分与字段加权 BM25 + 双链入链权威度与二跳簇凝聚度重排（兼容 `ro` 挂载）：
 
-- **默认严格分区隔离**：自动排除原文 `SRC-` 卡、`_inactive`、`M02-workbench` 与 `S10-system`；主力命中 `MOC`（`G05-moc/`）、`ATM`/`SLP`（`G04-atoms/`）与 `INQ`（`G02-source/`），次选 `G03-slices/` 语义切片。
+- **默认严格分区隔离**：自动排除原文 `SRC-` 卡、`_inactive`、`M02-workbench` 与 `S10-system`；主力命中 `MOC`（`G05-moc/`）、`ATM`（`G04-atoms/`）与 `INQ`（`G02-source/`），次选 `G03-slices/` 语义切片。
 
 1. **第一档**（轻量定位与默认直答档，macOS/Linux 用 `python3` / `./gewu.command`，Windows 用 `python` / `.\gewu.cmd`）：
    - **极简定位（省上下文推荐）**：`--mode locate` 仅返回 `id / title / summary / score`（零正文摘录），命中后再按需 `get --ids` 精读：
@@ -32,4 +32,4 @@ description: GewuResearch 两档无状态图谱检索（packs/graph-search BM25 
 
 - **双媒介分界**：客户端回复一律使用**标准 Markdown**，严禁把库内 `[[卡片全名|自然短语]]`、`> [!abstract]` 或 `==...==` 原样带入对话输出（双链一律还原为自然纯文本）。
 - **不遗漏、不编造、连贯成文**：严格区分已证实事实（`OBJ`）与待验假说（`HYP`）；将检索到的知识重组为结论先行、逻辑顺畅的完整论述，**严禁写成「某卡片提到……」的索引拼盘**；仅在用户明确要求出处时以 `- 《文档标题》（SRC-xxxx）` 标准格式列出，且零宿主机物理路径泄露。
-- **自由对话轻量沉淀（`SLP` 书签通道）**：若自由对话补采了外部权威证据或发现了可复用检索路径（如官方索引页、本机验证法），严禁静默写盘，可在文末用明文选项询问用户是否沉淀为 1 张轻量 `SLP` 书签卡；经用户明确确认后，用 `research put --scope <已有课题> --type slip --set "title=..." --set "source_hint=..."` 直接入账（不走完整 G01–G06 流程）。
+- **自由对话结果按需归档**：若自由对话补采了外部权威证据或可复用检索路径，严禁静默写盘，可在文末用明文选项询问用户是否归入已有课题的 `G02-source/` 或 `M02-workbench/`，经用户明确确认后再执行受控写入。

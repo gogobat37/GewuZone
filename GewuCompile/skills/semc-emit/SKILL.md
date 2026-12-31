@@ -11,4 +11,4 @@ description: GewuCompile 人类十秒前提拍板、一对多文风投影渲染�
 3. **G04 双语句长算子清洗与反向事实终审**：
    - 执行 `./gewu.command semc gate --scope <Scope> --package <EMT_ID> --id G04 --mode check`（与全局共享 `./gewu.command semc tool md_style check-prose` 同源核验中英套话黑名单与句长/词数标准差）。
    - `O2` 档导出 `review-pack --focused`（自动免审继承 `G03` 已过卡片），交独立只读探针按 `rubrics/g4-reverse-fact-diff.md` 执行反向事实比对并 `record-review`。
-4. **定版与 `M03-exports` 纯净导出**：过门后调用 `packs/bundle-export/scripts/bundle_export.py bundle --domain-dir GewuCompile --scope <Scope> --package <EMT_ID>` 导出脱敏成品至 `M03-exports/`。
+4. **定版与 `M03-exports` 纯净导出**：过门后调用 `python3 packs/bundle-export/scripts/bundle_export.py emit --domain-dir GewuCompile --scope <Scope> --package <EMT_ID>` 导出纯净 Markdown、A4 HTML、配图与溯源附录至 `M03-exports/`。

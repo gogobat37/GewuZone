@@ -9071,7 +9071,7 @@ def test_phase3_product_design_md_slimming_and_legacy_evd_compat() -> None:
 
 
 def test_phase4_atlas_declarative_slimming_and_legacy_budget_retirement() -> None:
-    """Phase 4 (SYS-c8437155): GewuResearch pure declarative cartridge (0 private tools, 2 RO hooks), ART role:package closure, unmanaged_dirs, replace_span SLP & legacy_budget retirement."""
+    """Phase 4 (SYS-c8437155): GewuResearch pure declarative cartridge (0 private tools, 2 RO hooks), ART role:package closure, unmanaged_dirs & legacy_budget retirement."""
     from workshop.tool_linter import lint_domain_tools_and_hooks
 
     # 1) Verify ALL 4 online domains have zero legacy_budget and pass strict schema + tool_linter budgets
@@ -9191,7 +9191,7 @@ def test_phase4_atlas_declarative_slimming_and_legacy_budget_retirement() -> Non
 
         dz_doc = sc_dir / "G01-dropzone/raft-paper.md"
         dz_doc.write_text(
-            "# 分布式共识与法定人数机制\n\n## 第一节 多数派交集\n\n任意两个多数派法定人数集合至少共享一个诚实节点，从而避免脑裂并衔接 ==@拜占庭容错== 演进对比。\n\n"
+            "# 分布式共识与法定人数机制\n\n## 第一节 多数派交集\n\n任意两个多数派法定人数集合至少共享一个诚实节点，从而避免脑裂并衔接拜占庭容错演进对比。\n\n"
             "## 第二节 日志提交边界\n\n领导者仅能通过统计当前任期复制过半来推进已提交索引位点。\n",
             "utf-8",
         )
@@ -9215,34 +9215,13 @@ def test_phase4_atlas_declarative_slimming_and_legacy_budget_retirement() -> Non
             assert (sc_dir / f"G03-slices/{src_id}/{must_sl}").is_file(), must_sl
         src_sha = cap_src2["data"]["items"][0]["approval_sha256"]
 
-        # ==@书签== grep via packs/graph-search + atomic SLP creation & replace_span rewrite via microkernel put --batch + preserve-ids reslice
-        p_bm = subprocess.run([sys.executable, "-I", "-B", str(ws / "packs/graph-search/scripts/graph_search.py"), "grep", "--domain-dir", str(dom), "--scope", scope, "--pattern", "==@拜占庭容错==", "--include-source"], capture_output=True, text=True, env=env_a, check=True)
+        # Full-text grep via packs/graph-search + slice verification & slice zone search
+        p_bm = subprocess.run([sys.executable, "-I", "-B", str(ws / "packs/graph-search/scripts/graph_search.py"), "grep", "--domain-dir", str(dom), "--scope", scope, "--pattern", "拜占庭容错", "--include-source"], capture_output=True, text=True, env=env_a, check=True)
         assert src_id in json.loads(p_bm.stdout)["data"]["ids"], p_bm.stdout
-        rc_slp, cap_slp = _run_cli(
-            dom, ws, ["put", "--scope", scope, "--actor", "ResearcherA", "--batch", "-"],
-            stdin_data=json.dumps([
-                {
-                    "alias": "$slp1", "type": "slip", "topic": "2612-共识机制", "project_id": "2612-共识机制",
-                    "title": "拜占庭容错在法定人数中的阈值差异", "source_citations": [f"{src_id}#S0001"],
-                    "body": "# 拜占庭容错在法定人数中的阈值差异\n\n恶意节点场景下需满足三倍加一节点容错下界。\n",
-                },
-                {"id": src_id, "expected_sha": src_sha, "replace_span": [{"old": "==@拜占庭容错==", "new": "==[[$slp1|拜占庭容错]]==", "occurrence": 1}]},
-            ], ensure_ascii=False),
-        )
-        assert rc_slp == 0, cap_slp
-        slp_id = cap_slp["data"]["alias_map"]["$slp1"]
-        _, q_src_bm = _run_cli(dom, ws, ["query", "--scope", scope, "--id", src_id])
-        assert "|拜占庭容错]]==" in q_src_bm["data"]["items"][0]["body"] and slp_id in q_src_bm["data"]["items"][0]["body"]
-        # Re-slice with --preserve-ids after replace_span modified SRC body so G03 slices_dir sha16 matches latest body!
-        p_sl_re = subprocess.run([sys.executable, "-I", "-B", str(ws / "packs/source-slice/scripts/slice_build.py"), "build", "--domain-dir", str(dom), "--scope", scope, "--id", src_id, "--workbench", wb_id, "--min-chars", "50", "--target-chars", "70", "--max-chars", "160", "--render-md", "--preserve-ids"], capture_output=True, text=True, env=env_a, check=True)
-        sl_re_d = json.loads(p_sl_re.stdout)["data"]
-        assert _run_cli(dom, ws, ["put", "--scope", scope, "--actor", "ResearcherA", "--id", src_id, "--set", f"slice_count={sl_re_d['slice_count']}", "--attach", f"slices_dir={sl_re_d['slices_dir']}"])[0] == 0
         p_sv = subprocess.run([sys.executable, "-I", "-B", str(ws / "packs/source-slice/scripts/slice_query.py"), "verify", "--domain-dir", str(dom), "--scope", scope, "--id", src_id], capture_output=True, text=True, env=env_a, check=True)
         assert json.loads(p_sv.stdout)["data"]["verified"] is True, p_sv.stdout
         rc_sch, cap_sch = _run_cli(dom, ws, ["search", "--scope", scope, "--q", "多数派", "--zone", "slices"])
         assert rc_sch == 0 and any(h["source_id"] == src_id for h in cap_sch["data"]["hits"]), cap_sch
-
-        assert _run_cli(dom, ws, ["put", "--scope", scope, "--actor", "ResearcherA", "--id", slp_id, "--touch-fresh"])[0] == 0
         # G05 -> G06 -> G07: ATM distillation, _inactive cold metabolism, graph_search unlinked cluster, MOC, layered SVG & ART package closure
         rc_atm, cap_atm = _run_cli(
             dom, ws, ["put", "--scope", scope, "--actor", "ResearcherA", "--batch", "-"],
@@ -9437,7 +9416,7 @@ def test_phase4_atlas_declarative_slimming_and_legacy_budget_retirement() -> Non
             "# 泛化原文档无损入库回归样本\n\n"
             "正文讨论校验规则时直接引用 待补充、TBD、TODO 字样，说明脱敏正则覆盖 macOS /Volumes/Data、Linux /root/.ssh、/Users/demo/.zshrc 与 C:\\Users\\demo\\cfg.ini；"
             "举例行内反引号双链 `[[PRD-0001#S0003]]`、裸双链 [[外部未建卡|示例]]、嵌入 ![[外部草图.png]]、模板词 {{raw_tpl_var}}、注释 <!-- gewu:auto:start -->、"
-            "宿主机链接 [宿主配置](/Users/demo/secret.yaml) 与未归档相对图 ![截图](../imgs/local-shot.png)，同时保留 ==@零知识证明书签== 待消化。\n\n"
+            "宿主机链接 [宿主配置](/Users/demo/secret.yaml) 与未归档相对图 ![截图](../imgs/local-shot.png)。\n\n"
             "| 场景 | 示例双链 |\n| :--- | :--- |\n| 表格裸双链 | [[表格未建卡|带竖线别名]] |\n\n"
             "- 列表下 4 空格缩进代码围栏：\n\n"
             "    ```json\n"
@@ -9468,7 +9447,7 @@ def test_phase4_atlas_declarative_slimming_and_legacy_budget_retirement() -> Non
         w_sl_d = json.loads(p_w_sl.stdout)["data"]
         assert _run_cli(dom, ws, ["put", "--scope", scope, "--actor", "ResearcherA", "--id", wild_id, "--set", "ingested=true", "--set", f"slice_count={w_sl_d['slice_count']}", "--attach", f"slices_dir={w_sl_d['slices_dir']}"])[0] == 0
         _, q_wild = _run_cli(dom, ws, ["query", "--scope", scope, "--id", wild_id])
-        assert "==@零知识证明书签==" in q_wild["data"]["items"][0]["body"]
+        assert "泛化原文档无损入库回归样本" in q_wild["data"]["items"][0]["body"]
         # Direct interactive source put (bypassing fmt_convert) is also auto-normalized by before_put_source!
         rc_dsrc, cap_dsrc = _run_cli(
             dom, ws,
@@ -9546,7 +9525,7 @@ def test_phase4_atlas_declarative_slimming_and_legacy_budget_retirement() -> Non
             sl_md_p = sc_dir / f"G03-slices/{wsrc_id}/{wsrc_id}-S0001.md"
             sl_md_txt = sl_md_p.read_text("utf-8")
             assert f"S10-system/assets/{wsrc_id}-网页图片与附件测试/" in sl_md_txt, sl_md_txt
-            # Verify G06-artifacts (FIG) & G04-atoms (SLP) store companion images under S10-system/assets/{id}-{slug}/ and keep G02..G06 binary-free!
+            # Verify G06-artifacts (FIG) stores companion images under S10-system/assets/{id}-{slug}/ and keeps G02..G06 binary-free!
             fig_ast_tmp = sc_dir / f"S10-system/tmp/{wb_id}/fig-assets"
             fig_ast_tmp.mkdir(parents=True, exist_ok=True)
             (fig_ast_tmp / "quorum-topo.png").write_bytes(png_bytes)
@@ -9558,10 +9537,6 @@ def test_phase4_atlas_declarative_slimming_and_legacy_budget_retirement() -> Non
             assert (sc_dir / f"S10-system/assets/{fig_id}-多数派拓扑示意/quorum-topo.png").is_file()
             assert (fig_md_p.parent / f"../S10-system/assets/{fig_id}-多数派拓扑示意/quorum-topo.png").resolve().is_file()
             assert f"../S10-system/assets/{fig_id}-多数派拓扑示意/quorum-topo.png" in fig_md_p.read_text("utf-8")
-            rc_slp_a, cap_slp_a = _run_cli(dom, ws, ["put", "--scope", scope, "--actor", "ResearcherA", "--type", "slip", "--set", "project_id=2612-共识机制", "--set", "title=拓扑阈值附图笔记", "--set", "asset_count=1", "--attach", f"assets_dir=S10-system/tmp/{wb_id}/fig-assets", "--body", "# 拓扑阈值附图笔记\n\n![附图](S10-system/assets/{{id}}/quorum-topo.png)\n"])
-            assert rc_slp_a == 0, cap_slp_a
-            slp_a_id = cap_slp_a["data"]["saved_ids"][0]
-            assert (sc_dir / f"S10-system/assets/{slp_a_id}-拓扑阈值附图笔记/quorum-topo.png").is_file()
             # Rogue binary file inside G02-source MUST be rejected by G02 check_card_style.py, and assets_tidy cleans all 3 scenarios!
             rogue_bin = sc_dir / "G02-source/rogue-orphan.png"
             rogue_bin.write_bytes(png_bytes)

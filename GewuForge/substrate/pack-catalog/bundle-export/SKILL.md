@@ -14,6 +14,7 @@ description: 单向只读交付导出技能包（研发自包含交接归档目�
 2. **跨层串联三视角规格书与研究报告 A4 导出**（支持 GFM 表格渲染，串联 `SPEC/THM/CMP/PG/DAT/REQ/SCN`）：
    - 产品三视角规格书：`bundle_export.py spec-doc --domain-dir <Domain> --scope <Scope> [--packages SPEC-1,SPEC-2] [--view requirement|scenario|page] [--label v1]`
    - 深研交付物报告：`bundle_export.py report --domain-dir <Domain> --scope <Scope> [--ids ART-1] [--topic <话题>] [--no-appendix]`
+   - 语义编译纯净稿件导出：`bundle_export.py emit --domain-dir GewuCompile --scope <Scope> [--package EMT-1] [--no-provenance] [--label v1]`（输出脱敏双链后的纯净 Markdown、A4 HTML、伴生配图与可选编译溯源附录至 `M03-exports/`）
 3. **带离线卡片抽屉的原型导览编译与快照备份**：
    - 原型导览：`bundle_export.py tour --domain-dir <Domain> --scope <Scope> [--package SPEC-xxxx]`（单文件内嵌 4 视角聚光灯播放器与离线卡片正文弹窗，兼保留 Obsidian 跳转链接）
    - 导出列表与备份：`bundle_export.py list | backup | verify-backup --domain-dir <Domain> --scope <Scope> ...`

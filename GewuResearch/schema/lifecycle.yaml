@@ -1,4 +1,4 @@
-# gewu-compiled-from: blueprint.yaml | bp_sha16=b13a5ac4275f5f04 | content_sha16=0ae28bc87eaf9bfe
+# gewu-compiled-from: blueprint.yaml | bp_sha16=fafc417fbe614259 | content_sha16=c6dfe9b6bbcc40fe
 objects:
   source: {allow_delete: false}
   atomic:
@@ -10,7 +10,6 @@ objects:
     invariants: [{expr: "not matches(card.body, dicts.methodology.placeholder_regex)", msg: "MOC 主题地图正文禁止残留待补充或 TODO 占位符"}]
     lifecycle_protection: "offline_before_delete"
   figure: {invariants: [{expr: "not matches(card.body, dicts.methodology.placeholder_regex)", msg: "FIG 图解卡正文禁止残留待补充或 TODO 占位符"}]}
-  slip: {invariants: [{expr: "not matches(card.body, dicts.methodology.placeholder_regex)", msg: "SLP 书签解答卡片正文禁止残留待补充或 TODO 占位符"}]}
   project: {invariants: [{expr: "not matches(card.body, dicts.methodology.placeholder_regex)", msg: "PRJ 课题清单正文禁止残留待补充或 TODO 占位符"}], allow_delete: false}
   inquiry: {invariants: [{expr: "not matches(card.body, dicts.methodology.placeholder_regex)", msg: "INQ 问询卡正文禁止残留待补充或 TODO 占位符"}]}
   artifact: {permanent_retirement: true}

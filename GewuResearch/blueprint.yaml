@@ -7,7 +7,8 @@ layout:
   id_mode: "compact_hash"
   scope_mode: "scoped_instance"
   scope_prefix: "GewuResearch"
-  strict_root_clean: false
+  strict_root_clean: true
+  root_files: ["INDEX.md"]
   snapshot_ignore_dirs: ["archives", "assets", "tmp"]
   scan_skip_dirs: ["G01-dropzone", "G03-slices", "M01-decision", "M02-workbench", "S10-system"]
   zones:
@@ -20,7 +21,6 @@ layout:
     inquiry: "G02-source"
     source: "G02-source"
     atomic: "G04-atoms"
-    slip: "G04-atoms"
     moc: "G05-moc"
     figure: "G06-artifacts"
     artifact: "G06-artifacts"
@@ -47,7 +47,7 @@ objects:
     partition: "atomic"
     path_template: "G04-atoms/{id}-{slug}.md"
     cold_path_template: "G04-atoms/_inactive/{id}-{slug}.md"
-    upstream_types: ["source", "slip"]
+    upstream_types: ["source"]
     citation_field: "source_citations"
     prefer_subitem_links: true
     required: ["title", "epistemic_type"]
@@ -63,7 +63,7 @@ objects:
     partition: "moc"
     path_template: "G05-moc/{id}-{slug}.md"
     cold_path_template: "G05-moc/_inactive/{id}-{slug}.md"
-    upstream_types: ["atomic", "source", "slip"]
+    upstream_types: ["atomic", "source"]
     citation_field: "source_citations"
     prefer_subitem_links: true
     required: ["title"]
@@ -87,21 +87,6 @@ objects:
     enums: {figure_kind: ["svg_diagram", "extracted_figure", "architecture_chart", "data_chart"]}
     invariants: [{expr: "not matches(card.body, dicts.methodology.placeholder_regex)", msg: "FIG 图解卡正文禁止残留待补充或 TODO 占位符"}]
     statuses: ["active", "frozen", "offline", "retired"]
-  slip:
-    prefix: "SLP"
-    partition: "slip"
-    path_template: "G04-atoms/{id}-{slug}.md"
-    cold_path_template: "G04-atoms/_inactive/{id}-{slug}.md"
-    types: {asset_count: "int"}
-    attachments:
-      assets_dir: {path: "S10-system/assets/{id}-{slug}", kind: "dir", allowed_exts: [".png", ".jpg", ".jpeg", ".webp", ".svg", ".gif", ".bmp", ".pdf", ".csv", ".txt", ".md", ".json"], sanitize: "none", max_file_bytes: 15728640, max_bytes: 52428800}
-    upstream_types: ["source", "artifact"]
-    citation_field: "source_citations"
-    prefer_subitem_links: true
-    required: ["title"]
-    optional: ["topic", "project_id", "upstream_ids", "source_citations", "summary", "bookmark", "tags", "promoted_to", "source_hint", "asset_count", "prior_active_status", "offline_note", "review_by", "reviewed_at"]
-    invariants: [{expr: "not matches(card.body, dicts.methodology.placeholder_regex)", msg: "SLP 书签解答卡片正文禁止残留待补充或 TODO 占位符"}]
-    statuses: ["captured", "promoted", "archived", "offline", "retired"]
   project:
     prefix: "PRJ"
     partition: "project"
@@ -109,7 +94,7 @@ objects:
     when_path_templates:
       - {when: "card.manifest_stem", path: "MANIFEST-{manifest_stem}.md"}
     cold_path_template: "S10-system/archives/MANIFEST-{project_id}.md"
-    init_subdirs: ["G01-dropzone", "G02-source", "G03-slices", "G04-atoms", "G05-moc", "G06-artifacts", "M01-decision", "M02-workbench", "S10-system/assets", "S10-system/templates", "S10-system/archives", "S10-system/log", "S10-system/history", "S10-system/state", "S10-system/tmp"]
+    init_subdirs: ["G01-dropzone", "G02-source", "G03-slices", "G04-atoms", "G05-moc", "G06-artifacts", "M01-decision", "M02-workbench", "S10-system/assets", "S10-system/templates", "S10-system/archives", "S10-system/logs", "S10-system/history", "S10-system/state", "S10-system/tmp"]
     defaults: {current_round: "01", research_mode: "interactive_focus"}
     required: ["title", "project_id", "research_mode"]
     optional: ["short_title", "manifest_stem", "current_round", "summary", "research_directions", "active_inquiry_id", "active_artifact_ids", "tags", "prior_active_status", "offline_note", "review_by", "reviewed_at", "schema", "domain_id", "domain_title", "cli_alias", "task_id", "current_gate", "gates_json", "signed_deliverables_json", "gate_signoffs_json"]
@@ -170,7 +155,7 @@ gates:
     name: "问询聚焦快轨（INQ 议题收敛与切片直连预检）"
     depends_on: ["G03"]
     target_types: ["inquiry"]
-    status_in: {inquiry: ["draft", "confirmed", "completed", "superseded", "offline", "retired"]}
+    status_in: {inquiry: ["confirmed", "completed", "superseded", "offline", "retired"]}
     enforce_upstream_freshness: true
     question_policy: "D->G06"
     hooks: ["hooks/check_card_style.py"]
@@ -351,7 +336,7 @@ starlark: |-
       + "const byName = (a, b) => a.file.name.localeCompare(b.file.name);\n"
       + "const secs = [\n"
       + "  [\"G02-source（来源与问询）\", \"G02-source\", [\"编号\", \"文档\", \"类型\", \"状态\", \"审批/已读\", \"更新时间\"], p => [p.id ?? \"\", docLink(p), p.object_type ?? \"\", p.status ?? \"\", p.review_by ?? \"\", fmtDate(p)], byName],\n"
-      + "  [\"G04-atoms（原子与书签）\", \"G04-atoms\", [\"编号\", \"文档\", \"认识论\", \"状态\", \"审批/已读\", \"更新时间\"], p => [p.id ?? \"\", docLink(p), p.epistemic_type ?? \"\", p.status ?? \"\", p.review_by ?? \"\", fmtDate(p)], byName],\n"
+      + "  [\"G04-atoms（认识论原子）\", \"G04-atoms\", [\"编号\", \"文档\", \"认识论\", \"状态\", \"审批/已读\", \"更新时间\"], p => [p.id ?? \"\", docLink(p), p.epistemic_type ?? \"\", p.status ?? \"\", p.review_by ?? \"\", fmtDate(p)], byName],\n"
       + "  [\"G05-moc（概念地图）\", \"G05-moc\", [\"编号\", \"文档\", \"覆盖领域\", \"状态\", \"审批/已读\", \"更新时间\"], p => [p.id ?? \"\", docLink(p), p.coverage_domain ?? \"\", p.status ?? \"\", p.review_by ?? \"\", fmtDate(p)], byName],\n"
       + "  [\"G06-artifacts（成果物与图解）\", \"G06-artifacts\", [\"编号\", \"文档\", \"框架/类型\", \"状态\", \"审批/已读\", \"更新时间\"], p => [p.id ?? \"\", docLink(p), p.report_framework ?? p.figure_kind ?? \"\", p.status ?? \"\", p.review_by ?? \"\", fmtDate(p)], byRound],\n"
       + "  [\"M01-decision（冲突裁决）\", \"M01-decision\", [\"文档\", \"状态\", \"更新时间\"], p => [docLink(p), p.status ?? \"\", fmtDate(p)], byName],\n"
@@ -390,7 +375,7 @@ starlark: |-
 
   def before_put_source(old, card, actor, op, dicts):
       nb = norm_card_assets(card, op, "../", True)
-      if op.is_new and len(nb) <= 260000 and matches(nb, FAST_SRC_RE):
+      if len(nb) <= 2000000 and matches(nb, FAST_SRC_RE):
           nb = xform_src(re_sub(r"(?m)^ {4,}((?:`{3,}|~{3,})[^\n]*)$", r"   \1", nb), False)
           nb = re_sub(r"(?<![A-Za-z0-9_.-])/(Users|Volumes|private/var/folders)/", r"/‹\1›/", nb)
           nb = re_sub(r"(?<![A-Za-z0-9_])([A-Za-z]:[\\/])(?i:Users)([\\/])", r"\1‹Users›\2", nb)
@@ -405,10 +390,6 @@ starlark: |-
           patch = merge(patch, {"set": {"asset_path": "S10-system/assets/" + card.id + "-" + slugify(card.title) + "/" + fn}})
       return patch
 
-  def before_put_slip(old, card, actor, op, dicts):
-      nb = norm_card_assets(card, op, "../")
-      return {"body": nb} if nb != card.body else {}
-
   def before_put_artifact(old, card, actor, op, dicts):
       nb = norm_card_assets(card, op, "../")
       return {"body": nb} if nb != card.body else {}
@@ -418,7 +399,7 @@ starlark: |-
       if wiki_img:
           check(not matches(b, DVJS_FENCE_RE), label + " 来源卡正文禁止可执行 dataviewjs 围栏（须降级为 text）：" + card.id)
       if matches(b, G1_BAD_RE) or (wiki_img and matches(b, MD_SRC_IMG_RE)):
-          pr = b if len(b) > 260000 else xform_src(b, True)
+          pr = b if len(b) > 2000000 else xform_src(b, True)
           check(not matches(pr, LEAK_LNK_RE), label + " 正文禁止未脱敏宿主机文件链接：" + card.id)
           check(not matches(pr, LEG_AST_RE), label + " 禁止引用旧附件目录，请统一归档至 S10-system/assets/{id}-{slug}/：" + card.id)
           check(not matches(pr, RAW_IMG_RE), label + " 正文存在未归档至 S10-system/assets/ 的本地图片路径：" + card.id)
@@ -435,9 +416,6 @@ starlark: |-
       chk_pure_assets(card, "FIG")
       ap = strip(str(card.asset_path or ""))
       check((not ap) or starts_with(ap, "S10-system/assets/"), "FIG asset_path 须位于 S10-system/assets/{id}-{slug}/：" + card.id)
-
-  def invariant_slip(card, dicts):
-      chk_pure_assets(card, "SLP")
 
   def invariant_artifact(card, dicts):
       check(not matches(card.body, dicts.methodology.placeholder_regex) and len(strip(card.body)) >= 20, "ART 交付物正文禁止空壳或待补充占位符")
@@ -479,7 +457,7 @@ starlark: |-
       b = src.body
       check(not matches(b, DVJS_FENCE_RE), "G02 来源正文禁止可执行 dataviewjs 围栏（须降级为 text）：" + src.id, blame=[src.id])
       if matches(b, G1_BAD_RE) or matches(b, MD_SRC_IMG_RE):
-          pr = b if len(b) > 260000 else xform_src(b, True)
+          pr = b if len(b) > 2000000 else xform_src(b, True)
           check(not matches(pr, LEAK_LNK_RE), "G02 来源正文禁止未脱敏宿主机链接：" + src.id, blame=[src.id])
           check(not matches(pr, LEG_AST_RE), "G02 来源禁止引用旧附件目录，须归入 S10-system/assets/{id}-{slug}/：" + src.id, blame=[src.id])
           check(not matches(pr, RAW_IMG_RE), "G02 来源正文存在未入库本地图片：" + src.id, blame=[src.id])

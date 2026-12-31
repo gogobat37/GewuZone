@@ -1,4 +1,4 @@
-# gewu-compiled-from: blueprint.yaml | bp_sha16=b13a5ac4275f5f04 | content_sha16=82dfb772f89b562b
+# gewu-compiled-from: blueprint.yaml | bp_sha16=fafc417fbe614259 | content_sha16=e3ba4f508dca643c
 strict_fields: true
 objects:
   source:
@@ -93,7 +93,7 @@ objects:
     partition: "atomic"
     path_template: "G04-atoms/{id}-{slug}.md"
     cold_path_template: "G04-atoms/_inactive/{id}-{slug}.md"
-    upstream_types: ["source", "slip"]
+    upstream_types: ["source"]
     citation_field: "source_citations"
     prefer_subitem_links: true
     required: ["title", "epistemic_type"]
@@ -122,7 +122,7 @@ objects:
     partition: "moc"
     path_template: "G05-moc/{id}-{slug}.md"
     cold_path_template: "G05-moc/_inactive/{id}-{slug}.md"
-    upstream_types: ["atomic", "source", "slip"]
+    upstream_types: ["atomic", "source"]
     citation_field: "source_citations"
     prefer_subitem_links: true
     required: ["title"]
@@ -173,40 +173,6 @@ objects:
       - "reviewed_at"
     enums: {figure_kind: ["svg_diagram", "extracted_figure", "architecture_chart", "data_chart"]}
     statuses: ["active", "frozen", "offline", "retired"]
-  slip:
-    prefix: "SLP"
-    partition: "slip"
-    path_template: "G04-atoms/{id}-{slug}.md"
-    cold_path_template: "G04-atoms/_inactive/{id}-{slug}.md"
-    types: {asset_count: "int"}
-    attachments:
-      assets_dir:
-        path: "S10-system/assets/{id}-{slug}"
-        kind: "dir"
-        allowed_exts: [".png", ".jpg", ".jpeg", ".webp", ".svg", ".gif", ".bmp", ".pdf", ".csv", ".txt", ".md", ".json"]
-        sanitize: "none"
-        max_file_bytes: 15728640
-        max_bytes: 52428800
-    upstream_types: ["source", "artifact"]
-    citation_field: "source_citations"
-    prefer_subitem_links: true
-    required: ["title"]
-    optional:
-      - "topic"
-      - "project_id"
-      - "upstream_ids"
-      - "source_citations"
-      - "summary"
-      - "bookmark"
-      - "tags"
-      - "promoted_to"
-      - "source_hint"
-      - "asset_count"
-      - "prior_active_status"
-      - "offline_note"
-      - "review_by"
-      - "reviewed_at"
-    statuses: ["captured", "promoted", "archived", "offline", "retired"]
   project:
     prefix: "PRJ"
     partition: "project"
@@ -225,7 +191,7 @@ objects:
       - "S10-system/assets"
       - "S10-system/templates"
       - "S10-system/archives"
-      - "S10-system/log"
+      - "S10-system/logs"
       - "S10-system/history"
       - "S10-system/state"
       - "S10-system/tmp"

@@ -7,7 +7,7 @@ description: GewuResearch G01-G02 投递区（G01-dropzone）泛化无损净化�
 ## 1. 双层语义保真净化与分流转译入账（`G01` → `G02`）
 
 1. **双层泛化净化机制**（任意外部原文免手改直入）：
-   - `packs/fmt-convert`（`fmt_sanitize.py`）与 `before_put_source` 协同对任意外部原文执行**不改语义的格式规范化**：外源嵌套 YAML 头转为 ```` ```yaml ```` 块、4 空格缩进围栏对齐、Mermaid `<...>` 与裸括号自动转写或降级 `text` 围栏、外源 `dataviewjs` 围栏自动降级 `text` 防注入、单反引号双链 `` `[[...]]` `` 与裸示例 `[[...]]` / `{{变量}}` / `<!-- gewu:auto:... -->` 升级为安全行内代码、归档图片统一规范为 `![[S10-system/assets/{id}-{slug}/{file}]]` 双链嵌入、未归档相对图片与宿主机路径前缀无损转写为 `/‹Users›/`、`/‹Volumes›/`，且 `SRC` 豁免 `待补充` / `TBD` 拦截；保留 `==@书签==`，原始字节流原样归档于 `S10-system/archives/`。
+   - `packs/fmt-convert`（`fmt_sanitize.py`）与 `before_put_source` 协同对任意外部原文执行**不改语义的格式规范化**：外源嵌套 YAML 头转为 ```` ```yaml ```` 块、4 空格缩进围栏对齐、Mermaid `<...>` 与裸括号自动转写或降级 `text` 围栏、外源 `dataviewjs` 围栏自动降级 `text` 防注入、单反引号双链 `` `[[...]]` `` 与裸示例 `[[...]]` / `{{变量}}` / `<!-- gewu:auto:... -->` 升级为安全行内代码、归档图片统一规范为 `![[S10-system/assets/{id}-{slug}/{file}]]` 双链嵌入、未归档相对图片与宿主机路径前缀无损转写为 `/‹Users›/`、`/‹Volumes›/`，且 `SRC` 豁免 `待补充` / `TBD` 拦截；原始字节流原样归档于 `S10-system/archives/`。
 2. **开启工作台、转译入账与切片挂载**（投递文件位于当前任务的 `G01-dropzone/`；`convert-batch` 默认执行幂等去重，超 `10` 篇自动启用并行转译）：
    ```bash
    ./gewu.command research tool workbench open --scope <任务目录> --title "<任务名>"

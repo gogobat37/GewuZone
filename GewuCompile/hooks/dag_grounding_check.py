@@ -190,6 +190,23 @@ def evaluate_snapshot(snap: Path) -> tuple[list[str], list[str]]:
             ir_id = next(iter(sorted(irs)))
             failures.append(f"{ir_id}: E_LINKER_ORPHANS 存在未并入 IR 骨架的孤岛论断卡 {orphans[:5]}")
             frontier_ids.append(ir_id)
+        for ir_id, ir_meta in sorted(irs.items()):
+            dag_p = snap / "S10-system/ir" / f"{ir_id}-dag.json"
+            if ir_meta.get("dag_sha256") and not dag_p.is_file():
+                failures.append(f"{ir_id}: E_MISSING_DAG_TOPOLOGY 声明了 dag_sha256 但缺少伴生 S10-system/ir/{ir_id}-dag.json")
+                frontier_ids.append(ir_id)
+            elif dag_p.is_file():
+                try:
+                    d_obj = json.loads(dag_p.read_text(encoding="utf-8"))
+                    raw_ns = d_obj.get("nodes") if isinstance(d_obj, dict) else []
+                    n_ids = [str(n.get("id") if isinstance(n, dict) else n).strip() for n in (raw_ns or [])]
+                    bad_ns = [nid for nid in n_ids if nid.startswith("CLM-") and nid not in claims]
+                    if bad_ns:
+                        failures.append(f"{ir_id}: E_DAG_TOPOLOGY_DRIFT 伴生 dag.json 引用不存在或已下线节点 {bad_ns[:5]}")
+                        frontier_ids.append(ir_id)
+                except (OSError, json.JSONDecodeError):
+                    failures.append(f"{ir_id}: E_DAG_TOPOLOGY_CORRUPT 伴生 S10-system/ir/{ir_id}-dag.json 非合法 JSON")
+                    frontier_ids.append(ir_id)
 
     return failures, sorted(dict.fromkeys(frontier_ids))
 

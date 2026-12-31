@@ -27,14 +27,15 @@ def _strip_frontmatter_and_evidence(text: str) -> str:
         norm = norm[:s_auto]
     lines, fence = norm.splitlines(keepends=True), ""
     for idx, ln in enumerate(lines):
-        m = FENCE_RE.match(ln.rstrip("\r\n"))
+        cln = re.sub(r"^(?: {0,3}>\s?)+", "", ln.rstrip("\r\n"))
+        m = FENCE_RE.match(cln)
         if m:
             tok = m.group(1)
             if not fence:
                 fence = tok
             elif tok[0] == fence[0] and len(tok) >= len(fence) and not m.group(2).strip():
                 fence = ""
-        elif not fence and re.match(r"^ {0,3}##\s+证据引用\s*$", ln):
+        elif not fence and re.match(r"^ {0,3}##\s+证据引用\s*$", cln):
             return "".join(lines[:idx])
     return norm
 
@@ -101,7 +102,8 @@ def inspect_markdown(text: str, *, require: bool = False, allow_exempt: bool = F
     fence, info, buf, types, issues = "", "", [], [], []
     b_idx = 0
     for raw in prose.splitlines():
-        m = FENCE_RE.match(raw)
+        cln = re.sub(r"^(?: {0,3}>\s?)+", "", raw)
+        m = FENCE_RE.match(cln)
         if not fence:
             if m and (m.group(1)[0] == "~" or "`" not in m.group(2)):
                 fence, info, buf = m.group(1), m.group(2).strip(), []
@@ -128,7 +130,7 @@ def inspect_markdown(text: str, *, require: bool = False, allow_exempt: bool = F
                     types.append(eff[0].split()[0])
             fence, info, buf = "", "", []
         else:
-            buf.append(raw)
+            buf.append(cln)
     if fence:
         issues.append("存在未闭合的代码围栏")
     if require and not types and not issues:

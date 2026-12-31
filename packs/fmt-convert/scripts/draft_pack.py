@@ -12,14 +12,15 @@ import tool_sdk
 
 FENCE_RE, HEADING_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$"), re.compile(r"^(#{1,6})\s+(.+?)\s*$")
 ICODE_RE, BOLD_RE = re.compile(r"(`+)(?!`)(?:(?!\1).)+?(?<!`)\1"), re.compile(r"(\*\*|~~)([^*\n~]+)(\1)")
-FW_PUNCT = "“”‘’「」『』（）《》，。、；：！？"
-FW_RE, QUANT_RE = re.compile(f"[{FW_PUNCT}]"), re.compile(r"(?:[一二三四五六七八九十百双两](?:大|维)|五步走|八大核心|三大原则|四大支柱)")
+FW_PUNCT = "，。、；：！？"
+FW_RE, QUANT_RE = re.compile(f"[{FW_PUNCT}]"), re.compile(r"(?:[三四五六七八九十百]大(?:核心|支柱|抓手|赋能|底座|矩阵|引擎|法则|铁律)|五步走|八大核心|三大原则|四大支柱)")
+WRAP_PAIRS, PAIR_CHARS = {("“", "”"), ("‘", "’"), ("「", "」"), ("『", "』"), ("（", "）")}, (("“", "”"), ("‘", "’"), ("「", "」"), ("『", "』"), ("（", "）"), ("《", "》"))
 ANTI_AI_RE = re.compile(r"(?:不是[^，。\n]{1,20}而是|与其说[^，。\n]{1,20}不如说|底层逻辑|深度赋能|体验丝滑|丝滑体验|合理展示|酌情处理|综上所述|总而言之|非常荣幸|未来可期)")
 CEREMONY_RE = re.compile(r"(?:架构委员会审批|EAC会签|SAG评审单|十八张矩阵总表)")
 HOST_PATH_RE = re.compile(r"(?<![A-Za-z0-9_.-])/(?:Users|home|root|private|var/folders)/[^\s\"'<>|]+|(?:[A-Za-z]:\\|\\\\[^\\/\s]+\\)[^\s\"'<>|]+")
 SPILL_MARKER_RE = re.compile(r"\[\.\.\.\s*(?:已自动溢写|已按总输出预算溢写|正文已自动溢写|rubric\s*其余)[^\n\]]*(?:_spills/|分段读取)[^\n\]]*\.\.\.\]")
 WIKILINK_RE, TABLE_SEP_RE = re.compile(r"(!?)\[\[([^\]\n]+)\]\]"), re.compile(r"(?m)^\s*\|(?:\s*:?-{3,}:?\s*\|)+\s*$")
-CARD_ID_PFX_RE, RAW_ID_ONLY_RE = re.compile(r"^((?:PRJ|INQ|SRC|ATM|MOC|FIG|SLP|ART)-(?:[0-9]{4,}|[0-9a-f]{6,12}))\b"), re.compile(r"^(?:PRJ|INQ|SRC|ATM|MOC|FIG|SLP|ART)-(?:[0-9]{4,}|[0-9a-f]{6,12})(?:#[A-Za-z0-9_:-]+)?$")
+CARD_ID_PFX_RE, RAW_ID_ONLY_RE = re.compile(r"^((?:PRJ|INQ|SRC|ATM|MOC|FIG|SLP|ART)-(?:[0-9]{4,}|[0-9a-f]{6,12}))\b"), re.compile(r"^(?:PRJ|INQ|SRC|ATM|MOC|FIG|SLP|ART)-(?:[0-9]{4,}|[0-9a-f]{6,12})(?:[#-][A-Za-z0-9_:-]+)?$")
 SLICE_STEM_RE, SLICE_HASH_RE = re.compile(r"^(SRC-(?:[0-9]{4,}|[0-9a-f]{6,12}))-(S\d{4})$"), re.compile(r"^(SRC-(?:[0-9]{4,}|[0-9a-f]{6,12}))(?:-[^#]+)?#(S\d{4})(?::L\d+(?:-L?\d+)?)?$")
 PROSE_SLICE_RE = re.compile(r"\b(SRC-(?:[0-9]{4,}|[0-9a-f]{6,12}))(?:#|-)(S\d{4})\b")
 
@@ -43,8 +44,8 @@ def _collect_live_slices(sroot: Path) -> Set[str]:
 def _unwrap_fw(mk: str, inner: str) -> str:
     pre, suf = "", ""
     while inner and inner[0] in FW_PUNCT: pre, inner = pre + inner[0], inner[1:]
-    while inner and (mp := re.search(r"([（《「『“][^（）《》「」『』“”]+?[）》」』”])$", inner)): suf, inner = mp.group(1) + suf, inner[:mp.start()]
     while inner and inner[-1] in FW_PUNCT: suf, inner = inner[-1] + suf, inner[:-1]
+    while len(inner) >= 2 and (inner[0], inner[-1]) in WRAP_PAIRS: pre, suf, inner = pre + inner[0], inner[-1] + suf, inner[1:-1]
     if not inner.strip(): return pre + suf
     if len(FW_RE.findall(inner)) <= 2: return f"{pre}{mk}{inner}{mk}{suf}"
     hd, sep_c, tl = inner.partition("：")
@@ -84,12 +85,13 @@ def lint_draft(text: str, *, otype: str, fw: str, cites: List[str], slice_keys: 
         if HOST_PATH_RE.search(ln): errs.append(f"L{idx}: 正文检出宿主机绝对物理路径")
         if SPILL_MARKER_RE.search(scrub): errs.append(f"L{idx}: 正文残留微内核查询溢写占位符，禁止将截断预览回写覆盖原卡")
         if fw != "adopted_note":
+            is_q = ln.lstrip().startswith(">")
             for mb in BOLD_RE.finditer(scrub):
                 inn = mb.group(2)
-                if FW_RE.match(inn[:1]) or FW_RE.match(inn[-1:]): errs.append(f"L{idx}: 加粗/删除线内侧紧贴全角标点：{mb.group(0)}")
+                if FW_RE.match(inn[:1]) or FW_RE.match(inn[-1:]) or (inn[:1], inn[-1:]) in WRAP_PAIRS or inn[:1] in "”’」』）》" or inn[-1:] in "“‘「『（《" or any(inn.count(o) != inn.count(c) for o, c in PAIR_CHARS): errs.append(f"L{idx}: 加粗/删除线内侧紧贴或未闭合全角标点：{mb.group(0)}")
                 elif len(FW_RE.findall(inn)) > 2: errs.append(f"L{idx}: 加粗跨度内含超过 2 个全角标点：{mb.group(0)}")
-            if m_q := QUANT_RE.search(scrub): errs.append(f"L{idx}: 检出禁用数词修辞定语 '{m_q.group(0)}'")
-            if m_a := ANTI_AI_RE.search(scrub): errs.append(f"L{idx}: 检出禁用套话或二元对立句式 '{m_a.group(0)}'")
+            if not is_q and (m_q := QUANT_RE.search(scrub)): errs.append(f"L{idx}: 检出禁用数词修辞定语 '{m_q.group(0)}'")
+            if not is_q and (m_a := ANTI_AI_RE.search(scrub)): errs.append(f"L{idx}: 检出禁用套话或二元对立句式 '{m_a.group(0)}'")
             if m_c := CEREMONY_RE.search(scrub): errs.append(f"L{idx}: 检出禁用审批仪式词汇 '{m_c.group(0)}'")
             if mode != "workbench" and re.search(r"`\[\[[A-Z][A-Z0-9]*-(?:\d{3,}|[0-9a-f]{6,12})[^`]*\]\]`", ln): errs.append(f"L{idx}: 正文双链禁止外包反引号")
         line_bad_sl: Set[str] = set()

@@ -1,10 +1,10 @@
-# gewu-compiled-from: blueprint.yaml | bp_sha16=6f969a8159dd21a1 | content_sha16=81e0ea1bcc4443ae
+# gewu-compiled-from: blueprint.yaml | bp_sha16=54ef05fa93246a3b | content_sha16=494e3a52f8db78c8
 enable_carried_pass: true
-max_rounds_before_escalate: 3
-forbid_self_review: false
-allow_degraded_self_review: true
+max_rounds_before_escalate: 2
+forbid_self_review: true
+allow_degraded_self_review: false
 require_verdict_note: true
-require_reviewer_ref: false
+require_reviewer_ref: true
 gates:
   - id: "G01"
     name: "前端规格与证据切片就绪（C01 JOB/PRF 与 S10-system/slices 核验）"

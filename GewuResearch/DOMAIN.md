@@ -21,12 +21,12 @@ GewuResearch-data/GewuResearch-YYMM-8hex/
 ├── G01-dropzone/           # G01 门禁：放入源文档，入库后清空
 ├── G02-source/             # G02 门禁：源文档转义 md（SRC-*, INQ-*）
 ├── G03-slices/             # G03 门禁：md 切片与配图归档核验（<SRC-ID>/index.json + 切片 .md）
-├── G04-atoms/              # G04 慢轨门禁：认识论原子卡与书签卡（ATM-*, SLP-*）
+├── G04-atoms/              # G04 慢轨门禁：认识论原子卡（ATM-*）
 ├── G05-moc/                # G05 慢轨门禁：主题概念地图（MOC-*）
 ├── G06-artifacts/          # G06 汇合终门：成果物交付包与图解卡（ART-* role: package, FIG-*）
 ├── M01-decision/           # 冲突裁决（unmanaged）
 ├── M02-workbench/          # 人类工作台（unmanaged）
-├── S10-system/             # assets / templates / archives / log / history / state / tmp
+├── S10-system/             # assets / templates / archives / logs / history / state / tmp
 └── MANIFEST-YYMM-8hex.md   # 域与任务全量元信息 + dataviewjs 索引
 ```
 

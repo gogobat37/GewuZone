@@ -1689,7 +1689,7 @@ class HarnessBridge(_CLI_MOD.HarnessCliDriversMixin, _OC_MOD.HarnessOpencodeMixi
                 f"[格物 WebOS 自由随手对话模式] scope=default permission={eff_perm}\n"
                 f"- 格物工作区根目录：`{eff_ws_dir}`（网关入口：`{gw_cmd}` · Python：`{py_cmd}`；可直接识别 `AGENTS.md` 与 `.agents/skills/` 技能）\n"
                 f"- 当前为普通交互聊天，**未绑定任何具体业务任务**；请直接、简洁地回应用户的问题或闲聊。\n"
-                f"- **禁止擅自创建新任务目录、初始化作用域或写入业务卡片**；仅当用户明确要求立项、建卡或处理某具体任务时再写入。若自由对话为已有研究课题补全了外部证据或可复用检索路径，可先征得用户确认，再以 `{gw_cmd} research put --scope <已有课题> --type slip` 轻量沉淀 1 张 `SLP` 书签卡（不走完整 G01–G06 流程）。\n"
+                f"- **禁止擅自创建新任务目录、初始化作用域或写入业务卡片**；仅当用户明确要求立项、建卡或处理某具体任务时再写入。\n"
                 f"{actor_line}{compact_block}"
             )
 
@@ -1705,7 +1705,7 @@ class HarnessBridge(_CLI_MOD.HarnessCliDriversMixin, _OC_MOD.HarnessOpencodeMixi
         sess["last_anchored_scope"] = eff_sc
         sess["last_anchored_perm"] = eff_perm
         if cur_dom in ("GewuResearch", "GewuAtlas"):
-            dir_line = "G01-dropzone → G02-source(SRC/INQ) → G03-slices → {慢轨: G04-atoms(ATM/SLP) → G05-moc(MOC) | 快轨: G04F(INQ聚焦)} → G06-artifacts(ART/FIG) + M01-decision + M02-workbench + S10-system"
+            dir_line = "G01-dropzone → G02-source(SRC/INQ) → G03-slices → {慢轨: G04-atoms(ATM) → G05-moc(MOC) | 快轨: G04F(INQ聚焦)} → G06-artifacts(ART/FIG) + M01-decision + M02-workbench + S10-system"
             sk_line = "立项/问询→research-inquiry | 投递入库→research-intake | URL抓取→research-url-ingest | 切片→research-slice | 并行原子/MOC织网→research-distill | 交付报告→research-report | 查库问答→research-qa"
         elif cur_dom == "GewuProduct":
             dir_line = "G01-dropzone → G02-source → G03-slices → G04-figures → G05-strategy → G06-scenario → G07-requirement → G08-group → G09-components → G10-pages → G11-data-rule → G12-prototype → G13-spec + M01-decision + M02-workbench + S10-system"

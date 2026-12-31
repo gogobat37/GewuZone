@@ -1,4 +1,4 @@
-# gewu-compiled-from: blueprint.yaml | bp_sha16=b13a5ac4275f5f04 | content_sha16=45e3cc948f3c3fc0
+# gewu-compiled-from: blueprint.yaml | bp_sha16=fafc417fbe614259 | content_sha16=0c23ccaefa7d21b2
 """GewuResearch starlark_lite 规则集（G01-dropzone..G06-artifacts / G04F 快轨 / M01-decision / M02-workbench / S10-system）。"""
 
 COLD_TUP = ("superseded", "offline", "retired")
@@ -131,7 +131,7 @@ PRJ_DV_SEC = (
     + "const byName = (a, b) => a.file.name.localeCompare(b.file.name);\n"
     + "const secs = [\n"
     + "  [\"G02-source（来源与问询）\", \"G02-source\", [\"编号\", \"文档\", \"类型\", \"状态\", \"审批/已读\", \"更新时间\"], p => [p.id ?? \"\", docLink(p), p.object_type ?? \"\", p.status ?? \"\", p.review_by ?? \"\", fmtDate(p)], byName],\n"
-    + "  [\"G04-atoms（原子与书签）\", \"G04-atoms\", [\"编号\", \"文档\", \"认识论\", \"状态\", \"审批/已读\", \"更新时间\"], p => [p.id ?? \"\", docLink(p), p.epistemic_type ?? \"\", p.status ?? \"\", p.review_by ?? \"\", fmtDate(p)], byName],\n"
+    + "  [\"G04-atoms（认识论原子）\", \"G04-atoms\", [\"编号\", \"文档\", \"认识论\", \"状态\", \"审批/已读\", \"更新时间\"], p => [p.id ?? \"\", docLink(p), p.epistemic_type ?? \"\", p.status ?? \"\", p.review_by ?? \"\", fmtDate(p)], byName],\n"
     + "  [\"G05-moc（概念地图）\", \"G05-moc\", [\"编号\", \"文档\", \"覆盖领域\", \"状态\", \"审批/已读\", \"更新时间\"], p => [p.id ?? \"\", docLink(p), p.coverage_domain ?? \"\", p.status ?? \"\", p.review_by ?? \"\", fmtDate(p)], byName],\n"
     + "  [\"G06-artifacts（成果物与图解）\", \"G06-artifacts\", [\"编号\", \"文档\", \"框架/类型\", \"状态\", \"审批/已读\", \"更新时间\"], p => [p.id ?? \"\", docLink(p), p.report_framework ?? p.figure_kind ?? \"\", p.status ?? \"\", p.review_by ?? \"\", fmtDate(p)], byRound],\n"
     + "  [\"M01-decision（冲突裁决）\", \"M01-decision\", [\"文档\", \"状态\", \"更新时间\"], p => [docLink(p), p.status ?? \"\", fmtDate(p)], byName],\n"
@@ -170,7 +170,7 @@ def before_put_project(old, card, actor, op, dicts):
 
 def before_put_source(old, card, actor, op, dicts):
     nb = norm_card_assets(card, op, "../", True)
-    if op.is_new and len(nb) <= 260000 and matches(nb, FAST_SRC_RE):
+    if len(nb) <= 2000000 and matches(nb, FAST_SRC_RE):
         nb = xform_src(re_sub(r"(?m)^ {4,}((?:`{3,}|~{3,})[^\n]*)$", r"   \1", nb), False)
         nb = re_sub(r"(?<![A-Za-z0-9_.-])/(Users|Volumes|private/var/folders)/", r"/‹\1›/", nb)
         nb = re_sub(r"(?<![A-Za-z0-9_])([A-Za-z]:[\\/])(?i:Users)([\\/])", r"\1‹Users›\2", nb)
@@ -185,10 +185,6 @@ def before_put_figure(old, card, actor, op, dicts):
         patch = merge(patch, {"set": {"asset_path": "S10-system/assets/" + card.id + "-" + slugify(card.title) + "/" + fn}})
     return patch
 
-def before_put_slip(old, card, actor, op, dicts):
-    nb = norm_card_assets(card, op, "../")
-    return {"body": nb} if nb != card.body else {}
-
 def before_put_artifact(old, card, actor, op, dicts):
     nb = norm_card_assets(card, op, "../")
     return {"body": nb} if nb != card.body else {}
@@ -198,7 +194,7 @@ def chk_pure_assets(card, label, wiki_img=False):
     if wiki_img:
         check(not matches(b, DVJS_FENCE_RE), label + " 来源卡正文禁止可执行 dataviewjs 围栏（须降级为 text）：" + card.id)
     if matches(b, G1_BAD_RE) or (wiki_img and matches(b, MD_SRC_IMG_RE)):
-        pr = b if len(b) > 260000 else xform_src(b, True)
+        pr = b if len(b) > 2000000 else xform_src(b, True)
         check(not matches(pr, LEAK_LNK_RE), label + " 正文禁止未脱敏宿主机文件链接：" + card.id)
         check(not matches(pr, LEG_AST_RE), label + " 禁止引用旧附件目录，请统一归档至 S10-system/assets/{id}-{slug}/：" + card.id)
         check(not matches(pr, RAW_IMG_RE), label + " 正文存在未归档至 S10-system/assets/ 的本地图片路径：" + card.id)
@@ -215,9 +211,6 @@ def invariant_figure(card, dicts):
     chk_pure_assets(card, "FIG")
     ap = strip(str(card.asset_path or ""))
     check((not ap) or starts_with(ap, "S10-system/assets/"), "FIG asset_path 须位于 S10-system/assets/{id}-{slug}/：" + card.id)
-
-def invariant_slip(card, dicts):
-    chk_pure_assets(card, "SLP")
 
 def invariant_artifact(card, dicts):
     check(not matches(card.body, dicts.methodology.placeholder_regex) and len(strip(card.body)) >= 20, "ART 交付物正文禁止空壳或待补充占位符")
@@ -259,7 +252,7 @@ def chk_src_body(src):
     b = src.body
     check(not matches(b, DVJS_FENCE_RE), "G02 来源正文禁止可执行 dataviewjs 围栏（须降级为 text）：" + src.id, blame=[src.id])
     if matches(b, G1_BAD_RE) or matches(b, MD_SRC_IMG_RE):
-        pr = b if len(b) > 260000 else xform_src(b, True)
+        pr = b if len(b) > 2000000 else xform_src(b, True)
         check(not matches(pr, LEAK_LNK_RE), "G02 来源正文禁止未脱敏宿主机链接：" + src.id, blame=[src.id])
         check(not matches(pr, LEG_AST_RE), "G02 来源禁止引用旧附件目录，须归入 S10-system/assets/{id}-{slug}/：" + src.id, blame=[src.id])
         check(not matches(pr, RAW_IMG_RE), "G02 来源正文存在未入库本地图片：" + src.id, blame=[src.id])

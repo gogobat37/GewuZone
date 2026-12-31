@@ -10,7 +10,7 @@ _HERE = Path(__file__).resolve().parent
 if str(_HERE) not in sys.path: sys.path.insert(0, str(_HERE))
 for _d in (_HERE.parents[1], _HERE.parents[2] / "tool-catalog", _HERE.parents[2] / "tools"):
     if (_d / "tool_sdk.py").is_file() and str(_d) not in sys.path: sys.path.insert(0, str(_d))
-import handoff_archive, handoff_contracts, tool_sdk, tour_player
+import emit_exporter, handoff_archive, handoff_contracts, tool_sdk, tour_player
 
 COLD_STS = frozenset({"offline", "retired", "superseded", "declined"})
 SKIP_SEG = {"release", "reviews", "_inactive", "G01-dropzone", "G03-slices", "G04-figures", "M01-decision", "M02-workbench", "50-workbench", "60-workbench", "K02-workbench", "S10-system", "K01-decision", "G01a-dropzone", "10-origin", "20-assets", "slices", "30-slices", "35-slice-tags", "40-figures", "45-figure-tags", "21-slices", "97-attic", "evidence"}
@@ -216,15 +216,12 @@ def cmd_report(sroot: Path, sdir: str, edir: str, ids_raw: str, topic: str, incl
     return {"export_dir": folder.relative_to(sroot).as_posix(), **mf}
 
 
-def cmd_tour(sroot: Path, sdir: str, edir: str, pkg_id: str) -> Dict[str, Any]:
-    return tour_player.build_tour(sroot, sdir, edir, pkg_id, _scan_cards(sroot, sdir, edir))
-
-
 def main(argv: Optional[List[str]] = None) -> int:
-    ap = argparse.ArgumentParser(description="Export-only bundle/spec-doc/report/tour/backup generator into 60-exports/")
+    ap = argparse.ArgumentParser(description="Export-only bundle/emit/spec-doc/report/tour/backup generator into 60-exports/")
     sub = ap.add_subparsers(dest="cmd", required=True)
     specs = {
         "bundle": [(("--domain-dir",), dict(required=True)), (("--scope",), dict(default="default")), (("--package", "--spec"), dict(dest="package", required=True)), (("--require-frozen",), dict(action="store_true")), (("--archive",), dict(action="store_true")), (("--no-archive",), dict(action="store_true"))],
+        "emit": [(("--domain-dir",), dict(required=True)), (("--scope",), dict(default="default")), (("--package", "--ids"), dict(dest="package", default="")), (("--no-provenance",), dict(action="store_true")), (("--label",), dict(default=""))],
         "spec-doc": [(("--domain-dir",), dict(required=True)), (("--scope",), dict(required=True)), (("--packages", "--specs"), dict(dest="packages", default="")), (("--view",), dict(choices=["scenario", "requirement", "page"], default="requirement")), (("--label",), dict(default=""))],
         "report": [(("--domain-dir",), dict(required=True)), (("--scope",), dict(default="default")), (("--ids", "--artifacts"), dict(dest="ids", default="")), (("--topic", "--project"), dict(dest="topic", default="")), (("--no-appendix",), dict(action="store_true")), (("--label",), dict(default=""))],
         "tour": [(("--domain-dir",), dict(required=True)), (("--scope",), dict(required=True)), (("--package", "--spec"), dict(dest="package", default=""))],
@@ -248,9 +245,10 @@ def main(argv: Optional[List[str]] = None) -> int:
         else:
             sroot, sc, _, sdir, edir = tool_sdk.resolve_scope_root(Path(a.domain_dir).resolve(), a.scope)
             if a.cmd == "bundle": data = cmd_bundle(sroot, sdir, edir, a.package, require_frozen=bool(a.require_frozen), build_archive=not bool(a.no_archive))
+            elif a.cmd == "emit": data = emit_exporter.build_emit(sroot, sdir, edir, a.package, _clean_label(a.label), not bool(a.no_provenance), _scan_cards(sroot, sdir, edir))
             elif a.cmd == "spec-doc": data = cmd_spec_doc(sroot, sdir, edir, a.packages, a.view, a.label)
             elif a.cmd == "report": data = cmd_report(sroot, sdir, edir, a.ids, a.topic, not bool(a.no_appendix), a.label)
-            elif a.cmd == "tour": data = cmd_tour(sroot, sdir, edir, a.package)
+            elif a.cmd == "tour": data = tour_player.build_tour(sroot, sdir, edir, a.package, _scan_cards(sroot, sdir, edir))
             elif a.cmd == "list":
                 ed = sroot / edir
                 items = [{**json.loads(p.read_text("utf-8")), "dir": p.parent.relative_to(sroot).as_posix()} for p in (sorted(ed.glob("*/export-manifest.json")) if ed.is_dir() else ())]

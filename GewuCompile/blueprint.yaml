@@ -136,11 +136,11 @@ objects:
 
 review_policy:
   enable_carried_pass: true
-  max_rounds_before_escalate: 3
-  forbid_self_review: false
-  allow_degraded_self_review: true
+  max_rounds_before_escalate: 2
+  forbid_self_review: true
+  allow_degraded_self_review: false
   require_verdict_note: true
-  require_reviewer_ref: false
+  require_reviewer_ref: true
 
 gates:
   - id: "G01"

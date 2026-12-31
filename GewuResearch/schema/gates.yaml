@@ -1,4 +1,4 @@
-# gewu-compiled-from: blueprint.yaml | bp_sha16=b13a5ac4275f5f04 | content_sha16=5c7bbc126f33fb2f
+# gewu-compiled-from: blueprint.yaml | bp_sha16=fafc417fbe614259 | content_sha16=b85fb6b913de90f6
 enable_carried_pass: true
 max_rounds_before_escalate: 3
 forbid_self_review: false
@@ -42,7 +42,7 @@ gates:
     name: "问询聚焦快轨（INQ 议题收敛与切片直连预检）"
     depends_on: ["G03"]
     target_types: ["inquiry"]
-    status_in: {inquiry: ["draft", "confirmed", "completed", "superseded", "offline", "retired"]}
+    status_in: {inquiry: ["confirmed", "completed", "superseded", "offline", "retired"]}
     enforce_upstream_freshness: true
     question_policy: "D->G06"
     hooks: ["hooks/check_card_style.py"]

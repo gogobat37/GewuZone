@@ -7,12 +7,12 @@
 - `G01-dropzone/`：放入源文档，入库后清空
 - `G02-source/`：源文档转义 md（`SRC-*.md`）与研究问询（`INQ-*.md`）
 - `G03-slices/`：md 切片（`<SRC-ID>/index.json` + 切片 `.md`），并在 `G03` 同步校验含图来源 `assets_dir` 归档
-- `G04-atoms/`：认识论原子卡（`ATM-*.md`）与书签卡（`SLP-*.md`）
+- `G04-atoms/`：认识论原子卡（`ATM-*.md`）
 - `G05-moc/`：主题概念地图（`MOC-*.md`）
 - `G06-artifacts/`：研究交付包（`ART-*.md`，`role: package`）与图解卡（`FIG-*.md`）
 - `M01-decision/`：冲突裁决归档
 - `M02-workbench/`：人类工作台草稿（豁免检查）
-- `S10-system/`：`assets`、`templates`、`archives`、`log`、`history`、`state`、`tmp`
+- `S10-system/`：`assets`、`templates`、`archives`、`logs`、`history`、`state`、`tmp`
 - `MANIFEST-YYMM-8hex.md`：域与任务全量元信息与索引
 
 **固定 ID 不移动原则**：除 `G01-dropzone` 入库清空、`S10-system/archives` 归档与软删除（`_inactive`）外，文档固定 ID 与路径不移动，仅经 `put --set status=<状态>` 修改状态机。

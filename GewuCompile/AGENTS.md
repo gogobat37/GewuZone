@@ -1,6 +1,6 @@
 # GewuCompile（格物神经符号语义编译工作舱）
 
-本域基于单层封存 `GewuKernel` 构建（别名 `semc`，`domain_tier: assisted`），由单源 `blueprint.yaml` 编译生成 `schema/*` 与 `schema/rules.star`，在 `CMP-YYMM-8hex` 隔离作用域内执行 `O0 / O1 / O2` 三级语义编译与多端导出。
+本域基于单层封存 `GewuKernel` 构建（别名 `semc`，`domain_tier: assisted`），由单源 `blueprint.yaml` 编译生成 `schema/*` 与 `schema/rules.star`，在 `YYMM-8hex`（或显式 `--scope CMP-YYMM-8hex`）隔离作用域内执行 `O0 / O1 / O2` 三级语义编译与多端导出。
 
 ## 1. 冷启动与安全红线
 

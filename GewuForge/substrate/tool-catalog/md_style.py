@@ -14,15 +14,29 @@ RAW_HTML_RE = re.compile(r"</?(?:br|div|span|font|center|script|table|tr|td|th)\
 COMMENT_RE = re.compile(r"<!--(.*?)-->", re.S)
 ALLOWED_COMMENTS = ("gewu:auto:start", "gewu:auto:end", "forge:", "/forge:")
 BOLD_SPAN_RE = re.compile(r"(?:\*\*|~~)([^*\n~]+)(?:\*\*|~~)")
-FULLWIDTH_PUNCT_RE = re.compile(r"[“”‘’「」『』（）《》，。、；：！？]")
-QUANTIFIER_RE = re.compile(r"(?:[一二三四五六七八九十百双两](?:大|维)|五步走|八大核心|三大原则|四大支柱)")
+FULLWIDTH_PUNCT_RE = re.compile(r"[，。、；：！？]")
+QUANTIFIER_RE = re.compile(r"(?:[三四五六七八九十百]大(?:核心|支柱|抓手|赋能|底座|矩阵|引擎|法则|铁律)|五步走|八大核心|三大原则|四大支柱)")
 ANTI_AI_RE = re.compile(r"(?:不是[^，。\n]{1,20}而是|与其说[^，。\n]{1,20}不如说|底层逻辑|深度赋能|体验丝滑|丝滑体验|合理展示|酌情处理|综上所述|总而言之|非常荣幸|未来可期)")
 HOST_PATH_RE = re.compile(r"(?<![A-Za-z0-9_.-])/(?:Users|home|root|private|var/folders)/[^\s\"'<>|]+|(?:[A-Za-z]:\\|\\\\[^\\/\s]+\\)[^\s\"'<>|]+")
 WIKILINK_RE = re.compile(r"\[\[(?:[^\]|]+\|)?([^\]]+)\]\]")
+EN_ABBR_RE = re.compile(r"\b(?:e\.g|i\.e|vs|etc|fig|dr|mr|mrs|ms|no|vol)\.", re.I)
 ZH_PROSE_CLICHES = ("赋能", "抓手", "颗粒度", "组合拳", "闭环生态", "致力于", "旨在", "无独有偶", "显而易见")
 EN_PROSE_CLICHES = ("delve into", "testament to", "rich tapestry", "it is important to note", "in conclusion", "game-changer")
 HTML_TAGS = {"br", "hr", "img", "a", "b", "i", "u", "s", "p", "div", "span", "code", "pre", "table", "tr", "td", "th", "details", "summary", "kbd", "sup", "sub", "mark", "del", "ins", "small", "strong", "em"}
-_QUOTE_PAIRS = {"“": "”", "「": "」", "（": "）", "《": "》"}
+_QUOTE_PAIRS = {"“": "”", "「": "」", "（": "）"}
+_PAIR_CHARS = (("“", "”"), ("‘", "’"), ("「", "」"), ("『", "』"), ("（", "）"), ("《", "》"))
+
+
+def _bad_bold(inner: str) -> Optional[str]:
+    if not inner:
+        return None
+    if FULLWIDTH_PUNCT_RE.match(inner[:1]) or FULLWIDTH_PUNCT_RE.match(inner[-1:]) or (inner[0], inner[-1]) in {("“", "”"), ("‘", "’"), ("「", "」"), ("『", "』"), ("（", "）")} or inner[0] in "”’」』）》" or inner[-1] in "“‘「『（《":
+        return f"修饰符内侧紧贴全角标点（须标点外置）：{inner}"
+    if any(inner.count(op) != inner.count(cl) for op, cl in _PAIR_CHARS):
+        return f"修饰符内含未闭合全角括号或引号：{inner}"
+    if len(FULLWIDTH_PUNCT_RE.findall(inner)) > 2:
+        return "加粗跨度内含超过 2 个全角标点（须取消整段加粗）"
+    return None
 
 
 def split_frontmatter(lines: List[str]) -> Tuple[List[str], List[str]]:
@@ -59,8 +73,13 @@ def extract_pure_prose(text: str) -> str:
         ln = raw_ln.strip()
         if not ln or ln.startswith(("#", "|", ">", "-", "*", "+", "!", "<!--")) or re.match(r"^\d+[.)、]\s", ln):
             continue
-        out.append(WIKILINK_RE.sub(r"\1", ln))
+        out.append(WIKILINK_RE.sub(r"\1", INLINE_CODE_RE.sub("code", ln)))
     return "\n".join(out)
+
+
+def _split_en_sents(prose: str) -> List[str]:
+    norm = EN_ABBR_RE.sub(lambda m: m.group(0).replace(".", ""), re.sub(r"(?<=\d)\.(?=\d)", "_", prose))
+    return [s.strip() for s in re.split(r"[.!?\n]+", norm) if len(s.split()) >= 4]
 
 
 def check_prose_rhythm(text: str, *, lang: str = "auto", min_zh_stdev: float = 5.5, min_en_stdev: float = 4.0) -> Tuple[List[str], Dict[str, Any]]:
@@ -72,17 +91,17 @@ def check_prose_rhythm(text: str, *, lang: str = "auto", min_zh_stdev: float = 5
         hits = [w for w in EN_PROSE_CLICHES if w in low]
         if hits:
             errs.append(f"E_EN_CLICHE: 英文正文散文命中高频 AI 套话 {hits}")
-        sents = [s.strip() for s in re.split(r"[.!?\n]+", prose) if len(s.split()) >= 4]
-        sd = round(statistics.pstdev(len(s.split()) for s in sents), 2) if len(sents) >= 6 else 0.0
-        if len(sents) >= 6 and sd < min_en_stdev:
+        sents = _split_en_sents(prose)
+        sd = round(statistics.pstdev(len(s.split()) for s in sents), 2) if len(sents) >= 4 else 0.0
+        if len(sents) >= 4 and sd < min_en_stdev:
             errs.append(f"E_EN_MONOTONY: 英文散文词数标准差过低 ({sd:.1f} < {min_en_stdev})，请穿插长短句改善节奏")
     else:
         hits = [w for w in ZH_PROSE_CLICHES if w in prose]
         if hits:
             errs.append(f"E_ZH_CLICHE: 中文正文散文命中禁用黑话套话 {hits}")
         sents = [s.strip() for s in re.split(r"[。！？!?；;\n]+", prose) if len(s.strip()) >= 5]
-        sd = round(statistics.pstdev(len(s) for s in sents), 2) if len(sents) >= 6 else 0.0
-        if len(sents) >= 6 and sd < min_zh_stdev:
+        sd = round(statistics.pstdev(len(s) for s in sents), 2) if len(sents) >= 4 else 0.0
+        if len(sents) >= 4 and sd < min_zh_stdev:
             errs.append(f"E_ZH_MONOTONY: 中文散文句长标准差过低 ({sd:.1f} < {min_zh_stdev})，存在机械整齐排比句")
     return errs, {"lang": eff_lang, "sentences": len(sents), "stdev": sd}
 
@@ -117,11 +136,9 @@ def check_text(text: str, *, tier: int = 1, no_table: bool = False, check_prose:
         if no_table and line.lstrip().startswith("|") and "|" in line.lstrip()[1:]:
             issues.append(f"L{idx}: 当前策略文档禁用表格")
         for mb in BOLD_SPAN_RE.finditer(scrub):
-            inner = mb.group(1)
-            if FULLWIDTH_PUNCT_RE.match(inner[:1]) or FULLWIDTH_PUNCT_RE.match(inner[-1:]):
-                issues.append(f"L{idx}: 修饰符内侧紧贴全角标点（须标点外置）：{inner}")
-            elif len(FULLWIDTH_PUNCT_RE.findall(inner)) > 2:
-                issues.append(f"L{idx}: 加粗跨度内含超过 2 个全角标点（须取消整段加粗）")
+            b_err = _bad_bold(mb.group(1))
+            if b_err:
+                issues.append(f"L{idx}: {b_err}")
         hm = HEADING_RE.match(line)
         if hm:
             lvl, htxt = len(hm.group(1)), hm.group(2).strip()
@@ -134,9 +151,10 @@ def check_text(text: str, *, tier: int = 1, no_table: bool = False, check_prose:
                 channels.add("west")
             elif re.match(r"^[一二三四五六七八九十]+[、.]|^（[一二三四五六七八九十]+）", htxt):
                 channels.add("cn")
-        if QUANTIFIER_RE.search(scrub):
+        is_quote = line.lstrip().startswith(">")
+        if not is_quote and QUANTIFIER_RE.search(scrub):
             issues.append(f"L{idx}: 检出数词修辞定语")
-        if ANTI_AI_RE.search(scrub):
+        if not is_quote and ANTI_AI_RE.search(scrub):
             issues.append(f"L{idx}: 检出机械套话或不可测试模糊词")
         if HOST_PATH_RE.search(line):
             issues.append(f"L{idx}: 检出宿主机绝对物理路径")

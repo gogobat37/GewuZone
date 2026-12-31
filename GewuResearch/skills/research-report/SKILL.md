@@ -21,7 +21,7 @@ description: GewuResearch G06 研究交付包（G06-artifacts/ART- role:package 
 
 ## 2. 可选能力：分层可编辑 SVG 配图与 `FIG-*` 图解收编
 
-参考 [SVG 配图规范](references/svg-figure-spec.md) 与 [design-flat-vector.md](references/design-flat-vector.md)，在工作台 `assets/` 子目录校验并收编纯色分层 `.svg` 至 `S10-system/assets/{id}-{slug}/`（`G06-artifacts/FIG-*` 图解说明卡与 `G04-atoms/SLP-*` 书签卡配图同理，保持 `G02`–`G06` 纯文本）：
+参考 [SVG 配图规范](references/svg-figure-spec.md) 与 [design-flat-vector.md](references/design-flat-vector.md)，在工作台 `assets/` 子目录校验并收编纯色分层 `.svg` 至 `S10-system/assets/{id}-{slug}/`（`G06-artifacts/FIG-*` 图解说明卡配图同理，保持 `G02`–`G06` 纯文本）：
 ```bash
 python3 packs/fmt-convert/scripts/fmt_convert.py validate-svg S10-system/tmp/<wb-id>/assets/arch.svg
 ./gewu.command research put --scope <任务目录> --id <ART-ID> --set asset_count=1 --attach assets_dir=S10-system/tmp/<wb-id>/assets

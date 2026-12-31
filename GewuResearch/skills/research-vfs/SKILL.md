@@ -30,4 +30,4 @@ description: GewuResearch 微内核完整性校验（research status/gate G01-G0
 
 - **迭代替代**（`supersede`）：在同一 `research put --scope <任务目录> --batch -` 事务中新建修正后 `ATM`（设置 `supersedes: "<旧ATM-ID>"`）并同步更新关联 `MOC` 双链，随后对旧卡执行 `research trash --scope <任务目录> --id <旧ATM-ID> --mode offline`。
 - **合流归并**（`merge`）：将互补论据合入存活 `ATM` 正文并更新入站引用，将被吸收卡执行 `research trash --scope <任务目录> --mode offline`。
-- **认识论晋升与假说证伪**（`promote` / `falsify`）：将高价值 `SLP` 提炼新建 `ATM`（原卡填 `promoted_to` 或下线），或将获实证支撑的 `HYP` 用 `research put --scope <任务目录> --id <ID> --set epistemic_type=OBJ` 原地转正；被反例推翻的 `HYP` 清理在线引用后执行 `research trash --scope <任务目录> --mode offline`。
+- **认识论晋升与假说证伪**（`promote` / `falsify`）：将获实证支撑的 `HYP` 用 `research put --scope <任务目录> --id <ID> --set epistemic_type=OBJ` 原地转正；被反例推翻的 `HYP` 清理在线引用后执行 `research trash --scope <任务目录> --mode offline`。
