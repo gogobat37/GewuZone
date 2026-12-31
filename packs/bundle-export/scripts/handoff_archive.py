@@ -112,7 +112,7 @@ def _collect_cited_slices(sroot: Path, picked: Dict[str, Dict[str, Any]]) -> Dic
     idx_paths: List[Path] = []
     if sroot.is_dir():
         seen_ip: Set[Path] = set()
-        for pat in ("G03-slices/*/index.json", "**/30-slices/index.json"):
+        for pat in ("G03-slices/*/index.json", "S10-system/slices/*/index.json", "**/30-slices/index.json"):
             for ip in sorted(sroot.glob(pat)):
                 if ip not in seen_ip:
                     seen_ip.add(ip)

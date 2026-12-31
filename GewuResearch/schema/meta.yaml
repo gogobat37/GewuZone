@@ -1,4 +1,4 @@
-# gewu-compiled-from: blueprint.yaml | bp_sha16=c64ec7ada34d0e6b | content_sha16=bc1cb18a5f52ee5a
+# gewu-compiled-from: blueprint.yaml | bp_sha16=b13a5ac4275f5f04 | content_sha16=82dfb772f89b562b
 strict_fields: true
 objects:
   source:
@@ -102,6 +102,7 @@ objects:
       - "project_id"
       - "upstream_ids"
       - "source_citations"
+      - "exact_quote"
       - "summary"
       - "lens"
       - "tags"

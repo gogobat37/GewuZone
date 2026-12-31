@@ -65,7 +65,7 @@ def find_existing_duplicate(ws: Path, alias: str, sc: str, dmeta: Dict[str, Any]
 def _infer_project_id(rel_posix: str, override: str) -> str:
     if override: return override
     pts = Path(rel_posix).parts
-    return pts[1] if ((len(pts) >= 4 and pts[0] == "50-projects" and pts[2] in ("G01-dropzone", "00-dropzone", "05-dropzone")) or (len(pts) >= 3 and pts[0] in ("G01-dropzone", "00-dropzone", "05-dropzone"))) else ""
+    return pts[1] if ((len(pts) >= 4 and pts[0] == "50-projects" and pts[2] in ("C00-dropzone", "G01-dropzone", "00-dropzone", "05-dropzone")) or (len(pts) >= 3 and pts[0] in ("G01-dropzone", "00-dropzone", "05-dropzone"))) else ""
 
 
 def _collect_inputs(sroot: Path, dirs_arg: Sequence[str], files_arg: Sequence[str], project_id: str) -> List[Tuple[Path, str]]:
@@ -76,8 +76,8 @@ def _collect_inputs(sroot: Path, dirs_arg: Sequence[str], files_arg: Sequence[st
             if p.is_file() and not p.is_symlink(): found.append(p.resolve())
     else:
         if dirs_arg: scan_dirs = [dp for d in dirs_arg for dp in [Path(d) if Path(d).is_absolute() else (sroot / d.lstrip("/"))] if dp.is_dir() and not dp.is_symlink()]
-        elif project_id: scan_dirs = [sroot / rel for dz in ("G01-dropzone", "00-dropzone", "05-dropzone") for rel in (f"50-projects/{project_id}/{dz}", f"{dz}/{project_id}", dz) if (sroot / rel).is_dir() and not (sroot / rel).is_symlink()]
-        else: scan_dirs = [*(sroot / dz for dz in ("G01-dropzone", "00-dropzone", "05-dropzone") if (sroot / dz).is_dir() and not (sroot / dz).is_symlink()), *(pd / dz for pd in (sorted((sroot / "50-projects").iterdir()) if (sroot / "50-projects").is_dir() else ()) for dz in ("G01-dropzone", "00-dropzone", "05-dropzone") if pd.is_dir() and not pd.is_symlink() and (pd / dz).is_dir() and not (pd / dz).is_symlink())]
+        elif project_id: scan_dirs = [sroot / rel for dz in ("C00-dropzone", "G01-dropzone", "00-dropzone", "05-dropzone") for rel in (f"50-projects/{project_id}/{dz}", f"{dz}/{project_id}", dz) if (sroot / rel).is_dir() and not (sroot / rel).is_symlink()]
+        else: scan_dirs = [*(sroot / dz for dz in ("C00-dropzone/evidence", "C00-dropzone", "G01-dropzone", "00-dropzone", "05-dropzone") if (sroot / dz).is_dir() and not (sroot / dz).is_symlink()), *(pd / dz for pd in (sorted((sroot / "50-projects").iterdir()) if (sroot / "50-projects").is_dir() else ()) for dz in ("C00-dropzone", "G01-dropzone", "00-dropzone", "05-dropzone") if pd.is_dir() and not pd.is_symlink() and (pd / dz).is_dir() and not (pd / dz).is_symlink())]
         for sd in scan_dirs:
             found.extend(fp.resolve() for fp in sorted(sd.rglob("*")) if fp.is_file() and not fp.is_symlink() and not any(pt.startswith(".") for pt in fp.relative_to(sd).parts))
     seen, out, sreal = set(), [], sroot.resolve()
@@ -157,7 +157,7 @@ def run_convert_batch(dom_p: Path, sc: str, wb_id: str, *, dirs: Sequence[str] =
         if dedup and b_sha in seen_body:
             batch_dups.append({"file": rel_i, "source_sha256": sha_i, "body_sha256": b_sha, "duplicate_of": seen_body[b_sha], "reason": "batch_body_sha256"}); continue
         seen_body[b_sha] = rel_i
-        if sreal in fp_i.parents and (rel_i.startswith(("G01-dropzone/", "00-dropzone/", "05-dropzone/")) or "/G01-dropzone/" in rel_i or "/00-dropzone/" in rel_i or "/05-dropzone/" in rel_i or rel_i.startswith(f"{sdir}/tmp/")): orig_attach = rel_i
+        if sreal in fp_i.parents and (rel_i.startswith(("C00-dropzone/", "G01-dropzone/", "00-dropzone/", "05-dropzone/")) or "/C00-dropzone/" in rel_i or "/G01-dropzone/" in rel_i or "/00-dropzone/" in rel_i or "/05-dropzone/" in rel_i or rel_i.startswith(f"{sdir}/tmp/")): orig_attach = rel_i
         else: orig_attach = tool_sdk.atomic_write_sandbox(sroot, sub_out / f"origin-{fp_i.name}", fp_i.read_bytes(), system_dir=sdir, exports_dir=edir).relative_to(sreal).as_posix()
         set_d: Dict[str, Any] = {"title": str(meta_d.get("detected_title") or fp_i.stem)[:120], "source_kind": "file", "source_name": fp_i.name, **({"request_key": f"sha256:{sha_i}"} if dmeta.get("has_request_key") else {}), **({"project_id": pid_i, "topic": pid_i} if (pid_i and dmeta.get("has_project_id")) else {}), **({"authority_tier": authority_tier} if authority_tier else {})}
         att_d: Dict[str, str] = {"origin_file": orig_attach}

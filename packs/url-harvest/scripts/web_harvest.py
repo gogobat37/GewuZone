@@ -38,7 +38,8 @@ def _detect_asset_link_prefix(dom_dir: Path) -> Tuple[str, bool, bool]:
     txt = mp.read_text("utf-8", errors="ignore") if (mp.is_file() and not mp.is_symlink()) else ""
     if m := re.search(r'assets_dir:\s*(?:\{[^\n]*?\bpath:\s*|\n\s+path:\s*)"([^"]+)"', txt):
         ap = m.group(1)
-        return ("../" + ap.replace("{id}", "{{id}}").rstrip("/") + "/", True, ("21-slices/" in txt)) if ap.startswith("90-system/assets/") else (("./" + "20-assets/{{id}}/", True, False) if "{id}" in ap else (("./" + "20-assets/", True, False) if ap.startswith("{card_dir}/") else ("", False, False)))
+        is_wiki = ("21-slices/" in txt) or ("G03-slices/" in txt and bool(re.search(r'\b"?ingested"?\b', txt)))
+        return ("../" + ap.replace("{id}", "{{id}}").rstrip("/") + "/", True, is_wiki) if ap.startswith(("90-system/assets/", "S10-system/assets/")) else (("./" + "20-assets/{{id}}/", True, False) if "{id}" in ap else (("./" + "20-assets/", True, False) if ap.startswith("{card_dir}/") else ("", False, False)))
     return "", False, False
 
 
@@ -230,7 +231,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             waves = [json.loads(x) for x in ckpt.read_text("utf-8").splitlines() if x.strip()] if ckpt.is_file() else []
             urls = list(dict.fromkeys(u for w in waves for u in (w.get("pending_urls") or []))) if a.cmd == "resume" else [u.strip() for u in re.split(r"[\r\n,]+", a.urls) if u.strip().startswith(("http://", "https://"))]
             if getattr(a, "dropzone", False):
-                dz_roots = [*(sroot / dz for dz in ("G01-dropzone", "00-dropzone", "05-dropzone") if (sroot / dz).is_dir() and not (sroot / dz).is_symlink()), *(p / dz for p in (sorted((sroot / "50-projects").iterdir()) if (sroot / "50-projects").is_dir() else ()) for dz in ("G01-dropzone", "00-dropzone", "05-dropzone") if p.is_dir() and not p.is_symlink() and (p / dz).is_dir() and not (p / dz).is_symlink())]
+                dz_roots = [*(sroot / dz for dz in ("C00-dropzone", "G01-dropzone", "00-dropzone", "05-dropzone") if (sroot / dz).is_dir() and not (sroot / dz).is_symlink()), *(p / dz for p in (sorted((sroot / "50-projects").iterdir()) if (sroot / "50-projects").is_dir() else ()) for dz in ("C00-dropzone", "G01-dropzone", "00-dropzone", "05-dropzone") if p.is_dir() and not p.is_symlink() and (p / dz).is_dir() and not (p / dz).is_symlink())]
                 for fp in (f for dz_r in dz_roots for f in sorted(dz_r.rglob("*")) if f.is_file() and not f.is_symlink() and f.suffix.lower() in (".url", ".urls", ".txt", ".md")):
                     raw_u = fp.read_text("utf-8-sig", errors="ignore")
                     pr = parse_url_request(raw_u)

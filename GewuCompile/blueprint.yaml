@@ -153,14 +153,23 @@ gates:
     enforce_upstream_freshness: true
     question_policy: "D->G04"
     hooks: ["hooks/dag_grounding_check.py"]
+    conditional_checks:
+      - when: 'any(j.compile_tier != "O0" for j in cards.compile_job)'
+        required_objects: ["claim"]
   - id: "G03"
     name: "神经符号分片探针与 IR 骨架锁定（物理剥离盲审与熔断转假设）"
     depends_on: ["G02"]
     target_types: ["claim", "ir_graph"]
+    status_in: {ir_graph: ["locked", "frozen"]}
     enforce_upstream_freshness: true
     question_policy: "D->G04"
     hooks: ["hooks/dag_grounding_check.py"]
-    rubric: "rubrics/g3-neural-probe.md"
+    conditional_checks:
+      - when: 'any(j.compile_tier != "O0" for j in cards.compile_job)'
+        required_objects: ["claim", "ir_graph"]
+      - when: 'any(j.compile_tier == "O2" for j in cards.compile_job)'
+        required_objects: ["claim", "ir_graph"]
+        rubric: "rubrics/g3-neural-probe.md"
   - id: "G04"
     name: "后端多目标文风发射与反向事实定版（假设清零与双语散文清洗）"
     depends_on: ["G03"]
@@ -174,7 +183,6 @@ gates:
     human_signoff_required: true
     freeze_on_signoff: true
     hooks: ["hooks/prose_style_check.py"]
-    rubric: "rubrics/g4-reverse-fact-diff.md"
     conditional_checks:
       - when: 'pkg.compile_tier == "O1"'
         required_objects: ["claim", "ir_graph"]
@@ -182,6 +190,7 @@ gates:
       - when: 'pkg.compile_tier == "O2"'
         required_objects: ["claim", "ir_graph"]
         hooks: ["hooks/dag_grounding_check.py"]
+        rubric: "rubrics/g4-reverse-fact-diff.md"
 
 starlark: |-
   """GewuCompile starlark_lite 进程内纯函数守卫（零 I/O、必然停机、< 5ms）。"""

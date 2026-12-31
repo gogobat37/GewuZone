@@ -92,10 +92,12 @@ def evaluate_snapshot(snap: Path) -> tuple[list[str], list[str]]:
                     dst[str(m["id"])] = m
 
     active_jobs = {k: v for k, v in jobs.items() if v.get("object_type") == "compile_job"}
-    if not active_jobs or all(v.get("compile_tier") == "O0" for v in active_jobs.values()):
+    non_o0_jobs = {k: v for k, v in active_jobs.items() if v.get("compile_tier") != "O0"}
+    if not non_o0_jobs:
         return [], []
     if not claims:
-        return [], []
+        jid = next(iter(sorted(non_o0_jobs)))
+        return [f"{jid}: E_EMPTY_CLAIMS O1/O2 编译模式至少须入账 1 张 CLM 论断卡"], [jid]
 
     slice_map = _load_slice_map(snap)
     raw_errors: dict[str, list[str]] = {}
@@ -103,6 +105,12 @@ def evaluate_snapshot(snap: Path) -> tuple[list[str], list[str]]:
     color: dict[str, int] = {cid: 0 for cid in claims}
 
     for cid, meta in claims.items():
+        jref = str(meta.get("job_id") or "").strip()
+        jmeta = active_jobs.get(jref) or next(iter(non_o0_jobs.values()))
+        exp_em = str(jmeta.get("evidence_mode") or "").strip()
+        got_em = str(meta.get("evidence_mode") or "").strip()
+        if exp_em and got_em and exp_em != got_em:
+            raw_errors.setdefault(cid, []).append(f"{cid}: E_EVIDENCE_MODE_MISMATCH 论断 evidence_mode={got_em!r} 与作业契约 {exp_em!r} 不一致")
         for raw_u in meta.get("upstream_ids") or []:
             uid = str(raw_u).split("#", 1)[0].strip()
             if uid.startswith("CLM-"):
@@ -111,17 +119,25 @@ def evaluate_snapshot(snap: Path) -> tuple[list[str], list[str]]:
                 else:
                     up_adj[cid].append(uid)
 
-    def dfs(u: str) -> bool:
+    path_stk: list[str] = []
+    cyc_nodes: set[str] = set()
+
+    def dfs(u: str) -> None:
         color[u] = 1
+        path_stk.append(u)
         for p in up_adj[u]:
-            if color[p] == 1 or (color[p] == 0 and dfs(p)):
-                return True
+            if color[p] == 1:
+                cyc_nodes.update(path_stk[path_stk.index(p) :])
+            elif color[p] == 0:
+                dfs(p)
+        path_stk.pop()
         color[u] = 2
-        return False
 
     for cid in sorted(claims):
-        if color[cid] == 0 and dfs(cid):
-            raw_errors.setdefault(cid, []).append(f"{cid}: E_DAG_CYCLE 检测到循环论证环路")
+        if color[cid] == 0:
+            dfs(cid)
+    for cid in sorted(cyc_nodes):
+        raw_errors.setdefault(cid, []).append(f"{cid}: E_DAG_CYCLE 检测到循环论证环路")
 
     counters = 0
     facets_seen: set[str] = set()
@@ -132,11 +148,12 @@ def evaluate_snapshot(snap: Path) -> tuple[list[str], list[str]]:
             counters += 1
         elif kind == "FACT":
             refs = _claim_slice_refs(meta)
-            ref = refs[0] if refs else ""
-            if ref not in slice_map:
-                raw_errors.setdefault(cid, []).append(f"{cid}: E_MISSING_SLICE 未在 S10-system/slices 中找到切片 {ref}")
-            elif not _quote_matches(slice_map[ref], str(meta.get("exact_quote") or "")):
-                raw_errors.setdefault(cid, []).append(f"{cid}: E_QUOTE_MISMATCH 切片 {ref} 未匹配到 exact_quote 原文子串")
+            bad_refs = [r for r in refs if r not in slice_map]
+            if not refs or bad_refs:
+                miss_r = bad_refs[0] if bad_refs else "<empty>"
+                raw_errors.setdefault(cid, []).append(f"{cid}: E_MISSING_SLICE 未在 S10-system/slices 中找到切片 {miss_r}")
+            elif not any(_quote_matches(slice_map[r], str(meta.get("exact_quote") or "")) for r in refs):
+                raw_errors.setdefault(cid, []).append(f"{cid}: E_QUOTE_MISMATCH 切片 {refs[0]} 未匹配到 exact_quote 原文子串")
 
     dirty_set = set(raw_errors.keys())
 
@@ -155,9 +172,8 @@ def evaluate_snapshot(snap: Path) -> tuple[list[str], list[str]]:
     frontier_ids = [cid for cid in sorted(dirty_set) if not has_dirty_ancestor(cid)] or sorted(dirty_set)
     failures = [msg for cid in frontier_ids for msg in raw_errors[cid]]
 
-    first_job = next(iter(active_jobs.values()))
-    is_o2 = any(v.get("compile_tier") == "O2" for v in active_jobs.values())
-    req_facets = {str(x).strip() for x in (first_job.get("required_facets") or []) if str(x).strip()}
+    is_o2 = any(v.get("compile_tier") == "O2" for v in non_o0_jobs.values())
+    req_facets = {str(x).strip() for jv in non_o0_jobs.values() for x in (jv.get("required_facets") or []) if str(x).strip()}
     missing_f = sorted(req_facets - facets_seen)
     anchor_id = next(iter(sorted(claims)))
     if is_o2 and counters < 1:

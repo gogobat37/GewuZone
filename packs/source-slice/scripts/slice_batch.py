@@ -60,8 +60,9 @@ def run_build_batch(dom: Path, sc: str, wb_id: str, *, ids_arg: str = "", from_p
     if not all_ids: raise ValueError("build-batch 须通过 --ids 或 --from-put-result 提供至少 1 个来源卡片 ID")
     local_map = _load_local_body_map(batch_manifest, sroot, sdir)
     mtxt = (dom / "schema/meta.yaml").read_text("utf-8", errors="ignore") if (dom / "schema/meta.yaml").is_file() else ""
-    auto_dir = bool(re.search(r"^\s+slices_dir:\s*$", mtxt, re.M) and not re.search(r"^\s+slices_index:\s*$", mtxt, re.M))
-    is_atlas_sl = ("21-slices/" in mtxt) or ("G01-文献入库/slices/" in mtxt)
+    auto_dir = bool(re.search(r"^\s+slices_dir\s*:", mtxt, re.M) and not re.search(r"^\s+slices_index\s*:", mtxt, re.M))
+    has_ing = bool(re.search(r'\b"?ingested"?\b', mtxt))
+    is_atlas_sl = has_ing or ("21-slices/" in mtxt) or ("G01-文献入库/slices/" in mtxt)
     use_render = bool(render_md or auto_dir)
 
     find_prev, plan_fn, pres_fn, verify_fn, render_fn, figs_fn = helpers["find_prev"], helpers["plan"], helpers["preserve"], helpers["verify"], helpers["render"], helpers["figs"]
@@ -119,7 +120,7 @@ def run_build_batch(dom: Path, sc: str, wb_id: str, *, ids_arg: str = "", from_p
             if use_render:
                 out_dir = wdir / f"{cid}-slices"; render_fn(sroot, out_dir, cid, idx_obj, sdir, edir, src_meta, is_atlas_slices=is_atlas_sl)
                 rel_dir = out_dir.relative_to(sroot).as_posix()
-                set_d: Dict[str, Any] = {"slice_count": len(res["slices"]), **({"ingested": True} if is_atlas_sl else {})}
+                set_d: Dict[str, Any] = {"slice_count": len(res["slices"]), **({"ingested": True} if has_ing else {})}
                 return {"id": cid, "slice_count": len(res["slices"]), "op": {"id": cid, "set": set_d, "attach": {"slices_dir": rel_dir}}, "slices_dir": rel_dir}, None
             out_p = tool_sdk.atomic_write_sandbox(sroot, wdir / f"{cid}-slices.json", json.dumps(idx_obj, ensure_ascii=False, indent=2) + "\n", system_dir=sdir, exports_dir=edir)
             rel_f = out_p.relative_to(sroot).as_posix()

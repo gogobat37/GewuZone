@@ -1,29 +1,29 @@
 {
-  "assets_files_sha16": "3189d4fff7c63f40",
+  "assets_files_sha16": "71d1402ef5ea442c",
   "domain_id": "GewuCompile",
   "file_count": 20,
   "files": {
     "AGENTS.md": "dc2c8e643f259fdf",
     "DOMAIN.md": "87692f4ffb3f6c75",
-    "blueprint.yaml": "4b285f2db64603ab",
+    "blueprint.yaml": "6f969a8159dd21a1",
     "gewu": "335d0eb93104b38b",
-    "hooks/dag_grounding_check.py": "e1c47e9f794a4ebc",
+    "hooks/dag_grounding_check.py": "45aa27c546d772f2",
     "hooks/prose_style_check.py": "c41351c5ce796862",
     "rubrics/g3-neural-probe.md": "246f5e8349a04c6a",
     "rubrics/g4-reverse-fact-diff.md": "fe2d719be98985a3",
-    "schema/gates.yaml": "5042fde30634e4c8",
-    "schema/layout.yaml": "2808ef856579117e",
-    "schema/meta.yaml": "660dde3a55cc4368",
-    "schema/rules.star": "6622a40ee8595c3d",
+    "schema/gates.yaml": "79e939a5509ba8e2",
+    "schema/layout.yaml": "4fa45d725fe04052",
+    "schema/meta.yaml": "b10264b3a630073f",
+    "schema/rules.star": "0bc947786498937b",
     "skills/semc-emit/SKILL.md": "3892a2b20c3defab",
-    "skills/semc-ir/SKILL.md": "bd48581233bd576f",
+    "skills/semc-ir/SKILL.md": "023d90f428918e7a",
     "skills/semc-plan/SKILL.md": "eec3f26a3e60820f",
     "skills/semc-plan/profiles/en-tech-essay.md": "71888a41c3816977",
     "skills/semc-plan/profiles/zh-arch-rfc.md": "1ab52a9e83301e5f",
     "skills/semc-plan/profiles/zh-geek-essay.md": "34dbf6dd457d18db",
     "templates/trial-seed.json": "58186d2f93c1fa3b",
-    "tools/ir_ingest.py": "b95105b8da9e276d"
+    "tools/ir_ingest.py": "8d99efd3d35d96bb"
   },
   "schema": "gewu.domain-assets-seal/v1",
-  "sealed_at": "2026-12-31T10:09:16Z"
+  "sealed_at": "2026-12-31T15:11:14Z"
 }

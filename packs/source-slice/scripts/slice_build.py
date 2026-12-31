@@ -125,10 +125,10 @@ def plan_adaptive(content: str, doc_id: str, min_c: int = 800, target_c: int = 2
 
 
 def _find_prev_index(sroot: Path, sdir: str, cid: str) -> Optional[Dict[str, Any]]:
-    skip_top, skip_seg = {sdir.split("/")[0], "00-index", "00-dropzone", "05-dropzone", "60-exports", "70-exports", "60-workbench", "K02-workbench", "_shadows", "_rehearsals"}, {"tmp", "history", "release", "reviews", "50-workbench", "60-workbench", "K02-workbench", "S10-system", "_inactive"}
+    skip_top, skip_seg, sys_sl = {sdir.split("/")[0], "00-index", "00-dropzone", "05-dropzone", "60-exports", "70-exports", "60-workbench", "K02-workbench", "_shadows", "_rehearsals"}, {"tmp", "history", "release", "reviews", "50-workbench", "60-workbench", "K02-workbench", "S10-system", "_inactive"}, (*Path(sdir).parts, "slices")
     cands = [sroot / f"G03-slices/{cid}/index.json", sroot / f"G01-文献入库/slices/{cid}/index.json", *(sorted(sroot.glob(f"50-projects/*/G01-文献入库/slices/{cid}/index.json")) if sroot.is_dir() else ()), sroot / f"40-memory/21-slices/{cid}/index.json", sroot / sdir / f"slices/{cid}/index.json", *(sorted(sroot.rglob("30-slices/index.json")) if sroot.is_dir() else ())]
     for ip in cands:
-        if ip.is_file() and not ip.is_symlink() and not ((pts := ip.relative_to(sroot).parts)[0] in skip_top and ip.parent.name != cid) and not any(p.startswith(".") or p in skip_seg for p in pts) and str((obj := json.loads(ip.read_text("utf-8"))).get("source_id") or "").strip() == cid:
+        if ip.is_file() and not ip.is_symlink() and not ((pts := ip.relative_to(sroot).parts)[0] in skip_top and pts[: len(sys_sl)] != sys_sl and ip.parent.name != cid) and not any(p.startswith(".") or p in skip_seg for p in (pts[len(sys_sl) :] if pts[: len(sys_sl)] == sys_sl else pts)) and str((obj := json.loads(ip.read_text("utf-8"))).get("source_id") or "").strip() == cid:
             return obj
     return None
 

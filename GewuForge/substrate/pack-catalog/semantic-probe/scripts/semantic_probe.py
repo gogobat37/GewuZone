@@ -128,23 +128,30 @@ def run_verify_grounding(scope_root: Path, system_dir: str, cards_dirs: List[str
         if kind in ("FACT", "OBJ") or quote:
             if not refs:
                 raw_errs.setdefault(cid, []).append(f"{cid}: E_MISSING_SLICE_REF 缺少精确到 #Sxxxx 的语义切片锚点")
-            elif refs[0] not in slices:
-                raw_errs.setdefault(cid, []).append(f"{cid}: E_MISSING_SLICE 未找到切片 {refs[0]}")
-            elif quote and not _quote_matches(slices[refs[0]], quote):
-                raw_errs.setdefault(cid, []).append(f"{cid}: E_QUOTE_MISMATCH 切片 {refs[0]} 未匹配到 exact_quote 归一化子串 (>=92%)")
+            else:
+                bad_refs = [r for r in refs if r not in slices]
+                if bad_refs:
+                    raw_errs.setdefault(cid, []).append(f"{cid}: E_MISSING_SLICE 未找到切片 {bad_refs[0]}")
+                elif quote and not any(_quote_matches(slices[r], quote) for r in refs):
+                    raw_errs.setdefault(cid, []).append(f"{cid}: E_QUOTE_MISMATCH 切片 {refs[0]} 未匹配到 exact_quote 归一化子串 (>=92%)")
 
-    def _dfs(u: str) -> bool:
+    path_stk, cyc_nodes = [], set()
+    def _dfs(u: str) -> None:
         color[u] = 1
+        path_stk.append(u)
         for p in up_adj[u]:
-            if color[p] == 1 or (color[p] == 0 and _dfs(p)):
-                return True
+            if color[p] == 1:
+                cyc_nodes.update(path_stk[path_stk.index(p) :])
+            elif color[p] == 0:
+                _dfs(p)
+        path_stk.pop()
         color[u] = 2
-        return False
 
     for cid in sorted(cards):
-        if color[cid] == 0 and _dfs(cid):
-            raw_errs.setdefault(cid, []).append(f"{cid}: E_DAG_CYCLE 检测到循环依赖环路")
-
+        if color[cid] == 0:
+            _dfs(cid)
+    for cid in sorted(cyc_nodes):
+        raw_errs.setdefault(cid, []).append(f"{cid}: E_DAG_CYCLE 检测到循环依赖环路")
     dirty = set(raw_errs.keys())
 
     def _has_dirty_anc(st: str) -> bool:
@@ -165,47 +172,63 @@ def run_verify_grounding(scope_root: Path, system_dir: str, cards_dirs: List[str
 
 
 def _window_around(slice_txt: str, hint: str, win: int) -> str:
-    lines = slice_txt.splitlines()
-    key = _norm(hint)[:12]
-    for i, ln in enumerate(lines):
-        if key and key in _norm(ln):
-            return "\n".join(lines[max(0, i - win) : min(len(lines), i + win + 1)])
+    lines, key = slice_txt.splitlines(), _norm(hint)[:12]
+    for span in ((1, 2, 3) if key else ()):
+        for i in range(max(0, len(lines) - span + 1)):
+            if key in _norm("".join(lines[i : i + span])):
+                return "\n".join(lines[max(0, i - win) : min(len(lines), i + span + win)])
     return "\n".join(lines[: 2 * win + 1])
+
+
+def _extract_dec_summary(df: Path) -> str:
+    parsed = _parse_card_fm(df)
+    if parsed:
+        meta, body = parsed
+        ttl = str(meta.get("title") or meta.get("answer") or "").strip() or next((ln.lstrip("# ").strip() for ln in body.splitlines() if ln.strip()), "")
+        return f"{meta.get('id', df.stem)}: {ttl}"[:160]
+    return next((ln.strip()[:120] for ln in df.read_text("utf-8", errors="replace").splitlines() if ln.strip() and ln.strip() != "---"), df.stem)
+
+
+def _load_disk_card_meta(scope_root: Path) -> Dict[str, Dict[str, Any]]:
+    out: Dict[str, Dict[str, Any]] = {}
+    for cd in ("C03-claims", "C04-ir", "G04-atoms", "G05-atoms", "G07-requirement"):
+        for fp in (sorted((scope_root / cd).glob("*.md")) if (scope_root / cd).is_dir() and not (scope_root / cd).is_symlink() else ()):
+            if parsed := _parse_card_fm(fp):
+                out[str(parsed[0]["id"])] = parsed[0]
+    return out
+
+
+def _parent_premises(ups: List[Any], cmap: Dict[str, Dict[str, Any]], disk_meta: Dict[str, Dict[str, Any]]) -> List[Dict[str, str]]:
+    return [
+        {"id": str(pid), "assertion": str(((cmap.get(str(pid)) or {}).get("meta") or disk_meta.get(str(pid)) or {}).get("assertion") or (cmap.get(str(pid)) or {}).get("title") or "")}
+        for pid in ups
+        if str(pid) in cmap or str(pid) in disk_meta
+    ]
 
 
 def run_pack_probes(scope_root: Path, system_dir: str, wb_dir: Path, rp_obj: Dict[str, Any], axiom: str, win: int) -> Dict[str, Any]:
     rp = rp_obj.get("data") if isinstance(rp_obj.get("data"), dict) and "cards" in rp_obj["data"] else rp_obj
-    slices = _load_all_slices(scope_root, system_dir)
-    decisions: List[str] = []
+    slices, disk_meta = _load_all_slices(scope_root, system_dir), _load_disk_card_meta(scope_root)
     dec_dir = scope_root / system_dir / "decisions"
-    if dec_dir.is_dir() and not dec_dir.is_symlink():
-        for df in sorted(dec_dir.glob("DEC-*.md"))[:20]:
-            decisions.append(df.read_text("utf-8", errors="replace").splitlines()[0][:120])
+    decisions = [_extract_dec_summary(df) for df in (sorted(dec_dir.glob("DEC-*.md"))[:20] if dec_dir.is_dir() and not dec_dir.is_symlink() else ())]
     cmap = {str(c["id"]): c for c in (rp.get("cards") or []) if isinstance(c, dict) and c.get("id")}
-    shards = rp.get("shards") or [{
-        "shard_index": 1,
-        "card_ids": rp.get("uncarried_card_ids") or list(cmap.keys()),
-        "payload_template": (rp.get("review_contract") or {}).get("payload_template") or {},
-    }]
+    shards = rp.get("shards") or [{"shard_index": 1, "card_ids": rp.get("uncarried_card_ids") or list(cmap.keys()), "payload_template": (rp.get("review_contract") or {}).get("payload_template") or {}}]
     written: List[str] = []
     for sh in shards:
         items = []
         for cid in sh.get("card_ids") or []:
-            card = cmap.get(cid)
-            if not card:
+            if not (card := cmap.get(cid)):
                 continue
-            meta = card.get("meta") or {}
-            body = str(card.get("body") or "")
-            kind = str(meta.get("epistemic_kind") or meta.get("epistemic_type") or card.get("object_type") or "").upper()
-            assertion = str(meta.get("assertion") or meta.get("title") or body.splitlines()[0] if body else "")
-            refs = _extract_refs({**meta, "upstream_ids": card.get("upstream_ids") or []}, body)
-            if kind in ("DEDUCTION", "COUNTER", "SYN"):
-                parents = [
-                    {"id": pid, "assertion": str((cmap[pid].get("meta") or {}).get("assertion") or cmap[pid].get("title") or "")}
-                    for pid in (card.get("upstream_ids") or [])
-                    if pid in cmap
-                ]
-                items.append({"card_id": cid, "probe_mode": "DEDUCTION_MISSING_PREMISE_HUNT", "direct_premises": parents, "target_assertion": assertion})
+            meta = {**(disk_meta.get(cid) or {}), **(card.get("meta") or {})}
+            body, otype = str(card.get("body") or ""), str(card.get("object_type") or meta.get("object_type") or "")
+            kind = str(meta.get("epistemic_kind") or meta.get("epistemic_type") or otype or "").upper()
+            assertion = str(meta.get("assertion") or meta.get("core_thesis") or meta.get("title") or (body.splitlines()[0] if body.strip() else ""))
+            ups = list(card.get("upstream_ids") or meta.get("upstream_ids") or [])
+            refs = _extract_refs({**meta, "upstream_ids": ups}, body)
+            if otype == "ir_graph":
+                items.append({"card_id": cid, "probe_mode": "IR_SKELETON_CONSISTENCY", "core_thesis": assertion, "linked_claims": _parent_premises(ups, cmap, disk_meta), "assumption_summary": str(meta.get("assumption_summary") or ""), "body_excerpt": body[:1200]})
+            elif kind in ("DEDUCTION", "COUNTER", "SYN"):
+                items.append({"card_id": cid, "probe_mode": "DEDUCTION_MISSING_PREMISE_HUNT", "direct_premises": _parent_premises(ups, cmap, disk_meta), "target_assertion": assertion})
             elif kind in ("ASSUMPTION", "HYP", "PREMISE", "AXIOM"):
                 items.append({"card_id": cid, "probe_mode": "ASSUMPTION_CLARITY", "target_assertion": assertion, "convention_tagged": ("[惯例默认" in body or "[推断" in body)})
             else:
@@ -214,14 +237,7 @@ def run_pack_probes(scope_root: Path, system_dir: str, wb_dir: Path, rp_obj: Dic
                 win_txt = _window_around(slices.get(ref, ""), quote, win) if ref in slices else ""
                 items.append({"card_id": cid, "probe_mode": "FACT_OR_HARD_RULE_GROUNDING", "slice_ref": ref, "adjacent_source_window": win_txt, "exact_quote": str(meta.get("exact_quote") or ""), "target_assertion": assertion, "convention_tagged": ("[惯例默认" in body or "[推断" in body), "archived_decisions": decisions})
         fname = f"probe-shard-{sh.get('shard_index', 1)}.json"
-        payload = json.dumps({
-            "domain_axiom_header": axiom[:160],
-            "isolation_rule": "各条目物理隔离，仅凭相邻 3 行原文窗口、直接父卡、已归档 DEC 决策或显式 [惯例默认] 标记裁决，严禁脑补未声明硬约束",
-            "pack_digest": rp.get("pack_digest", ""),
-            "shard_index": sh.get("shard_index", 1),
-            "items": items,
-            "submit_template": sh.get("payload_template") or {},
-        }, ensure_ascii=False, indent=2) + "\n"
+        payload = json.dumps({"domain_axiom_header": axiom[:160], "isolation_rule": "各条目物理隔离，仅凭相邻 3 行原文窗口、直接父卡、已归档 DEC 决策或显式 [惯例默认] 标记裁决，严禁脑补未声明硬约束", "pack_digest": rp.get("pack_digest", ""), "shard_index": sh.get("shard_index", 1), "items": items, "submit_template": sh.get("payload_template") or {}}, ensure_ascii=False, indent=2) + "\n"
         tool_sdk.atomic_write_sandbox(scope_root, wb_dir / fname, payload, system_dir=system_dir)
         written.append(fname)
     return {"pack_digest": rp.get("pack_digest", ""), "shard_files": written, "shard_count": len(written)}
@@ -243,26 +259,16 @@ def run_mine_plan(scope_root: Path, system_dir: str, threshold: int, batch_size:
 def main(argv: Optional[Sequence[str]] = None) -> int:
     ap = argparse.ArgumentParser(description="Cross-WorkPod neuro-symbolic grounding verifier, 3-line isolated micro-probe packer & anti-dilution planner")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    p1 = sub.add_parser("verify-grounding")
-    p1.add_argument("--domain-dir", required=True)
-    p1.add_argument("--scope", default="")
-    p1.add_argument("--cards-dir", default="C03-claims,G05-atoms,G07-requirement")
-    p2 = sub.add_parser("pack-probes")
-    p2.add_argument("--domain-dir", required=True)
-    p2.add_argument("--scope", default="")
-    p2.add_argument("--workbench", required=True)
-    p2.add_argument("--review-pack-file", required=True)
-    p2.add_argument("--axiom-header", default="严守可逆体验明牌直通与不可逆硬约束零无据脑补红线。")
-    p2.add_argument("--window", type=int, default=3)
-    p3 = sub.add_parser("mine-plan")
-    p3.add_argument("--domain-dir", required=True)
-    p3.add_argument("--scope", default="")
-    p3.add_argument("--threshold", type=int, default=30)
-    p3.add_argument("--batch-size", type=int, default=12)
+    for cn, fls in (
+        ("verify-grounding", [("--domain-dir", dict(required=True)), ("--scope", dict(default="")), ("--cards-dir", dict(default="C03-claims,G04-atoms,G05-atoms,G07-requirement"))]),
+        ("pack-probes", [("--domain-dir", dict(required=True)), ("--scope", dict(default="")), ("--workbench", dict(required=True)), ("--review-pack-file", dict(required=True)), ("--axiom-header", dict(default="严守可逆体验明牌直通与不可逆硬约束零无据脑补红线。")), ("--window", dict(type=int, default=3))]),
+        ("mine-plan", [("--domain-dir", dict(required=True)), ("--scope", dict(default="")), ("--threshold", dict(type=int, default=30)), ("--batch-size", dict(type=int, default=12))]),
+    ):
+        sp = sub.add_parser(cn)
+        for fl, kw in fls:
+            sp.add_argument(fl, **kw)
     args = ap.parse_args(argv)
-    sr: Optional[Path] = None
-    ddir = Path(args.domain_dir).resolve()
-    sc_id = ""
+    sr, ddir, sc_id = None, Path(args.domain_dir).resolve(), ""
     try:
         sr, sc_id, _al, sdir, _edir = tool_sdk.resolve_scope_root(ddir, args.scope)
         if args.cmd == "verify-grounding":

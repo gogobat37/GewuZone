@@ -1,11 +1,11 @@
 {
-  "assets_files_sha16": "f15a2d9de11bb84e",
+  "assets_files_sha16": "d5c6a51054270de6",
   "domain_id": "GewuResearch",
   "file_count": 36,
   "files": {
     "AGENTS.md": "43064ccd00c23022",
     "DOMAIN.md": "a330cc93d4599ba0",
-    "blueprint.yaml": "c64ec7ada34d0e6b",
+    "blueprint.yaml": "b13a5ac4275f5f04",
     "gewu": "335d0eb93104b38b",
     "hooks/check_card_style.py": "07846f29df881b9d",
     "hooks/check_report_citations.py": "1b5cd8dd94da2fb3",
@@ -20,12 +20,12 @@
     "rules/framework-general-research.md": "e26551e9395c528a",
     "rules/inquiry-and-intake.md": "dda620fff8991e8c",
     "rules/research-modes.md": "4b59edbc4127f7fc",
-    "schema/gates.yaml": "44d6f7a431f56427",
-    "schema/layout.yaml": "efa13949b667a053",
-    "schema/lifecycle.yaml": "f9988b41a40748e0",
-    "schema/meta.yaml": "345bf7dac90abce5",
-    "schema/methodology.yaml": "d9e60f2710764a73",
-    "schema/rules.star": "b0cc04f9191c7de1",
+    "schema/gates.yaml": "7dd6c21fc8b2a88b",
+    "schema/layout.yaml": "0a99ab890490332a",
+    "schema/lifecycle.yaml": "4c80563477633dcc",
+    "schema/meta.yaml": "a4b5de53849fadba",
+    "schema/methodology.yaml": "86ab01e946daa70b",
+    "schema/rules.star": "babe05d9a0f74476",
     "skills/research-distill/SKILL.md": "c4170de8e612a7e4",
     "skills/research-distill/references/theory-foundations.md": "cefed0a135de1fcc",
     "skills/research-harvest/SKILL.md": "2de28f6945fd8c94",
@@ -41,5 +41,5 @@
     "skills/research-vfs/SKILL.md": "0d5808ddd0ac58ba"
   },
   "schema": "gewu.domain-assets-seal/v1",
-  "sealed_at": "2026-12-31T13:59:44Z"
+  "sealed_at": "2026-12-31T15:11:14Z"
 }

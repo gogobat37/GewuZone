@@ -48,14 +48,14 @@
 <!-- /forge:gewu-ticket:entry -->
 
 <!-- forge:gewuresearch:entry -->
-## GewuResearch 域入口（格物深研知识工程与自治深研域）
+## GewuResearch 域入口（格物深研知识工程与自治深研工作舱）
 
 - **域入口与总纲**：[GewuResearch/AGENTS.md](GewuResearch/AGENTS.md) · [GewuResearch/DOMAIN.md](GewuResearch/DOMAIN.md)
 - **标准命令**：`./gewu.command research status | describe | search | put | query | trash | gate | tool | ops`
 <!-- /forge:gewuresearch:entry -->
 
 <!-- forge:gewucompile:entry -->
-## GewuCompile 域入口（格物语义编译写作域）
+## GewuCompile 域入口（格物神经符号语义编译工作舱）
 
 - **域入口与总纲**：[GewuCompile/AGENTS.md](GewuCompile/AGENTS.md) · [GewuCompile/DOMAIN.md](GewuCompile/DOMAIN.md)
 - **标准命令**：`./gewu.command semc status | describe | search | put | query | trash | gate | tool | ops`

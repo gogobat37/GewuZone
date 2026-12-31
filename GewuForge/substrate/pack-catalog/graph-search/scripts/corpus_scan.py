@@ -8,7 +8,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 COLD_STS = frozenset({"superseded", "offline", "retired", "declined", "archived"})
 FENCE_RE, CODE_OR_WL_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$"), re.compile(r"(`+[^`\n]+`+)|(?<!!)\[\[([^\]\n]+)\]\]")
 _ABSTRACT_RE = re.compile(r"(?m)^>\s*\[!abstract\]-?\s*(.+)$")
-_SKIP_DIRS = frozenset({"00-index", "G01-dropzone", "00-dropzone", "05-dropzone", "G01a-dropzone", "S10-system", "M01-decision", "K01-decision", "60-exports", "70-exports", "_shadows", "_rehearsals", "release", "20-assets"})
+_SKIP_DIRS = frozenset({"00-index", "C00-dropzone", "G01-dropzone", "00-dropzone", "05-dropzone", "G01a-dropzone", "S10-system", "M01-decision", "K01-decision", "M03-exports", "60-exports", "70-exports", "_shadows", "_rehearsals", "release", "20-assets"})
 _WB_DIRS = frozenset({"M02-workbench", "50-workbench", "60-workbench", "K02-workbench"})
 
 
@@ -31,10 +31,11 @@ def _zone_and_topic(rel: str, m: Dict[str, Any]) -> Tuple[str, str, str]:
     zmap = {"slices": ("slices", dt or "source_slice"), "21-slices": ("slices", dt or "source_slice"), "30-slices": ("slices", dt or "source_slice"), "22-atomics": ("atomics", "atomic"), "23-moc": ("moc", "moc"), "24-figures": ("figures", "figure"), "40-figures": ("figures", "figure"), "25-slips": ("slips", "slip"), "97-attic": ("attic", dt or "atomic")}
     top_z = {"10-inquiry": "inquiry", "20-library": "library", "30-artifacts": "artifacts", "50-workbench": "workbench", "60-workbench": "workbench", "K02-workbench": "workbench", "10-journal": "journal", "G04-交付物": "artifacts"}
     tpc0 = str(m.get("project_id") or m.get("topic") or "0000-default")
-    g_map = {"G03-slices": ("slices", "source_slice"), "G04-figures": ("figures", "figure"), "G06-moc": ("moc", "moc"), "G07-artifacts": ("artifacts", "artifact")}
+    g_map = {"G03-slices": ("slices", "source_slice"), "G04-figures": ("figures", "figure"), "G05-moc": ("moc", "moc"), "G06-moc": ("moc", "moc")}
     if pts[0] in g_map: return g_map[pts[0]][0], (dt or g_map[pts[0]][1]), tpc0
     if pts[0] == "G02-source": return ("inquiry", "inquiry", tpc0) if (dt == "inquiry" or pts[-1].startswith("INQ-")) else ("library", dt or "source", tpc0)
-    if pts[0] == "G05-atoms": return ("slips", "slip", tpc0) if (dt == "slip" or pts[-1].startswith("SLP-")) else ("atomics", dt or "atomic", tpc0)
+    if pts[0] in ("G04-atoms", "G05-atoms"): return ("slips", "slip", tpc0) if (dt == "slip" or pts[-1].startswith("SLP-")) else ("atomics", dt or "atomic", tpc0)
+    if pts[0] in ("G06-artifacts", "G07-artifacts"): return ("figures", "figure", tpc0) if (dt == "figure" or pts[-1].startswith("FIG-")) else ("artifacts", dt or "artifact", tpc0)
     if pts[0] == "G01-文献入库":
         tpc = str(m.get("project_id") or m.get("topic") or "0000-default")
         if len(pts) >= 2 and pts[1] == "slices": return "slices", (dt or "source_slice"), tpc

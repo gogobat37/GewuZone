@@ -51,7 +51,7 @@ objects:
     citation_field: "source_citations"
     prefer_subitem_links: true
     required: ["title", "epistemic_type"]
-    optional: ["topic", "project_id", "upstream_ids", "source_citations", "summary", "lens", "tags", "confidence", "falsification_cond", "supersedes", "superseded_by", "slice_anchors", "prior_active_status", "offline_note", "review_by", "reviewed_at"]
+    optional: ["topic", "project_id", "upstream_ids", "source_citations", "exact_quote", "summary", "lens", "tags", "confidence", "falsification_cond", "supersedes", "superseded_by", "slice_anchors", "prior_active_status", "offline_note", "review_by", "reviewed_at"]
     enums: {epistemic_type: ["OBJ", "SUB", "SYN", "HYP"], confidence: ["high", "medium", "exploratory"]}
     invariants:
       - {expr: "not matches(card.body, dicts.methodology.placeholder_regex)", msg: "ATM 原子卡正文禁止残留待补充或 TODO 占位符"}

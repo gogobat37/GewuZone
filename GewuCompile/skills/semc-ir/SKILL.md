@@ -11,6 +11,7 @@ description: GewuCompile 中端大语料防稀释采矿、自由思考建图、L
    - 在 `S10-system/tmp/wb-*/raw-ir.txt` 先以 `<thinking>` 推演论点依赖与反方失效边界，再输出含 `job_id` 与 `claims[{id, kind, facet, assertion, upstream_ids, slice_ref, exact_quote}]` 的 JSON（有源 `FACT` 必填切片锚点与摘录，无源 `pure_gen` 禁用 `FACT` 且精确百分比必填 `ASSUMPTION`）。
    - 执行 `python3 GewuCompile/tools/ir_ingest.py ingest-ir --raw-file <wb>/raw-ir.txt --out-batch <wb>/claims-batch.json --job-id <JOB_ID> --evidence-mode <grounded|pure_gen>`，再经 `./gewu.command semc put --scope <Scope> --batch S10-system/tmp/<wb>/claims-batch.json` 原子写入 `C03-claims/`。
 3. **G02 符号硬门与 CSP 根因微创回溯**：执行 `./gewu.command semc gate --scope <Scope> --id G02 --mode check`；若返回最上游根因 `blame_ids`，仅局部修补根因卡，严禁整图重写。
-4. **G03 物理剥离 3 行微探针与两轮熔断**（`O2` 必跑，`O1` 直接锁 `IR-*`）：
-   - 导出分片包 `./gewu.command semc gate --scope <Scope> --id G03 --mode review-pack --focused --shards 2`，调用 `ir_ingest.py pack-probes`（或 `packs/semantic-probe`）生成仅含相邻 `3` 行原文窗口或直接父卡的脱敏分片，派独立签到只读 `reviewer` 核验后 `record-review --partial`。
-   - 单卡连续 `2` 轮未决立即熔断转 `ASSUMPTION`，在 `open_questions` 写入 `"[D->G04] 待拍板前提：...（A: 推荐方案 / B: 收缩边界 / C: 停机补料）"`，汇总锁定 `C04-ir/IR-*.md`（`status=locked`）。
+4. **G03 骨架落盘与物理剥离 3 行微探针**（`O2` 必跑盲审，`O1` 锁 `IR-*` 后直接过门）：
+   - 先汇总所有活跃 `CLM-*` 创建并锁定 `C04-ir/IR-*.md`（`status=locked`）；`O1` 档直接执行 `./gewu.command semc gate --scope <Scope> --id G03 --mode check` 过门。
+   - `O2` 档在锁定 `IR-*` 后导出分片包 `./gewu.command semc gate --scope <Scope> --id G03 --mode review-pack --focused --shards 2`，调用 `ir_ingest.py pack-probes`（或 `packs/semantic-probe`）生成仅含相邻 `3` 行原文窗口、直接父卡与 `IR` 骨架的脱敏分片，派独立签到只读 `reviewer` 核验后 `record-review --partial`。
+   - 单卡连续 `2` 轮未决立即熔断转 `ASSUMPTION`（修订后对 `IR-*` 执行 `put --touch-fresh` 刷新快照），在 `open_questions` 写入 `"[D->G04] 待拍板前提：...（A: 推荐方案 / B: 收缩边界 / C: 停机补料）"`。

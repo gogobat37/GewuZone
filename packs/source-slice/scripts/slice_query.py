@@ -34,15 +34,14 @@ def _read_cold_dir(dom: Path) -> str:
 
 
 def _find_slice_indices(sroot: Path, sdir: str = "90-system", *, active_ids: Optional[Set[str]] = None, cold_dir: str = "_inactive") -> Tuple[Dict[str, Dict[str, Any]], Dict[str, Path]]:
-    out, dirs = {}, {}
+    out, dirs, sys_sl = {}, {}, (*Path(sdir).parts, "slices")
     skip_top = {sdir.split("/")[0], "00-index", "00-dropzone", "05-dropzone", "60-exports", "70-exports", "60-workbench", "K02-workbench", "_shadows", "_rehearsals"}
     skip_seg = {"tmp", "history", "release", "reviews", "50-workbench", "60-workbench", "K02-workbench", "S10-system", "K01-decision", "G01a-dropzone", *({cold_dir} if cold_dir else set())}
     def _ingest(ip: Path) -> None:
-        if not ip.is_file() or ip.is_symlink() or any(p.startswith(".") or p in skip_seg for p in ip.relative_to(sroot).parts): return
-        obj = json.loads(ip.read_text("utf-8"))
-        cid = str(obj.get("source_id") or ip.parent.name).strip()
-        if cid and cid not in out and (active_ids is None or cid in active_ids):
-            out[cid], dirs[cid] = obj, ip.parent
+        if not ip.is_file() or ip.is_symlink(): return
+        pts = ip.relative_to(sroot).parts
+        if any(p.startswith(".") or p in skip_seg for p in (pts[len(sys_sl) :] if pts[: len(sys_sl)] == sys_sl else pts)): return
+        if (cid := str((obj := json.loads(ip.read_text("utf-8"))).get("source_id") or ip.parent.name).strip()) and cid not in out and (active_ids is None or cid in active_ids): out[cid], dirs[cid] = obj, ip.parent
     for pat_root, glob_pat in ((sroot / "G03-slices", "*/index.json"), (sroot / "G01-文献入库/slices", "*/index.json"), (sroot / "50-projects", "*/G01-文献入库/slices/*/index.json"), (sroot / "40-memory/21-slices", "*/index.json"), (sroot / sdir / "slices", "*/index.json")):
         if pat_root.is_dir() and not pat_root.is_symlink():
             for ip in sorted(pat_root.glob(glob_pat)): _ingest(ip)

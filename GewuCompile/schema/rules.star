@@ -1,4 +1,4 @@
-# gewu-compiled-from: blueprint.yaml | bp_sha16=4b285f2db64603ab | content_sha16=1a0bb0eba390018f
+# gewu-compiled-from: blueprint.yaml | bp_sha16=6f969a8159dd21a1 | content_sha16=1a0bb0eba390018f
 """GewuCompile starlark_lite 进程内纯函数守卫（零 I/O、必然停机、< 5ms）。"""
 COLD_TUP = ("superseded", "offline", "retired")
 SLICE_ANCHOR_RE = r"^SRC-(?:[0-9]{4,}|[0-9a-f]{6,12})#S\d{4,}$"

@@ -26,7 +26,7 @@ PROSE_SLICE_RE = re.compile(r"\b(SRC-(?:[0-9]{4,}|[0-9a-f]{6,12}))(?:#|-)(S\d{4}
 
 def _collect_live_slices(sroot: Path) -> Set[str]:
     keys: Set[str] = set()
-    for base_d, pat in ((sroot / "G03-slices", "*/index.json"), (sroot / "G01-文献入库/slices", "*/index.json"), (sroot / "50-projects", "*/G01-文献入库/slices/*/index.json"), (sroot / "40-memory/21-slices", "*/index.json")):
+    for base_d, pat in ((sroot / "G03-slices", "*/index.json"), (sroot / "S10-system/slices", "*/index.json"), (sroot / "G01-文献入库/slices", "*/index.json"), (sroot / "50-projects", "*/G01-文献入库/slices/*/index.json"), (sroot / "40-memory/21-slices", "*/index.json")):
         if not base_d.is_dir() or base_d.is_symlink(): continue
         for ip in sorted(base_d.glob(pat)):
             if not ip.is_file() or ip.is_symlink(): continue

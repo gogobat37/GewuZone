@@ -1,4 +1,4 @@
-# gewu-compiled-from: blueprint.yaml | bp_sha16=c64ec7ada34d0e6b | content_sha16=1a3006d36379273f
+# gewu-compiled-from: blueprint.yaml | bp_sha16=b13a5ac4275f5f04 | content_sha16=1a3006d36379273f
 system_dir: "S10-system"
 cold_dir: "_inactive"
 system_subdirs: ["assets", "templates", "archives", "logs", "history", "state", "tmp"]

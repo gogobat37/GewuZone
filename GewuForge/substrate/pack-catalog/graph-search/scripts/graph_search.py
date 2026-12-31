@@ -68,7 +68,7 @@ def _cmd_search(sroot: Path, sdir: str, a: argparse.Namespace) -> Dict[str, Any]
 
 def _cmd_get(sroot: Path, sdir: str, a: argparse.Namespace) -> Dict[str, Any]:
     skipped: List[Dict[str, str]] = []
-    inc_wb = ("50-workbench" in a.ids) or ("60-workbench" in a.ids) or ("K02-workbench" in a.ids)
+    inc_wb = any(w in a.ids for w in ("M02-workbench", "50-workbench", "60-workbench", "K02-workbench"))
     docs, resolver = scan_corpus(sroot, sdir, include_workbench=inc_wb, skipped_out=skipped)
     items, miss = [], []
     for tok in [x.strip() for x in a.ids.split(",") if x.strip()]:
