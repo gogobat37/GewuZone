@@ -9129,21 +9129,25 @@ def test_phase4_atlas_declarative_slimming_and_legacy_budget_retirement() -> Non
         scope = "GewuResearch-2612-slim01"
         sc_dir = ws / "volumes/GewuResearch-data" / scope
 
-        # Verify WebOS DAG layout: 6-gate mainline (G01..G06) + G04F fast-track branch joining at G06, zero loopback dashed arcs!
-        import importlib.util as _ilu_dm
-        _dm_sp = _ilu_dm.spec_from_file_location("gewuweb_dm_test", str(WORKSPACE_ROOT / "GewuWeb/domain_manager.py"))
-        assert _dm_sp and _dm_sp.loader
-        _dm_mod = _ilu_dm.module_from_spec(_dm_sp); _dm_sp.loader.exec_module(_dm_mod)
+        # Verify Gate DAG layout directly via GewuForge/workshop/gate_dag.py (OPT-02: zero GewuWeb reverse import)
+        from workshop.gate_dag import analyze_gate_dag as _analyze_gate_dag
         _res_cfg, _res_rep = load_and_lint_domain(dom, require_full_cartridge=True)
         assert _res_rep.ok, _res_rep.errors
-        _res_dag = _dm_mod.analyze_gate_dag(_res_cfg["gates"], domain_id="GewuResearch")
+        _res_dag = _analyze_gate_dag(_res_cfg["gates"], domain_id="GewuResearch")
         assert _res_dag["mainline_ids"] == ["G01", "G02", "G03", "G04", "G05", "G06"], _res_dag
         assert _res_dag["branch_ids"] == ["G04F"] and _res_dag["node_roles"].get("G06") == "join", _res_dag
         assert _res_dag["loopbacks"] == [] and _res_dag["loopback_count"] == 0, _res_dag
 
-        # ops --mode init-scope creates G01-dropzone..G06-artifacts, M01-decision, M02-workbench & S10-system automatically (no G04-figures / G07-artifacts)!
+        # ops --mode init-scope creates all layout-declared zones/partitions/init_dirs/system_dir dynamically (OPT-05)
         assert _run_cli(dom, ws, ["ops", "--scope", scope, "--mode", "init-scope"])[0] == 0
-        for must_d in ("G01-dropzone", "G02-source", "G03-slices", "G04-atoms", "G05-moc", "G06-artifacts", "M01-decision", "M02-workbench", "S10-system"):
+        _lay_r = _res_cfg.get("layout") or {}
+        _expected_dirs = {
+            *(_lay_r.get("zones") or {}).keys(),
+            *(_lay_r.get("init_dirs") or []),
+            *(_lay_r.get("partitions") or {}).values(),
+            str(_lay_r.get("system_dir") or "S10-system"),
+        }
+        for must_d in sorted(_expected_dirs):
             assert (sc_dir / must_d).is_dir(), must_d
         assert not (sc_dir / "G04-figures").exists() and not (sc_dir / "G07-artifacts").exists()
 
@@ -15314,7 +15318,10 @@ def test_ws09_anti_bloat_blueprint_describe_and_fast_check() -> None:
         orig_prep = cr_ge._prepare_ro_snapshot
         cr_ge._prepare_ro_snapshot = lambda *a, **kw: (snap_called.append(1), orig_prep(*a, **kw))[1]  # type: ignore[method-assign]
         cr_cards0 = cr_store.scan_cards()
-        s1_zc = cr_ge.evaluate_stage1("G02", cr_cards0, CausalGraph(cr_cfg, cr_cards0), run_hooks=True)
+        src_gate_id = next(g["id"] for g in cr_cfg["gates"] if "source" in (g.get("required_objects") or []))
+        pkg_gate_id = next(g["id"] for g in cr_cfg["gates"] if g.get("gate_scope") == "package")
+        atm_gate_id = next(g["id"] for g in cr_cfg["gates"] if "atomic" in (g.get("target_types") or []))
+        s1_zc = cr_ge.evaluate_stage1(src_gate_id, cr_cards0, CausalGraph(cr_cfg, cr_cards0), run_hooks=True)
         assert s1_zc["ok"] is True and snap_called == [], (s1_zc, snap_called)
 
         cres = cr_ge.cascade_refresh(actor="Tester")
@@ -15328,11 +15335,11 @@ def test_ws09_anti_bloat_blueprint_describe_and_fast_check() -> None:
             {"type": "project", "set": {"title": "语义编译专项", "project_id": "2612-语义编译专项", "research_mode": "autonomous_deliberation", "status": "active"}, "body": "# 语义编译专项\n\n## 目标\n\n测试课题包解析。\n"},
             {"type": "artifact", "set": {"title": "语义编译首版报告", "project_id": "2612-语义编译专项", "report_framework": "autonomous_deliberation", "status": "in_review", "member_ids": [moc_id, atm_ok]}, "body": f"# 语义编译首版报告\n\n| 方案 | 结论 |\n| :--- | :--- |\n| 静态契约 | 汇总 [[{moc_id}|测试导图]] 与 [[{atm_ok}#S0001|有效原子论断]] |\n"},
         ], actor="Tester")["saved_ids"]
-        resolved_art = cr_ge._resolve_pkg(cr_ge.gates_by_id["G06"], cr_store.scan_cards(), "2612-语义编译专项")
+        resolved_art = cr_ge._resolve_pkg(cr_ge.gates_by_id[pkg_gate_id], cr_store.scan_cards(), "2612-语义编译专项")
         assert resolved_art is not None and resolved_art.id == cr_prj[1], resolved_art
         cr_rt = KernelRuntime(cr_dom, Path(tmp_s).resolve())
         cr_rt.cfg = cr_cfg
-        g_out = cr_rt._do_gate({"mode": "check", "id": "G04", "package": "2612-语义编译专项"}, cr_store, cr_ge, "", "Tester", "")
+        g_out = cr_rt._do_gate({"mode": "check", "id": atm_gate_id, "package": "2612-语义编译专项"}, cr_store, cr_ge, "", "Tester", "")
         assert any("--package " in ln for ln in (g_out.get("capsule", {}).get("orbit_next") or [])), g_out
 
 
@@ -18003,6 +18010,18 @@ def test_deepseek_harness_multi_provider_qwen_token_plan_sys_d7991e6d() -> None:
     mod.run_deepseek_harness_provider_suite(WORKSPACE_ROOT)
 
 
+def test_forge_opt01_02_03_05_sys_d9d1ac10() -> None:
+    """SYS-d9d1ac10: OPT-01 release/preset drift check, OPT-02 Gate DAG Split-Join, OPT-03 layout single-source, OPT-05 decoupling."""
+    import importlib.util as _ilu
+
+    tp = FORGE_ROOT / "tests/test_forge_opt01_02_03_05.py"
+    sp = _ilu.spec_from_file_location("test_forge_opt01_02_03_05", str(tp))
+    assert sp and sp.loader
+    mod = _ilu.module_from_spec(sp)
+    sp.loader.exec_module(mod)
+    mod.run_forge_opt01_02_03_05_suite(WORKSPACE_ROOT, FORGE_ROOT, _stage_mini_workspace)
+
+
 SCENARIOS: Dict[str, List[Tuple[str, Callable[[], None]]]] = {
     "space": [
         ("gateway_agent_identity_modes_and_concurrency", test_gateway_agent_identity_modes_and_concurrency),
@@ -18035,6 +18054,7 @@ SCENARIOS: Dict[str, List[Tuple[str, Callable[[], None]]]] = {
         ("phase2_modular_split_and_esm_lazy_load_sys_d7094469", test_phase2_modular_split_and_esm_lazy_load_sys_d7094469),
         ("webos_gewud_control_plane_hardening_sys_d7abaa95", test_webos_gewud_control_plane_hardening_sys_d7abaa95),
         ("deepseek_harness_multi_provider_qwen_token_plan_sys_d7991e6d", test_deepseek_harness_multi_provider_qwen_token_plan_sys_d7991e6d),
+        ("forge_opt01_02_03_05_sys_d9d1ac10", test_forge_opt01_02_03_05_sys_d9d1ac10),
     ],
     "smoke": [
         ("forge_v2_cartridge_firmware_and_ported_skills", test_forge_v2_cartridge_firmware_and_ported_skills),
@@ -18265,6 +18285,7 @@ SCENARIOS: Dict[str, List[Tuple[str, Callable[[], None]]]] = {
         ("task_center_concurrency_scheduler_and_ticket_relay_sys_d707de44", test_task_center_concurrency_scheduler_and_ticket_relay_sys_d707de44),
         ("phase1_gewuweb_separation_and_gewud_service_manager_sys_d7cfc785", test_phase1_gewuweb_separation_and_gewud_service_manager_sys_d7cfc785),
         ("phase2_modular_split_and_esm_lazy_load_sys_d7094469", test_phase2_modular_split_and_esm_lazy_load_sys_d7094469),
+        ("forge_opt01_02_03_05_sys_d9d1ac10", test_forge_opt01_02_03_05_sys_d9d1ac10),
     ],
 }
 

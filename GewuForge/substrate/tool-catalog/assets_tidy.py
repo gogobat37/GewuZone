@@ -8,6 +8,22 @@ from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import tool_sdk  # type: ignore
 TEXT_PARTS, TEXT_EXTS, UNMANAGED = frozenset({"20-library", "30-artifacts", "40-memory", "G02-source", "G04-atoms", "G05-moc", "G06-artifacts", "G04-figures", "G05-atoms", "G06-moc", "G07-artifacts"}), frozenset({".md", ".json", ".canvas"}), frozenset({"00-dropzone", "05-dropzone", "G01-dropzone", "10-journal", "50-workbench", "60-workbench", "M01-decision", "M02-workbench"})
+SLICE_DIRS_DEFAULT = frozenset({"slices", "21-slices", "30-slices", "G03-slices"})
+def _load_layout_sets(dom_dir: Optional[Path]) -> Tuple[Set[str], Set[str], Set[str]]:
+    tp, um, sl = set(TEXT_PARTS), set(UNMANAGED), set(SLICE_DIRS_DEFAULT)
+    if dom_dir is None or not dom_dir.is_dir(): return tp, um, sl
+    lp, bp = dom_dir / "schema/layout.yaml", dom_dir / "blueprint.yaml"
+    if lp.is_file() and not lp.is_symlink():
+        ltxt = lp.read_text("utf-8", errors="ignore")
+        if m_p := re.search(r"(?m)^partitions:\s*\n((?:  [^\n]+\n)+)", ltxt):
+            tp.update(v.strip().strip("\"'").split("/", 1)[0] for v in re.findall(r":\s*([^\s#]+)", m_p.group(1)) if v.strip().strip("\"'"))
+        for m_z in re.finditer(r'(?m)^  ([A-Za-z0-9._-]+):\s*(?:\{[^}\n]*kind:\s*["\']?(?:staging|unmanaged)["\']?|\n(?:    [^\n]+\n)*?    kind:\s*["\']?(?:staging|unmanaged)["\']?)', ltxt): um.add(m_z.group(1))
+        for d in re.findall(r'["\']([A-Za-z0-9._/-]*slice[A-Za-z0-9._/-]*)["\']', ltxt, re.I): sl.add(d.strip("/").split("/", 1)[0])
+    if bp.is_file() and not bp.is_symlink():
+        btxt = bp.read_text("utf-8", errors="ignore")
+        if m_lp := re.search(r"(?m)^\s+legacy_partitions:\s*\[([^\]]*)\]", btxt):
+            tp.update(x.strip().strip("\"'").split("/", 1)[0] for x in m_lp.group(1).split(",") if x.strip().strip("\"'"))
+    return tp, um, sl
 IMG_EXTS, CARD_ID_RE = frozenset({".png", ".jpg", ".jpeg", ".webp", ".svg", ".gif", ".bmp", ".avif"}), re.compile(r"^((?:PRJ|INQ|SRC|ATM|MOC|FIG|SLP|ART|PRD|REF|STG|SCN|REQ|GRP|PG|DAT|CMP|THM|DLV)-(?:[0-9]{3,}|[0-9a-f]{6,12}))\b")
 FENCE_RE, OBS_EMB_RE, MD_LNK_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$"), re.compile(r"!\[\[([^\]|#\n]+)(?:#[^\]|\n]*)?(?:\|([^\]\n]*))?\]\]"), re.compile(r"(!?\[[^\]]*\]\(\s*)([^)\s\"']+)(\s+(?:\"[^\"]*\"|'[^']*'))?(\s*\))")
 _safe_fn, _safe_stem, _mentions = (lambda s: re.sub(r"[()\s\"'<>[\]#?]+", "-", s).strip("-") or s), (lambda s: re.sub(r'[\\/:*?"<>|\x00-\x1f]+', "-", s.strip()).strip("-.")[:80] or "unassigned"), (lambda txt, fn: (fn in txt) or ((q := urllib.parse.quote(fn)) != fn and q in txt))
@@ -42,7 +58,8 @@ def _is_small(fp: Path, min_px: int, min_b: int) -> bool:
     b = fp.read_bytes()
     dm = _img_dims(b, ext)
     return True if (min_px > 0 and dm and (dm[0] < min_px or dm[1] < min_px)) else bool(min_b > 0 and ((len(b) < min_b and "<text" not in b[:8192].decode("utf-8", errors="ignore").lower()) if ext == ".svg" else len(b) < min_b))
-def _scan_volume(sroot: Path, sdir: str, edir: str) -> Tuple[Dict[str, Dict[str, Any]], Dict[str, Dict[str, Any]], List[Path], List[Path]]:
+def _scan_volume(sroot: Path, sdir: str, edir: str, text_parts: Optional[Set[str]] = None, unm_dirs: Optional[Set[str]] = None, slice_dirs: Optional[Set[str]] = None) -> Tuple[Dict[str, Dict[str, Any]], Dict[str, Dict[str, Any]], List[Path], List[Path]]:
+    tp_s, um_s, sl_s = (text_parts or TEXT_PARTS), (unm_dirs or UNMANAGED), (slice_dirs or SLICE_DIRS_DEFAULT)
     cards, udocs, part_bins, a20_dirs, skip_top = {}, {}, [], [], {sdir, edir, "00-index", "_shadows", "_rehearsals"}
     for cur_s, dnames, fnames in os.walk(sroot, topdown=True, followlinks=False):
         dnames[:] = sorted(d for d in dnames if not d.startswith("."))
@@ -51,19 +68,19 @@ def _scan_volume(sroot: Path, sdir: str, edir: str) -> Tuple[Dict[str, Dict[str,
         if rparts and rparts[0] in skip_top:
             dnames[:] = []
             continue
-        in_unm = any(u in rparts for u in UNMANAGED)
-        in_txt = bool(rparts and (rparts[0] in TEXT_PARTS or (len(rparts) >= 3 and rparts[0] in ("50-projects", "60-projects") and rparts[2] in TEXT_PARTS))) and not in_unm
+        in_unm = any(u in rparts for u in um_s)
+        in_txt = bool(rparts and (rparts[0] in tp_s or (len(rparts) >= 3 and rparts[0] in ("50-projects", "60-projects") and rparts[2] in tp_s))) and not in_unm
         if in_txt and cur_p.name == "20-assets": a20_dirs.append(cur_p)
         for fn in (f for f in sorted(fnames) if not f.startswith(".")):
             fp, rel, ext = cur_p / fn, (cur_p / fn).relative_to(sroot).as_posix(), Path(fn).suffix.lower()
             if in_unm or ext == ".canvas":
                 if (in_unm and ext in (".md", ".canvas", ".html", ".htm")) or (not in_unm and ext == ".canvas"): udocs[rel] = {"stem": _safe_stem(fp.stem), "fp": fp, "txt": fp.read_text("utf-8", errors="ignore")}
             elif in_txt and ("20-assets" in rparts or ext not in TEXT_EXTS): part_bins.append(fp)
-            elif ext == ".md" and "slices" not in rparts and "21-slices" not in rparts and "30-slices" not in rparts and "G03-slices" not in rparts:
+            elif ext == ".md" and not any(sd in rparts for sd in sl_s):
                 raw = fp.read_text("utf-8", errors="ignore").replace("\r\n", "\n")
                 if not raw.startswith("---\n") or "\n---\n" not in raw[4:] or not (m_id := re.search(r'^id:\s*["\']?([A-Za-z0-9_-]+)["\']?\s*$', (fm := raw[4:(ei := raw.find("\n---\n", 4))]), re.M)): continue
                 cid, m_ot, m_pj = m_id.group(1), re.search(r'^object_type:\s*["\']?([a-z0-9_]+)["\']?\s*$', fm, re.M), re.search(r'^project_id:\s*["\']?([^"\'\r\n]+)["\']?\s*$', fm, re.M)
-                has_sl, is_frz = ("slices_dir=" in fm or (sroot / f"G03-slices/{cid}/index.json").is_file() or (sroot / f"40-memory/21-slices/{cid}/index.json").is_file() or any(sroot.glob(f"50-projects/*/G01-文献入库/slices/{cid}/index.json")) or any(sroot.glob(f"50-projects/*/G01-文献入库/21-slices/{cid}/index.json")) or any(sroot.glob(f"50-projects/*/40-memory/21-slices/{cid}/index.json"))), bool(re.search(r'^(?:status:\s*["\']?frozen["\']?|frozen_by_package:\s*["\']?[A-Za-z])', fm, re.M))
+                has_sl, is_frz = ("slices_dir=" in fm or any((sroot / f"{sd}/{cid}/index.json").is_file() for sd in sl_s) or (sroot / f"40-memory/21-slices/{cid}/index.json").is_file() or any(sroot.glob(f"50-projects/*/G01-文献入库/slices/{cid}/index.json")) or any(sroot.glob(f"50-projects/*/G01-文献入库/21-slices/{cid}/index.json")) or any(sroot.glob(f"50-projects/*/40-memory/21-slices/{cid}/index.json"))), bool(re.search(r'^(?:status:\s*["\']?frozen["\']?|frozen_by_package:\s*["\']?[A-Za-z])', fm, re.M))
                 cards[cid] = {"id": cid, "stem": fp.stem, "rel": rel, "fp": fp, "otype": (m_ot.group(1) if m_ot else ""), "pid": (m_pj.group(1).strip() if m_pj else ""), "has_ad": ("assets_dir=" in fm), "frozen": is_frz, "body": raw[ei + 5:].split("\n<!-- gewu:auto:start -->", 1)[0], "has_slices": has_sl}
     return cards, udocs, part_bins, a20_dirs
 def _rewrite_body(body: str, rel_up: str, sdir: str, stem: str, fmap: Dict[str, str], drops: Set[str], keep_obs: bool = False, wiki_img: bool = False) -> str:
@@ -88,8 +105,9 @@ def _rewrite_body(body: str, rel_up: str, sdir: str, stem: str, fmap: Dict[str, 
         ln = OBS_EMB_RE.sub(lambda m: "" if (fn := Path(urllib.parse.unquote(m.group(1).strip())).name) in drops else (f"![[{sdir}/assets/{stem}/{fmap[fn]}]]" if (wiki_img and fn in fmap and Path(fmap[fn]).suffix.lower() in IMG_EXTS) else (f"![{(m.group(2) or Path(fn).stem).strip()}]({rel_up}{sdir}/assets/{stem}/{fmap[fn]})" if (not keep_obs and fn in fmap) else m.group(0))), ln)
         out.append(re.sub(r"(?<!!)\[\s*\]\([^)\n]*\)", "", MD_LNK_RE.sub(_rl, ln)))
     return re.sub(r"\n{3,}", "\n\n", "\n".join(out)).strip() + "\n"
-def build_plan(sroot: Path, sdir: str, edir: str, ast_ots: Set[str], min_px: int, min_b: int) -> Dict[str, Any]:
-    cards, udocs, part_bins, a20_dirs = _scan_volume(sroot, sdir, edir)
+def build_plan(sroot: Path, sdir: str, edir: str, ast_ots: Set[str], min_px: int, min_b: int, *, dom_dir: Optional[Path] = None) -> Dict[str, Any]:
+    tp_s, um_s, sl_s = _load_layout_sets(dom_dir)
+    cards, udocs, part_bins, a20_dirs = _scan_volume(sroot, sdir, edir, tp_s, um_s, sl_s)
     ast_root = sroot / sdir / "assets"
     cstage: Dict[str, Dict[str, Path]] = {}
     fmap: Dict[str, Dict[str, str]] = {}
@@ -220,7 +238,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         sroot, sc, alias, sdir, edir = tool_sdk.resolve_scope_root(dd, a.scope)
         mtxt = (dd / "schema/meta.yaml").read_text("utf-8", errors="ignore") if (dd / "schema/meta.yaml").is_file() else ""
         ast_ots = {m.group(1) for m in re.finditer(r"^  ([a-z][a-z0-9_]*):\s*\n((?:    [^\n]*\n)+)", mtxt, re.M) if "assets_dir:" in m.group(2)} or {"source", "figure", "slip", "artifact"}
-        pl = build_plan(sroot, sdir, edir, ast_ots, a.min_image_px, a.min_image_bytes)
+        pl = build_plan(sroot, sdir, edir, ast_ots, a.min_image_px, a.min_image_bytes, dom_dir=dd)
         dry = (a.cmd == "audit") or bool(a.dry_run)
         rel = lambda p: p.relative_to(sroot).as_posix()
         ex = {"updated_cards": sorted(pl["cstage"]), "resliced_sources": [c for c in sorted(pl["cstage"]) if pl["cards"][c]["otype"] == "source" and pl["cards"][c]["has_slices"]]} if dry else execute_plan(ws, dd, sroot, sc, alias, sdir, a.actor, pl, ast_ots)

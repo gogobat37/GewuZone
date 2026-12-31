@@ -15,7 +15,7 @@ import hashlib
 import importlib.util
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import sys as _sys
 _FG_ROOT = Path(__file__).resolve().parents[1]
 for _p in (str(_FG_ROOT / 'runtime'), str(_FG_ROOT)):
@@ -720,6 +720,13 @@ def compile_blueprint_dict(bp: Mapping[str, Any], bp_raw_bytes: bytes) -> Dict[s
 
     bp_sha = _sha16(bp_raw_bytes)
     raw_layout = dict(bp.get("layout") or {})
+    legacy_parts = raw_layout.pop("legacy_partitions", None)
+    if legacy_parts is not None:
+        if not isinstance(legacy_parts, list) or not all(
+            isinstance(x, str) and x.strip() and not Path(x).is_absolute() and ".." not in PurePosixPath(x).parts
+            for x in legacy_parts
+        ):
+            raise BlueprintError("E_INVALID_LEGACY_PARTITIONS", "layout.legacy_partitions 须为安全相对目录名列表")
     preset_nm = str(raw_layout.pop("system_preset", "") or "").strip()
     if preset_nm:
         if preset_nm not in LAYOUT_SYSTEM_PRESETS:
@@ -766,6 +773,23 @@ def compile_blueprint_dict(bp: Mapping[str, Any], bp_raw_bytes: bytes) -> Dict[s
         if not isinstance(g, Mapping):
             raise BlueprintError("E_INVALID_GATE", "gates 列表元素须为字典")
         gd = copy.deepcopy(dict(g))
+        if "active_when" in gd:
+            aw_expr = str(gd.pop("active_when") or "").strip()
+            if aw_expr:
+                try:
+                    ast.parse(aw_expr, mode="eval")
+                except SyntaxError as exc:
+                    raise BlueprintError(
+                        "E_GATE_ACTIVE_WHEN_SYNTAX",
+                        f"门禁 '{gd.get('id', '')}' active_when 表达式语法错误：{exc.msg}",
+                    ) from exc
+                cond_ent: Dict[str, Any] = {"when": aw_expr}
+                for ck in ("required_objects", "rubric", "asserts"):
+                    cv = gd.pop(ck, None)
+                    if cv:
+                        cond_ent[ck] = cv
+                existing_cc = list(gd.get("conditional_checks") or [])
+                gd["conditional_checks"] = [cond_ent, *existing_cc]
         if auto_chain and prev_gid and "depends_on" not in gd:
             gd["depends_on"] = [prev_gid]
         prev_gid = str(gd.get("id") or prev_gid)
@@ -1599,10 +1623,24 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         targets = _resolve_targets(ws_root, args.target, scope=args.scope, sandbox=args.sandbox)
         results = [compile_domain_blueprint(d, check_only=args.check_only) for d in targets]
         cat_sync: Optional[Dict[str, Any]] = None
+        substrate_drifts: List[str] = []
+        pending_release_sync: List[str] = []
         resealed: List[str] = []
         if not args.check_only and not args.sandbox:
             if args.sync_catalog_tools or args.target.strip().lower() in ("", "all", "gewuforge", "forge"):
                 cat_sync = sync_workspace_catalogs(ws_root, f_root, check_only=False, source=args.source)
+            else:
+                cat_probe = sync_workspace_catalogs(ws_root, f_root, check_only=True, source=args.source)
+                if cat_probe.get("changed"):
+                    cm_probe = _load_space_common(ws_root)
+                    if has_active_approved_sys_lease(ws_root, "GewuForge/substrate", cm=cm_probe):
+                        cat_sync = sync_workspace_catalogs(ws_root, f_root, check_only=False, source=args.source)
+                    else:
+                        substrate_drifts = [
+                            *(cat_probe.get("synced_tools") or []),
+                            *(cat_probe.get("synced_packs") or []),
+                            *(cat_probe.get("synced_hooks") or []),
+                        ]
             reseal_cands = list(targets)
             if cat_sync and cat_sync.get("changed"):
                 if (ws_root / "GewuForge").is_dir():
@@ -1611,6 +1649,24 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                     if (ws_root / dnm).is_dir():
                         reseal_cands.append(ws_root / dnm)
             resealed = auto_reseal_if_sys_authorized(ws_root, reseal_cands)
+            if resealed:
+                reg_p = ws_root / "GewuSpace/packages/registry.json"
+                if reg_p.is_file() and not reg_p.is_symlink():
+                    try:
+                        reg_doms = (json.loads(reg_p.read_text("utf-8-sig")) or {}).get("domains") or {}
+                        for dnm in resealed:
+                            ent = reg_doms.get(dnm) if isinstance(reg_doms, dict) else None
+                            if isinstance(ent, dict) and ent.get("sealed_release"):
+                                pending_release_sync.append(dnm)
+                    except (OSError, json.JSONDecodeError):
+                        pass
+        extra_hints: List[str] = []
+        if resealed:
+            extra_hints.append(f"SYS 授权自动重封：{', '.join(resealed)}")
+        if pending_release_sync:
+            extra_hints.append(f"待正式发布同步归档/预置包：{', '.join(pending_release_sync)}（forge certify -> publish -> pkg update）")
+        if substrate_drifts:
+            extra_hints.append(f"检测到 {len(substrate_drifts)} 处 substrate 镜像漂移（请执行 ./gewu.command forge sync-substrate）")
         payload = {
             "schema": "gewu.blueprint-compile/v1",
             "ok": True,
@@ -1619,13 +1675,15 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             "results": results,
             **({"catalog_sync": cat_sync} if cat_sync is not None else {}),
             **({"auto_resealed": resealed} if resealed else {}),
+            **({"pending_release_sync": pending_release_sync} if pending_release_sync else {}),
+            **({"substrate_mirror_drift": substrate_drifts} if substrate_drifts else {}),
             "capsule": {
                 "tag": "[QA_GATE]" if args.check_only else "[DELIVERY_GATE]",
                 "summary": (
                     f"已校验 {len(results)} 个域的 blueprint.yaml -> schema/* 零漂移同步"
                     if args.check_only
                     else f"已从单源 blueprint.yaml 编译生成 {len(results)} 个域的 schema/* 与 rules.star"
-                    + (f"（SYS 授权自动重封：{', '.join(resealed)}）" if resealed else "")
+                    + (f"（{'；'.join(extra_hints)}）" if extra_hints else "")
                 ),
                 "orbit_next": [f"./gewu.command forge check --target {args.target}"],
             },

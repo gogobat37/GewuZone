@@ -1067,8 +1067,10 @@ class HarnessBridge(_CLI_MOD.HarnessCliDriversMixin, _OC_MOD.HarnessOpencodeMixi
                         scan_roots.append(sub)
             elif project and (dom_vol / "50-projects" / project).is_dir():
                 pbase = dom_vol / "50-projects" / project
-                scan_roots.extend([pbase / "G01-dropzone", pbase / "M02-workbench", pbase / "K02-workbench", pbase / "60-workbench"])
-            scan_roots.extend([dom_vol / "G01-dropzone", dom_vol / "00-dropzone", dom_vol / "M02-workbench", dom_vol / "K02-workbench", dom_vol / "60-workbench"])
+                for znm in self._resolve_domain_writable_zones(domain):
+                    scan_roots.append(pbase / znm)
+            for znm in self._resolve_domain_writable_zones(domain):
+                scan_roots.append(dom_vol / znm)
         exts = (".md", ".txt", ".json", ".yaml", ".yml", ".csv", ".html", ".svg", ".css", ".js")
         for sr in scan_roots:
             if not sr.is_dir() or sr.is_symlink():
@@ -1617,34 +1619,26 @@ class HarnessBridge(_CLI_MOD.HarnessCliDriversMixin, _OC_MOD.HarnessOpencodeMixi
             base = int(self._turn_event_offsets.get(sid) or 0)
         return evs[max(0, int(after_index) - base) :]
 
+    @staticmethod
+    def _layout_contract_mod() -> Any:
+        p = Path(__file__).resolve().with_name("layout_contract.py")
+        ck = "_gewu_svc_layout_contract"
+        mod = sys.modules.get(ck)
+        if mod is None:
+            sp = importlib.util.spec_from_file_location(ck, str(p))
+            assert sp and sp.loader
+            mod = importlib.util.module_from_spec(sp)
+            sys.modules[ck] = mod
+            sp.loader.exec_module(mod)
+        return mod
+
+    def _resolve_domain_writable_zones(self, cur_dom: str = "") -> Tuple[str, ...]:
+        return self._layout_contract_mod().resolve_domain_writable_zones(self.ws_root, self.data_root, cur_dom)
+
     def _resolve_dynamic_domain_gates_line(self, cur_dom: str) -> str:
-        """Read schema/gates.yaml dynamically (mtime-cached) so custom/ticket/audit/forge domains get real gate maps."""
-        candidates: List[Path] = []
-        if self.ws_root is not None:
-            candidates.append(self.ws_root / cur_dom / "schema" / "gates.yaml")
-        candidates.append(self.data_root / ".gewu" / "domains" / cur_dom / "schema" / "gates.yaml")
-        for gp in candidates:
-            if not gp.is_file() or gp.is_symlink():
-                continue
-            try:
-                mt = gp.stat().st_mtime
-                ck = str(gp)
-                cached = self._schema_anchor_cache.get(ck)
-                if cached is not None and cached[0] == mt:
-                    return cached[1]
-                txt = gp.read_text("utf-8", errors="replace")
-                gids = re.findall(r"^\s*-\s*id:\s*[\"']?([A-Za-z0-9_-]+)[\"']?", txt, re.M)
-                if not gids:
-                    gids = re.findall(r"^\s*id:\s*[\"']?(G\d+[a-z]?)[\"']?", txt, re.M)
-                line = " → ".join(dict.fromkeys(gids[:16])) if gids else ""
-                if line:
-                    if len(self._schema_anchor_cache) >= self._MAX_SCHEMA_ANCHOR_CACHE and ck not in self._schema_anchor_cache:
-                        self._schema_anchor_cache.pop(next(iter(self._schema_anchor_cache)), None)
-                    self._schema_anchor_cache[ck] = (mt, line)
-                    return line
-            except OSError:
-                pass
-        return "按域 schema 目录与受控网关运行"
+        return self._layout_contract_mod().resolve_dynamic_domain_gates_line(
+            self.ws_root, self.data_root, cur_dom, cache=self._schema_anchor_cache, max_cache=self._MAX_SCHEMA_ANCHOR_CACHE
+        )
 
     def _build_fast_anchor_context(self, sess: Dict[str, Any], *, eff_perm: str, mode: str, is_first: bool) -> str:
         """Compact, zero-bloat task anchor providing exact physical paths & 1-line skill map so Agent never searches blind."""
@@ -1704,14 +1698,12 @@ class HarnessBridge(_CLI_MOD.HarnessCliDriversMixin, _OC_MOD.HarnessOpencodeMixi
 
         sess["last_anchored_scope"] = eff_sc
         sess["last_anchored_perm"] = eff_perm
+        dir_line = self._resolve_dynamic_domain_gates_line(cur_dom)
         if cur_dom in ("GewuResearch", "GewuAtlas"):
-            dir_line = "G01-dropzone → G02-source(SRC/INQ) → G03-slices → {慢轨: G04-atoms(ATM) → G05-moc(MOC) | 快轨: G04F(INQ聚焦)} → G06-artifacts(ART/FIG) + M01-decision + M02-workbench + S10-system"
             sk_line = "立项/问询→research-inquiry | 投递入库→research-intake | URL抓取→research-url-ingest | 切片→research-slice | 并行原子/MOC织网→research-distill | 交付报告→research-report | 查库问答→research-qa"
         elif cur_dom == "GewuProduct":
-            dir_line = "G01-dropzone → G02-source → G03-slices → G04-figures → G05-strategy → G06-scenario → G07-requirement → G08-group → G09-components → G10-pages → G11-data-rule → G12-prototype → G13-spec + M01-decision + M02-workbench + S10-system"
             sk_line = "总控→product-playbook | 对话共创→product-brief | 入库→product-intake | 切片→product-slice | 策略/场景→product-discovery | 需求→product-requirement | 建模→product-modeling | 原型→product-prototype | 终审→product-review-freeze"
         else:
-            dir_line = self._resolve_dynamic_domain_gates_line(cur_dom)
             sk_line = f"按需加载 {alias}-* 对应技能即刻执行"
         actor_hint = str(sess.get("gewu_actor") or "").strip()
         eng_low = str(sess.get("engine") or "").strip().lower()
@@ -1893,7 +1885,8 @@ class HarnessBridge(_CLI_MOD.HarnessCliDriversMixin, _OC_MOD.HarnessOpencodeMixi
         parts = Path(rp).parts
         if any(p.startswith(".") for p in parts):
             return False, "E_INVALID_WORKBENCH_PATH"
-        allowed_slots = ("M02-workbench", "K02-workbench", "60-workbench", "G01-dropzone", "G01a-dropzone", "05-dropzone", "00-dropzone")
+        dom_hint = parts[0][:-5] if (parts and parts[0].endswith("-data")) else ""
+        allowed_slots = self._resolve_domain_writable_zones(dom_hint)
         if not any(p in parts for p in allowed_slots):
             return False, "E_SEALED_SLOT_PROTECTED: 对话流仅允许直接写入 M02-workbench / 60-workbench 或 G01-dropzone 投递区，正式槽位必须经 ./gewu put 过门禁"
         droot = self.data_root.resolve()

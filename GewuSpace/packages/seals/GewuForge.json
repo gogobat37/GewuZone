@@ -1,7 +1,7 @@
 {
-  "assets_files_sha16": "93d8432959b5a492",
+  "assets_files_sha16": "f448545028fe8c1e",
   "domain_id": "GewuForge",
-  "file_count": 185,
+  "file_count": 186,
   "files": {
     "AGENTS.md": "df5978365f9c34e1",
     "DOMAIN.md": "5bdbe1d506abed99",
@@ -154,7 +154,7 @@
     "substrate/skill-catalog/trial/SKILL.md": "e605d89d7f1db86e",
     "substrate/skill-catalog/usecase/SKILL.md": "610c32770da5b048",
     "substrate/skill-catalog/volume-git/SKILL.md": "02c4bb2505bb5f84",
-    "substrate/tool-catalog/assets_tidy.py": "24a6c972825e776f",
+    "substrate/tool-catalog/assets_tidy.py": "379c967ac3fb0ed0",
     "substrate/tool-catalog/base_kanban.py": "72b46a7c50620211",
     "substrate/tool-catalog/check_proto_dom.py": "e71def09dd6518c2",
     "substrate/tool-catalog/check_ticket_vol.py": "2125147136bedfca",
@@ -172,7 +172,7 @@
     "substrate/tool-catalog/workbench.py": "bd0c25a7239c3bc5",
     "workshop/__init__.py": "dc0f68d5410e91db",
     "workshop/atif_export.py": "1e3e5d81c872d9d4",
-    "workshop/blueprint_compiler.py": "2237f2e5d91e048e",
+    "workshop/blueprint_compiler.py": "e7bf74f5fb3ff2e1",
     "workshop/companion.py": "5517dede43af2b01",
     "workshop/domain_migrate.py": "e79ffa76d4085352",
     "workshop/efficiency_check.py": "f79012618f79693f",
@@ -180,8 +180,9 @@
     "workshop/engine_draft_certify.py": "8bc5d6c4a2335361",
     "workshop/engine_optimize.py": "12f318eff6367769",
     "workshop/engine_release.py": "534c436f1f57a845",
-    "workshop/fast_check.py": "64703defa8edad59",
+    "workshop/fast_check.py": "d869b94dfbbc3cf8",
     "workshop/forge_objects.py": "d920319bc1a92443",
+    "workshop/gate_dag.py": "9805fdf3653d87b6",
     "workshop/gdb_benchmark.py": "55bb6cf206748833",
     "workshop/naming_linter.py": "864c6c8cf10a477b",
     "workshop/sandbox_trial.py": "c5574292a8077128",
@@ -190,5 +191,5 @@
     "workshop/tool_linter.py": "73bde4767e4fd6d2"
   },
   "schema": "gewu.domain-assets-seal/v1",
-  "sealed_at": "2026-12-31T15:55:16Z"
+  "sealed_at": "2026-12-31T16:18:39Z"
 }

@@ -6,7 +6,7 @@ in a single Python process without spawning heavy sandbox certification sub-proc
 """
 from __future__ import annotations
 
-import ast, importlib.util, re
+import ast, hashlib, importlib.util, json, re, zipfile
 from collections import deque
 from itertools import product
 from pathlib import Path
@@ -22,7 +22,7 @@ from kernel.codec import COMMON_TRACE_ORDER, KERNEL_MANAGED_ORDER
 from kernel.schema import load_and_lint_domain
 from kernel.store import IDStore, KernelError, assert_within_fence
 
-from workshop import blueprint_compiler, efficiency_check, naming_linter, tool_linter
+from workshop import blueprint_compiler, efficiency_check, gate_dag, naming_linter, tool_linter
 
 _SKIP_TOP = frozenset({
     "GewuSpace", "GewuTrack", "wstools", "ObPack", "volumes", "packages", "packs",
@@ -269,6 +269,131 @@ def _check_blueprint_fsm(did: str, cfg: Mapping[str, Any]) -> List[str]:
     return errs
 
 
+_SCRIPT_EXTS_REL = frozenset({".py", ".sh", ".cmd", ".bat", ".command", ".js", ".mjs", ".ts"})
+
+
+def _sha16_b(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()[:16]
+
+
+def _check_release_and_preset_sync(ws_root: Path, dom_dir: Path, domain_id: str) -> List[str]:
+    """Read-only fast check of live domain vs seals/<Domain>.json, registry archive RELEASE-MANIFEST, and presets-manifest."""
+    findings: List[str] = []
+    pkg_dir = ws_root / "GewuSpace/packages"
+    if not pkg_dir.is_dir() or pkg_dir.is_symlink():
+        return findings
+
+    # 1. Seal vs live controlled assets
+    seal_p = pkg_dir / "seals" / f"{domain_id}.json"
+    if seal_p.is_file() and not seal_p.is_symlink():
+        cm_p = ws_root / "GewuSpace/tools/_common.py"
+        if cm_p.is_file() and not cm_p.is_symlink():
+            try:
+                sp = importlib.util.spec_from_file_location("gw_fast_cm", str(cm_p))
+                if sp and sp.loader:
+                    cm = importlib.util.module_from_spec(sp)
+                    sp.loader.exec_module(cm)
+                    if hasattr(cm, "scan_domain_controlled_assets"):
+                        s_doc = json.loads(seal_p.read_text("utf-8-sig"))
+                        exp_sha = str(s_doc.get("assets_files_sha16") or "").strip()
+                        _, act_sha = cm.scan_domain_controlled_assets(dom_dir)
+                        if exp_sha and act_sha != exp_sha:
+                            findings.append(
+                                f"GewuSpace/packages/seals/{domain_id}.json: W_SEAL_DRIFT: "
+                                f"受控资产指纹与封条不一致（live={act_sha} != seal={exp_sha}）"
+                            )
+            except Exception:  # noqa: BLE001
+                pass
+
+    # 2. Live domain vs registry archived_zip RELEASE-MANIFEST.json
+    reg_p = pkg_dir / "registry.json"
+    reg_ent: Optional[Dict[str, Any]] = None
+    if reg_p.is_file() and not reg_p.is_symlink():
+        try:
+            reg = json.loads(reg_p.read_text("utf-8-sig"))
+            doms = reg.get("domains") if isinstance(reg, dict) else None
+            if isinstance(doms, dict) and isinstance(doms.get(domain_id), dict):
+                reg_ent = doms[domain_id]
+        except (OSError, json.JSONDecodeError):
+            reg_ent = None
+
+    arch_zp: Optional[Path] = None
+    if reg_ent and reg_ent.get("sealed_release"):
+        az = str(reg_ent.get("archived_zip") or "").strip()
+        zp = (ws_root / az) if az else Path("")
+        if not az or not zp.is_file() or zp.is_symlink() or not zipfile.is_zipfile(zp):
+            findings.append(f"{az or 'GewuSpace/packages/archive'}: W_RELEASE_DRIFT: 已登记归档发行包缺失或损坏")
+        else:
+            arch_zp = zp
+            try:
+                with zipfile.ZipFile(zp, "r") as zf:
+                    mf = json.loads(zf.read("RELEASE-MANIFEST.json").decode("utf-8"))
+                fmap = mf.get("files") if isinstance(mf.get("files"), dict) else {}
+                drifted: List[str] = []
+                for rk, eh in sorted(fmap.items()):
+                    rs = str(rk)
+                    if rs.startswith(("runtime/", "usecases/")):
+                        continue
+                    fp = dom_dir / rs
+                    if not fp.is_file() or fp.is_symlink() or _sha16_b(fp.read_bytes()) != str(eh)[:16]:
+                        drifted.append(rs)
+                for fp in sorted(dom_dir.rglob("*")):
+                    rel = fp.relative_to(dom_dir)
+                    if "__pycache__" in rel.parts or fp.is_dir() or fp.is_symlink() or any(pt.startswith(".") for pt in rel.parts):
+                        continue
+                    if rel.parts[0] == "runtime" or (rel.parts[0] == "usecases" and fp.suffix.lower() == ".md"):
+                        continue
+                    if rel.as_posix() not in fmap and fp.suffix.lower() in _SCRIPT_EXTS_REL:
+                        drifted.append(f"+{rel.as_posix()}")
+                if drifted:
+                    findings.append(
+                        f"{az}: W_RELEASE_DRIFT: 在线域相对归档发行包漂移 {len(drifted)} 处（{', '.join(drifted[:4])}）；"
+                        f"正式收口请走 forge certify -> publish -> pkg update"
+                    )
+            except (OSError, KeyError, json.JSONDecodeError, zipfile.BadZipFile):
+                findings.append(f"{az}: W_RELEASE_DRIFT: 归档发行包缺少合法 RELEASE-MANIFEST.json")
+
+    # 3. Presets manifest vs registry version & zip hash
+    p_dir = pkg_dir / "presets"
+    pmf_p = p_dir / "presets-manifest.json"
+    if pmf_p.is_file() and not pmf_p.is_symlink():
+        try:
+            pmf = json.loads(pmf_p.read_text("utf-8-sig"))
+            p_ent = next(
+                (it for it in (pmf.get("presets") or []) if isinstance(it, dict) and str(it.get("domain_id") or "") == domain_id),
+                None,
+            )
+            if p_ent is not None:
+                p_ver = str(p_ent.get("version") or "").strip()
+                p_zip_name = str(p_ent.get("zip_file") or f"{domain_id}.zip")
+                p_zip = p_dir / p_zip_name
+                p_sha = str(p_ent.get("sha256_16") or "").strip()
+                r_ver = str((reg_ent or {}).get("version") or "").strip()
+                if not p_zip.is_file() or p_zip.is_symlink():
+                    findings.append(f"GewuSpace/packages/presets/{p_zip_name}: W_PRESET_STALE: 预置包文件缺失")
+                else:
+                    act_psha = _sha16_b(p_zip.read_bytes())
+                    if p_sha and act_psha != p_sha:
+                        findings.append(
+                            f"GewuSpace/packages/presets/{p_zip_name}: W_PRESET_STALE: "
+                            f"预置包哈希与 presets-manifest.json 不一致（{act_psha} != {p_sha}）"
+                        )
+                    elif r_ver and p_ver and p_ver != r_ver:
+                        findings.append(
+                            f"GewuSpace/packages/presets/{p_zip_name}: W_PRESET_STALE: "
+                            f"预置包版本 {p_ver} 落后于现网注册版本 {r_ver}；请经 pkg update 同步预置包"
+                        )
+                    elif arch_zp is not None and act_psha != _sha16_b(arch_zp.read_bytes()):
+                        findings.append(
+                            f"GewuSpace/packages/presets/{p_zip_name}: W_PRESET_STALE: "
+                            f"预置包内容与归档发行包 {arch_zp.name} 哈希不一致；请经 pkg update 同步预置包"
+                        )
+        except (OSError, json.JSONDecodeError):
+            pass
+
+    return findings
+
+
 def check_single_domain(
     dom_dir: Path,
     *,
@@ -279,6 +404,7 @@ def check_single_domain(
     check_live_volume: bool = True,
     check_efficiency: bool = False,
     strict_efficiency: bool = False,
+    strict_release: bool = False,
 ) -> Dict[str, Any]:
     t0 = time.perf_counter()
     errs: List[str] = []
@@ -312,9 +438,19 @@ def check_single_domain(
     # 4. Markdown Tier-1 & Mermaid syntax
     errs.extend(_check_markdown_and_mermaid(dom_dir, style_mod, mm_mod))
 
-    # 4.5 Bounded FSM model check (E9-a)
+    # 4.5 Bounded FSM model check (E9-a) & Gate DAG Split-Join static safety check (OPT-02)
     if cfg:
         errs.extend(_check_blueprint_fsm(did, cfg))
+        errs.extend(gate_dag.check_gate_dag_safety(did, cfg))
+
+    # 4.6 Release / Seal / Preset 16-hex consistency check (OPT-01, online domains only)
+    release_findings: List[str] = []
+    if check_live_volume and dom_dir.resolve().parent == ws_root.resolve():
+        release_findings = _check_release_and_preset_sync(ws_root, dom_dir, did)
+        if strict_release:
+            errs.extend(f.replace("W_RELEASE_DRIFT:", "E_RELEASE_DRIFT:").replace("W_PRESET_STALE:", "E_PRESET_STALE:").replace("W_SEAL_DRIFT:", "E_SEAL_DRIFT:") for f in release_findings)
+        else:
+            warnings.extend(release_findings)
 
     # 5. Read-only live-volume card compatibility
     scanned_cards = 0
@@ -356,6 +492,7 @@ def check_single_domain(
         "gates": gate_order,
         "live_cards_checked": scanned_cards,
         "budget": tlint.get("budget") or {},
+        "release_drift_count": len(release_findings),
         "errors": dedup_errs,
         "warnings": warnings,
     }
@@ -376,6 +513,7 @@ def cmd_check(*, runtime: Any, argv: Sequence[str], stdin_text: str = "") -> Dic
     probe_help = False
     check_efficiency = False
     strict_efficiency = False
+    strict_release = False
     i = 0
     args = list(argv)
     while i < len(args):
@@ -384,7 +522,7 @@ def cmd_check(*, runtime: Any, argv: Sequence[str], stdin_text: str = "") -> Dic
             return {
                 "ok": True,
                 "command": "check",
-                "usage": "./gewu.command forge check [--target <Domain|all>] [--scope <ForgeScope> [--sandbox <NN>]] [--probe-help] [--efficiency] [--strict-efficiency]",
+                "usage": "./gewu.command forge check [--target <Domain|all>] [--scope <ForgeScope> [--sandbox <NN>]] [--probe-help] [--efficiency] [--strict-efficiency] [--strict-release]",
             }
         if tok == "--probe-help":
             probe_help = True
@@ -395,6 +533,9 @@ def cmd_check(*, runtime: Any, argv: Sequence[str], stdin_text: str = "") -> Dic
         elif tok == "--strict-efficiency":
             check_efficiency = True
             strict_efficiency = True
+            i += 1
+        elif tok == "--strict-release":
+            strict_release = True
             i += 1
         elif tok in ("--target", "--scope", "--sandbox") and i + 1 < len(args):
             val = args[i + 1].strip()
@@ -473,6 +614,7 @@ def cmd_check(*, runtime: Any, argv: Sequence[str], stdin_text: str = "") -> Dic
             check_live_volume=chk_vol,
             check_efficiency=check_efficiency,
             strict_efficiency=strict_efficiency,
+            strict_release=strict_release,
         )
         results.append(res)
         if not res["ok"]:
@@ -521,6 +663,8 @@ def cmd_check(*, runtime: Any, argv: Sequence[str], stdin_text: str = "") -> Dic
         if check_efficiency
         else ""
     )
+    rel_drifts_total = sum(int(r.get("release_drift_count") or 0) for r in results)
+    rel_hint = f"，发行/预置包漂移提醒 {rel_drifts_total} 项（加 --strict-release 可强拦截）" if rel_drifts_total else ""
     return {
         "ok": True,
         "guard": "READ_ONLY",
@@ -529,7 +673,7 @@ def cmd_check(*, runtime: Any, argv: Sequence[str], stdin_text: str = "") -> Dic
         "data": data_out,
         "capsule": {
             "tag": "[FAST_CHECK]",
-            "summary": f"亚秒级契约+蓝图+防膨胀+存量卷兼容热检全通（{len(results)}/{len(results)} 域，总耗时 {total_ms} ms{eff_hint}）",
+            "summary": f"亚秒级契约+蓝图+防膨胀+存量卷兼容热检全通（{len(results)}/{len(results)} 域，总耗时 {total_ms} ms{eff_hint}{rel_hint}）",
             "orbit_next": ["./gewu.command audit run --profile all --target all --no-report"],
         },
     }

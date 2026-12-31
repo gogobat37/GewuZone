@@ -1402,7 +1402,73 @@ def _resolve_verified_archive_zip_arg(
     return az_p
 
 
-def cmd_online(ws_root: Path, target_arg: str, *, dev_unsealed: bool = False, archive_zip: str = "") -> Tuple[int, Dict[str, Any]]:
+def _sync_preset_package(
+    ws_root: Path,
+    domain_id: str,
+    info: Dict[str, Any],
+    arch_zip_path: Optional[Path],
+    *,
+    create_if_missing: bool = False,
+) -> Optional[Dict[str, Any]]:
+    """Atomically refresh GewuSpace/packages/presets/<Domain>.zip & presets-manifest.json on certified pkg online/update."""
+    if arch_zip_path is None or not arch_zip_path.is_file() or _is_link(arch_zip_path):
+        return None
+    pdir = _resolve_packages_root(ws_root) / "presets"
+    if not pdir.is_dir() or _is_link(pdir):
+        if not create_if_missing:
+            return None
+        pdir.mkdir(parents=True, exist_ok=True)
+    mf_path = pdir / "presets-manifest.json"
+    if _is_link(mf_path):
+        return None
+    mf_doc: Dict[str, Any] = {"schema": "gewu.presets/v1", "presets": []}
+    if mf_path.is_file():
+        try:
+            loaded = json.loads(mf_path.read_text("utf-8-sig"))
+            if isinstance(loaded, dict) and isinstance(loaded.get("presets"), list):
+                mf_doc = loaded
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            return None
+    presets = list(mf_doc.get("presets") or [])
+    match_idx = next((idx for idx, it in enumerate(presets) if isinstance(it, dict) and str(it.get("domain_id") or "") == domain_id), -1)
+    if match_idx < 0 and not create_if_missing:
+        return None
+    zip_name = f"{domain_id}.zip"
+    dst_zip = pdir / zip_name
+    if _is_link(dst_zip):
+        return None
+    raw_bytes = arch_zip_path.read_bytes()
+    sha16 = _sha16(raw_bytes)
+    tmp_zip = pdir / f".{zip_name}.{secrets.token_hex(4)}.tmp"
+    try:
+        tmp_zip.write_bytes(raw_bytes)
+        os.replace(tmp_zip, dst_zip)
+    finally:
+        if tmp_zip.exists():
+            try:
+                tmp_zip.unlink()
+            except OSError:
+                pass
+    entry = {
+        "domain_id": domain_id,
+        "cli_alias": str(info.get("cli_alias") or ""),
+        "title": str(info.get("title") or domain_id),
+        "version": str(info.get("version") or "v1"),
+        "zip_file": zip_name,
+        "sha256_16": sha16,
+        "bytes": len(raw_bytes),
+    }
+    if match_idx >= 0:
+        presets[match_idx] = entry
+    else:
+        presets.append(entry)
+    mf_doc["schema"] = "gewu.presets/v1"
+    mf_doc["presets"] = presets
+    _atomic_write_text(mf_path, json.dumps(mf_doc, ensure_ascii=False, indent=2) + "\n")
+    return {"synced": True, "zip_file": zip_name, "version": entry["version"], "sha256_16": sha16, "bytes": len(raw_bytes)}
+
+
+def cmd_online(ws_root: Path, target_arg: str, *, dev_unsealed: bool = False, archive_zip: str = "", sync_preset: bool = False) -> Tuple[int, Dict[str, Any]]:
     _, arch_dir, dis_dir, reg_path = _pkg_dirs(ws_root)
     reg = _load_registry(reg_path)
     targ_s = str(target_arg or "").strip()
@@ -1524,9 +1590,13 @@ def cmd_online(ws_root: Path, target_arg: str, *, dev_unsealed: bool = False, ar
             _sync_domain_skills(ws_root, dest_dom, remove=True)
             raise
 
+        preset_sync = _sync_preset_package(
+            ws_root, did, info, (arch_dst if (is_sealed and arch_dst is not None and arch_dst.is_file()) else None),
+            create_if_missing=sync_preset,
+        )
         if cand_disabled is not None and src == cand_disabled and cand_disabled.is_dir():
             shutil.rmtree(cand_disabled, ignore_errors=True)
-        return 0, {"ok": True, "action": "online", "data": reg["domains"][did]}
+        return 0, {"ok": True, "action": "online", "data": reg["domains"][did], **({"preset_sync": preset_sync} if preset_sync else {})}
 
 
 def cmd_offline(ws_root: Path, domain_id: str, *, prune_env: bool = False) -> Tuple[int, Dict[str, Any]]:
@@ -1585,7 +1655,7 @@ def cmd_offline(ws_root: Path, domain_id: str, *, prune_env: bool = False) -> Tu
     return 0, {"ok": True, "action": "offline", "data": {**ent, "volume_preserved": (_volumes_root(ws_root, domain_id) / f"{domain_id}-data").exists()}}
 
 
-def cmd_update(ws_root: Path, domain_id: str, source_arg: str, *, dev_unsealed: bool = False, archive_zip: str = "") -> Tuple[int, Dict[str, Any]]:
+def cmd_update(ws_root: Path, domain_id: str, source_arg: str, *, dev_unsealed: bool = False, archive_zip: str = "", sync_preset: bool = False) -> Tuple[int, Dict[str, Any]]:
     domain_id = _validate_domain_id(domain_id)
     _, arch_dir, _, reg_path = _pkg_dirs(ws_root)
     reg = _load_registry(reg_path)
@@ -1829,7 +1899,11 @@ def cmd_update(ws_root: Path, domain_id: str, source_arg: str, *, dev_unsealed: 
         # Defer removing old_swap until smoke, AGENTS.md, skills, install receipt, archive zip & final registry all succeed
         if old_swap.exists():
             shutil.rmtree(old_swap, ignore_errors=True)
-        return 0, {"ok": True, "action": "update", "data": reg["domains"][domain_id]}
+        preset_sync = _sync_preset_package(
+            ws_root, domain_id, info, (arch_dst if (rel_mf is not None and arch_dst is not None and arch_dst.is_file()) else None),
+            create_if_missing=sync_preset,
+        )
+        return 0, {"ok": True, "action": "update", "data": reg["domains"][domain_id], **({"preset_sync": preset_sync} if preset_sync else {})}
 
 
 def _paths_overlap(a: Path, b: Path) -> bool:
@@ -2096,6 +2170,7 @@ def dispatch_pkg_verified(ws_root: Path, cleaned_argv: List[str]) -> Tuple[int, 
     p_on.add_argument("target")
     p_on.add_argument("--dev-unsealed", action="store_true")
     p_on.add_argument("--archive-zip", default="")
+    p_on.add_argument("--sync-preset", action="store_true")
     p_of = sub.add_parser("offline", add_help=False)
     p_of.add_argument("domain")
     p_of.add_argument("--prune-env", action="store_true")
@@ -2104,6 +2179,7 @@ def dispatch_pkg_verified(ws_root: Path, cleaned_argv: List[str]) -> Tuple[int, 
     p_up.add_argument("source")
     p_up.add_argument("--dev-unsealed", action="store_true")
     p_up.add_argument("--archive-zip", default="")
+    p_up.add_argument("--sync-preset", action="store_true")
     p_dl = sub.add_parser("delete", add_help=False)
     p_dl.add_argument("domain")
     if not cleaned_argv or cleaned_argv[0] in ("-h", "--help", "help") or (len(cleaned_argv) >= 2 and cleaned_argv[1] in ("-h", "--help")):
@@ -2120,9 +2196,9 @@ def dispatch_pkg_verified(ws_root: Path, cleaned_argv: List[str]) -> Tuple[int, 
         else:
             with _pkg_lock(ws_root):
                 if args.cmd == "init": code, pl = cmd_init(ws_root)
-                elif args.cmd == "online": code, pl = cmd_online(ws_root, args.target, dev_unsealed=bool(args.dev_unsealed), archive_zip=str(args.archive_zip or ""))
+                elif args.cmd == "online": code, pl = cmd_online(ws_root, args.target, dev_unsealed=bool(args.dev_unsealed), archive_zip=str(args.archive_zip or ""), sync_preset=bool(args.sync_preset))
                 elif args.cmd == "offline": code, pl = cmd_offline(ws_root, args.domain, prune_env=bool(args.prune_env))
-                elif args.cmd == "update": code, pl = cmd_update(ws_root, args.domain, args.source, dev_unsealed=bool(args.dev_unsealed), archive_zip=str(args.archive_zip or ""))
+                elif args.cmd == "update": code, pl = cmd_update(ws_root, args.domain, args.source, dev_unsealed=bool(args.dev_unsealed), archive_zip=str(args.archive_zip or ""), sync_preset=bool(args.sync_preset))
                 elif args.cmd == "delete": code, pl = cmd_delete(ws_root, args.domain)
                 else: code, pl = 2, {"ok": False, "error_code": "E_UNKNOWN_CMD"}
     except RuntimeError as exc:

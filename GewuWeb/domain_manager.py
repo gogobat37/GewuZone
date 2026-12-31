@@ -708,34 +708,192 @@ _MANIFEST_NAME_RE = re.compile(r"^MAI?NIFEST-.*\.md$", re.IGNORECASE)
 FLAT_TASK_ID_RE = re.compile(r"^([A-Za-z][A-Za-z0-9_-]*)-(\d{4})-([0-9a-f]{8})$")
 EPHEMERAL_TASK_ID_RE = re.compile(r"^(\d{4})-([A-Za-z][A-Za-z0-9_-]*)-([0-9a-f]{8})$")
 LEGACY_EPHEMERAL_TASK_ID_RE = re.compile(r"^(\d{4})-([0-9a-f]{8})$")
-_DOMAIN_FIXED_DIRS: Dict[str, List[str]] = {
-    "GewuResearch": [
-        "G01-dropzone",
-        "G02-source",
-        "G03-slices",
-        "G04-atoms",
-        "G05-moc",
-        "G06-artifacts",
-    ],
+_FALLBACK_FIXED_DIRS: Dict[str, List[str]] = {
+    "GewuResearch": ["G01-dropzone", "G02-source", "G03-slices", "G04-atoms", "G05-moc", "G06-artifacts"],
     "GewuProduct": [
-        "G01-dropzone",
-        "G01-dropzone/doc-prd",
-        "G01-dropzone/doc-ref",
-        "G02-source",
-        "G03-slices",
-        "G04-figures",
-        "G05-strategy",
-        "G06-scenario",
-        "G07-requirement",
-        "G08-group",
-        "G09-components",
-        "G10-pages",
-        "G11-data-rule",
-        "G12-prototype",
-        "G13-spec",
-        "M03-exports",
+        "G01-dropzone", "G01-dropzone/doc-prd", "G01-dropzone/doc-ref", "G02-source", "G03-slices", "G04-figures",
+        "G05-strategy", "G06-scenario", "G07-requirement", "G08-group", "G09-components", "G10-pages",
+        "G11-data-rule", "G12-prototype", "G13-spec", "M03-exports",
     ],
 }
+
+
+def _extract_blueprint_legacy_partitions(dom_dir: Path) -> List[str]:
+    """Read optional layout.legacy_partitions from blueprint.yaml (stripped from schema/layout.yaml for sealed kernel compat)."""
+    bp = dom_dir / "blueprint.yaml"
+    if not bp.is_file() or _is_link(bp):
+        return []
+    try:
+        doc = _parse_yaml(bp.read_text("utf-8-sig", errors="replace"))
+        lay = doc.get("layout") if isinstance(doc, Mapping) and isinstance(doc.get("layout"), Mapping) else {}
+        raw = lay.get("legacy_partitions")
+        if isinstance(raw, list):
+            return [str(x).strip().strip("/") for x in raw if isinstance(x, str) and x.strip().strip("/")]
+    except Exception:  # noqa: BLE001
+        pass
+    return []
+
+
+def _resolve_domain_layout_dirs(
+    domain_id: str,
+    *,
+    dom_dir: Optional[Path] = None,
+    ws_root: Optional[Path] = None,
+) -> Dict[str, Any]:
+    """Dynamically resolve partition/zone/system dirs from <Domain>/schema/layout.yaml (+ blueprint.yaml legacy_partitions)."""
+    dpath = dom_dir
+    if dpath is None:
+        ws = ws_root.resolve() if ws_root is not None else Path(__file__).resolve().parents[1]
+        cand = ws / domain_id
+        if cand.is_dir() and not _is_link(cand):
+            dpath = cand
+    lay: Dict[str, Any] = {}
+    legacy_parts: List[str] = []
+    if dpath is not None:
+        lp = dpath / "schema/layout.yaml"
+        if lp.is_file() and not _is_link(lp):
+            try:
+                parsed = _parse_yaml(lp.read_text("utf-8-sig", errors="replace"))
+                if isinstance(parsed, Mapping):
+                    lay = dict(parsed)
+            except Exception:  # noqa: BLE001
+                lay = {}
+        legacy_parts = _extract_blueprint_legacy_partitions(dpath)
+
+    if not lay:
+        fb = list(_FALLBACK_FIXED_DIRS.get(domain_id) or [])
+        return {
+            "fixed_dirs": fb,
+            "partitions": {},
+            "zones": {},
+            "legacy_partitions": legacy_parts,
+            "system_dir": SPECIAL_SYSTEM_DIR,
+            "system_subdirs": list(SYSTEM_SUBDIRS_V2),
+            "staging_dir": "G01-dropzone" if fb else "",
+            "from_schema": False,
+        }
+
+    sdir = str(lay.get("system_dir") or SPECIAL_SYSTEM_DIR).strip("/") or SPECIAL_SYSTEM_DIR
+    ssubs = [str(s).strip("/") for s in (lay.get("system_subdirs") or SYSTEM_SUBDIRS_V2) if str(s).strip("/")]
+    zones = lay.get("zones") if isinstance(lay.get("zones"), Mapping) else {}
+    parts = lay.get("partitions") if isinstance(lay.get("partitions"), Mapping) else {}
+    init_dirs = [str(d).strip("/") for d in (lay.get("init_dirs") or []) if str(d).strip("/")]
+    skip_common = {sdir, SPECIAL_DECISION_DIR, SPECIAL_WORKBENCH_DIR}
+
+    ordered: List[str] = []
+    staging_dir = ""
+    # 1. Staging zones (+ declared subdirs)
+    for zk, zv in zones.items():
+        zname = str(zk).strip("/")
+        if not zname or not isinstance(zv, Mapping):
+            continue
+        if str(zv.get("kind") or "") == "staging":
+            if not staging_dir:
+                staging_dir = zname
+            if zname not in ordered:
+                ordered.append(zname)
+            for sub in (zv.get("subdirs") or []):
+                sp = f"{zname}/{str(sub).strip('/')}"
+                if sp not in ordered:
+                    ordered.append(sp)
+    # 2. Partitions and init_dirs sorted naturally by prefix (G02.., G03.., G04..)
+    stage_candidates: List[str] = []
+    for v in parts.values():
+        pv = str(v).strip("/")
+        if pv and pv not in skip_common and pv not in stage_candidates:
+            stage_candidates.append(pv)
+    for idir in init_dirs:
+        if idir and idir not in skip_common and idir not in stage_candidates:
+            stage_candidates.append(idir)
+    stage_candidates.sort(key=lambda s: (0 if re.match(r"^G\d+", s) else 1, s))
+    for sc in stage_candidates:
+        if sc not in ordered:
+            ordered.append(sc)
+    # 3. Output zones (e.g. M03-exports)
+    for zk, zv in zones.items():
+        zname = str(zk).strip("/")
+        if zname and isinstance(zv, Mapping) and str(zv.get("kind") or "") == "output" and zname not in skip_common:
+            if zname not in ordered:
+                ordered.append(zname)
+
+    return {
+        "fixed_dirs": ordered,
+        "partitions": {str(k): str(v).strip("/") for k, v in parts.items() if str(v).strip("/")},
+        "zones": dict(zones),
+        "legacy_partitions": legacy_parts,
+        "system_dir": sdir,
+        "system_subdirs": ssubs,
+        "staging_dir": staging_dir,
+        "from_schema": True,
+    }
+
+
+def _build_atlas_prj_dataviewjs(domain_id: str = "GewuResearch", *, dom_dir: Optional[Path] = None) -> str:
+    """Dynamically build MANIFEST dataviewjs block from <Domain>/schema/layout.yaml partitions & legacy_partitions."""
+    linfo = _resolve_domain_layout_dirs(domain_id, dom_dir=dom_dir)
+    parts = linfo.get("partitions") or {}
+    sdir = str(linfo.get("system_dir") or SPECIAL_SYSTEM_DIR)
+    zones = linfo.get("zones") or {}
+    staging = str(linfo.get("staging_dir") or "G01-dropzone")
+    skip_dirs = [f"/{sdir}/", "/_inactive/"]
+    if staging:
+        skip_dirs.append(f"/{staging}/")
+    for fd in linfo.get("fixed_dirs") or []:
+        if "slice" in fd.lower() and f"/{fd}/" not in skip_dirs:
+            skip_dirs.append(f"/{fd}/")
+    if "/G03-slices/" not in skip_dirs:
+        skip_dirs.append("/G03-slices/")
+    where_clause = " && ".join(f'!p.file.path.includes("{sd}")' for sd in skip_dirs)
+
+    src_dir = parts.get("source") or "G02-source"
+    atm_dir = parts.get("atomic") or "G04-atoms"
+    moc_dir = parts.get("moc") or "G05-moc"
+    art_dir = parts.get("artifact") or "G06-artifacts"
+    sec_lines = [
+        f'  ["{src_dir}（来源与问询）", "{src_dir}", ["编号", "文档", "类型", "状态", "审批/已读", "更新时间"], p => [p.id ?? "", docLink(p), p.object_type ?? "", p.status ?? "", p.review_by ?? "", fmtDate(p)], byName],',
+        f'  ["{atm_dir}（原子与书签）", "{atm_dir}", ["编号", "文档", "认识论", "状态", "审批/已读", "更新时间"], p => [p.id ?? "", docLink(p), p.epistemic_type ?? "", p.status ?? "", p.review_by ?? "", fmtDate(p)], byName],',
+        f'  ["{moc_dir}（概念地图）", "{moc_dir}", ["编号", "文档", "覆盖领域", "状态", "审批/已读", "更新时间"], p => [p.id ?? "", docLink(p), p.coverage_domain ?? "", p.status ?? "", p.review_by ?? "", fmtDate(p)], byName],',
+        f'  ["{art_dir}（成果物与图解）", "{art_dir}", ["编号", "文档", "框架/类型", "状态", "审批/已读", "更新时间"], p => [p.id ?? "", docLink(p), p.report_framework ?? p.figure_kind ?? "", p.status ?? "", p.review_by ?? "", fmtDate(p)], byRound],',
+    ]
+    seen_subs = {src_dir, atm_dir, moc_dir, art_dir}
+    for lp_dir in (linfo.get("legacy_partitions") or []):
+        if lp_dir not in seen_subs:
+            seen_subs.add(lp_dir)
+            sec_lines.append(
+                f'  ["{lp_dir}（历史兼容分区）", "{lp_dir}", ["编号", "文档", "类型", "状态", "更新时间"], p => [p.id ?? "", docLink(p), p.object_type ?? "", p.status ?? "", fmtDate(p)], byName],'
+            )
+    dec_dir = SPECIAL_DECISION_DIR if SPECIAL_DECISION_DIR in zones or not zones else SPECIAL_DECISION_DIR
+    wb_dir = SPECIAL_WORKBENCH_DIR if SPECIAL_WORKBENCH_DIR in zones or not zones else SPECIAL_WORKBENCH_DIR
+    sec_lines.append(
+        f'  ["{dec_dir}（冲突裁决）", "{dec_dir}", ["文档", "状态", "更新时间"], p => [docLink(p), p.status ?? "", fmtDate(p)], byName],'
+    )
+    sec_lines.append(
+        f'  ["{wb_dir}（人类工作台）", "{wb_dir}", ["文档", "子目录", "修改时间"], p => [docLink(p), p.file.folder === base + "/{wb_dir}" ? "-" : p.file.folder.slice((base + "/{wb_dir}/").length), p.file.mtime.toFormat("yyyy-MM-dd HH:mm")], (a, b) => a.file.path.localeCompare(b.file.path)],'
+    )
+    secs_body = "\n".join(sec_lines)
+    return (
+        "```dataviewjs\n"
+        "const base = dv.current().file.folder;\n"
+        f"const pages = dv.pages('\"' + base + '\"').where(p => {where_clause} && p.status !== \"retired\").array();\n"
+        'const inDir = (p, sub) => p.file.folder === base + "/" + sub || p.file.folder.startsWith(base + "/" + sub + "/");\n'
+        "const docLink = p => p.title ? dv.fileLink(p.file.path, false, String(p.title)) : p.file.link;\n"
+        "const fmtDate = p => {\n"
+        '  const d = p.updated_at ? (typeof p.updated_at.toFormat === "function" ? p.updated_at : dv.date(String(p.updated_at))) : null;\n'
+        '  return d ? d.toFormat("yyyy-MM-dd") : p.file.mtime.toFormat("yyyy-MM-dd");\n'
+        "};\n"
+        'const byRound = (a, b) => String(a.round ?? "").localeCompare(String(b.round ?? "")) || a.file.name.localeCompare(b.file.name);\n'
+        "const byName = (a, b) => a.file.name.localeCompare(b.file.name);\n"
+        "const secs = [\n"
+        f"{secs_body}\n"
+        "];\n"
+        "for (const [title, sub, cols, rowFn, cmp] of secs) {\n"
+        "  const rows = pages.filter(p => inDir(p, sub)).sort(cmp);\n"
+        "  if (!rows.length) continue;\n"
+        "  dv.header(3, title);\n"
+        "  dv.table(cols, rows.map(rowFn));\n"
+        "}\n"
+        "```"
+    )
 _GENERIC_FILLER_TITLES = frozenset({
     "继续", "开始", "你好", "您好", "测试", "随便", "看看", "帮我", "好的", "确定", "确认",
     "hi", "hello", "test", "ok", "yes", "no", "continue", "start",
@@ -791,32 +949,7 @@ def sanitize_short_title(raw: str) -> str:
         return ""
     return s
 
-_ATLAS_PRJ_DATAVIEWJS = """```dataviewjs
-const base = dv.current().file.folder;
-const pages = dv.pages('"' + base + '"').where(p => !p.file.path.includes("/_inactive/") && !p.file.path.includes("/G03-slices/") && !p.file.path.includes("/G01-dropzone/") && !p.file.path.includes("/S10-system/") && p.status !== "retired").array();
-const inDir = (p, sub) => p.file.folder === base + "/" + sub || p.file.folder.startsWith(base + "/" + sub + "/");
-const docLink = p => p.title ? dv.fileLink(p.file.path, false, String(p.title)) : p.file.link;
-const fmtDate = p => {
-  const d = p.updated_at ? (typeof p.updated_at.toFormat === "function" ? p.updated_at : dv.date(String(p.updated_at))) : null;
-  return d ? d.toFormat("yyyy-MM-dd") : p.file.mtime.toFormat("yyyy-MM-dd");
-};
-const byRound = (a, b) => String(a.round ?? "").localeCompare(String(b.round ?? "")) || a.file.name.localeCompare(b.file.name);
-const byName = (a, b) => a.file.name.localeCompare(b.file.name);
-const secs = [
-  ["G02-source（来源与问询）", "G02-source", ["编号", "文档", "类型", "状态", "审批/已读", "更新时间"], p => [p.id ?? "", docLink(p), p.object_type ?? "", p.status ?? "", p.review_by ?? "", fmtDate(p)], byName],
-  ["G04-atoms（原子与书签）", "G04-atoms", ["编号", "文档", "认识论", "状态", "审批/已读", "更新时间"], p => [p.id ?? "", docLink(p), p.epistemic_type ?? "", p.status ?? "", p.review_by ?? "", fmtDate(p)], byName],
-  ["G05-moc（概念地图）", "G05-moc", ["编号", "文档", "覆盖领域", "状态", "审批/已读", "更新时间"], p => [p.id ?? "", docLink(p), p.coverage_domain ?? "", p.status ?? "", p.review_by ?? "", fmtDate(p)], byName],
-  ["G06-artifacts（成果物与图解）", "G06-artifacts", ["编号", "文档", "框架/类型", "状态", "审批/已读", "更新时间"], p => [p.id ?? "", docLink(p), p.report_framework ?? p.figure_kind ?? "", p.status ?? "", p.review_by ?? "", fmtDate(p)], byRound],
-  ["M01-decision（冲突裁决）", "M01-decision", ["文档", "状态", "更新时间"], p => [docLink(p), p.status ?? "", fmtDate(p)], byName],
-  ["M02-workbench（人类工作台）", "M02-workbench", ["文档", "子目录", "修改时间"], p => [docLink(p), p.file.folder === base + "/M02-workbench" ? "-" : p.file.folder.slice((base + "/M02-workbench/").length), p.file.mtime.toFormat("yyyy-MM-dd HH:mm")], (a, b) => a.file.path.localeCompare(b.file.path)],
-];
-for (const [title, sub, cols, rowFn, cmp] of secs) {
-  const rows = pages.filter(p => inDir(p, sub)).sort(cmp);
-  if (!rows.length) continue;
-  dv.header(3, title);
-  dv.table(cols, rows.map(rowFn));
-}
-```"""
+_ATLAS_PRJ_DATAVIEWJS = _build_atlas_prj_dataviewjs("GewuResearch")
 
 
 def format_gate_code(raw_id: str) -> str:
@@ -999,7 +1132,8 @@ def write_task_manifest(
         for g in gates_meta
         if isinstance(g, Mapping)
     )
-    fixed_dirs = _DOMAIN_FIXED_DIRS.get(domain_id) or []
+    linfo = _resolve_domain_layout_dirs(domain_id)
+    fixed_dirs = linfo.get("fixed_dirs") or []
     dir_rows = "\n".join(f"- `{d}/`" for d in fixed_dirs if "/" not in d)
     signed_rows = "\n".join(
         f"- `{rp}` · 门禁 `{info.get('gate_id', '')}` · 签批人 `{info.get('signed_by', 'User')}` ({info.get('signed_at', '')})"
@@ -1026,7 +1160,7 @@ def write_task_manifest(
             f"current_round: {json.dumps(cround, ensure_ascii=False)}\n"
             f"status: {json.dumps(pst, ensure_ascii=False)}\n"
         )
-        atlas_dv_sec = f"\n## 课题文档索引\n\n{_ATLAS_PRJ_DATAVIEWJS}\n"
+        atlas_dv_sec = f"\n## 课题文档索引\n\n{_build_atlas_prj_dataviewjs(domain_id)}\n"
 
     extra_meta_fm = ""
     if manifest_stem:
@@ -1098,11 +1232,14 @@ def ensure_task_scaffold(
     task_dir.mkdir(parents=True, exist_ok=True)
     gate_entries: List[Dict[str, Any]] = []
     first_gate_dir = "G01-dropzone"
+    linfo = _resolve_domain_layout_dirs(domain_id)
+    fixed_dirs = linfo.get("fixed_dirs") or []
+    staging_dir = str(linfo.get("staging_dir") or "G01-dropzone")
     for idx, g in enumerate(gates):
         raw_id = str(g.get("id") or f"G{idx + 1}").strip()
         code = format_gate_code(raw_id)
         gname = str(g.get("name") or code).strip()
-        gdir = "G01-dropzone" if (idx == 0 and domain_id in _DOMAIN_FIXED_DIRS) else format_gate_dir_name(raw_id, gname)
+        gdir = staging_dir if (idx == 0 and staging_dir and fixed_dirs) else format_gate_dir_name(raw_id, gname)
         if idx == 0:
             first_gate_dir = gdir
         gate_entries.append({
@@ -1114,18 +1251,19 @@ def ensure_task_scaffold(
         })
 
     if not strict_root_clean:
+        sdir_eff = str(linfo.get("system_dir") or SPECIAL_SYSTEM_DIR)
+        ssubs_eff = list(linfo.get("system_subdirs") or SYSTEM_SUBDIRS_V2)
         (task_dir / SPECIAL_DECISION_DIR).mkdir(parents=True, exist_ok=True)
         (task_dir / SPECIAL_WORKBENCH_DIR).mkdir(parents=True, exist_ok=True)
-        for sub in SYSTEM_SUBDIRS_V2:
-            (task_dir / SPECIAL_SYSTEM_DIR / sub).mkdir(parents=True, exist_ok=True)
-        fixed_dirs = _DOMAIN_FIXED_DIRS.get(domain_id)
+        for sub in ssubs_eff:
+            (task_dir / sdir_eff / sub).mkdir(parents=True, exist_ok=True)
         if fixed_dirs:
             for fd in fixed_dirs:
                 (task_dir / fd).mkdir(parents=True, exist_ok=True)
         else:
             for ge in gate_entries:
                 (task_dir / ge["dir"]).mkdir(parents=True, exist_ok=True)
-            (task_dir / "G01-dropzone").mkdir(parents=True, exist_ok=True)
+            (task_dir / staging_dir).mkdir(parents=True, exist_ok=True)
 
     existing = read_task_manifest(task_dir, domain_id, task_id, strict_root_clean=strict_root_clean)
     merged = {
@@ -1543,7 +1681,33 @@ def normalize_gate(raw: Mapping[str, Any]) -> Dict[str, Any]:
     return g
 
 
+_FORGE_GATE_DAG_MOD: Any = None
+
+
+def _load_forge_gate_dag_mod() -> Optional[Any]:
+    global _FORGE_GATE_DAG_MOD
+    if _FORGE_GATE_DAG_MOD is not None:
+        return _FORGE_GATE_DAG_MOD
+    ws_r = Path(__file__).resolve().parents[1]
+    gd_p = ws_r / "GewuForge/workshop/gate_dag.py"
+    if not gd_p.is_file() or gd_p.is_symlink():
+        return None
+    try:
+        sp = importlib.util.spec_from_file_location("_gewu_forge_gate_dag", str(gd_p))
+        if sp and sp.loader:
+            mod = importlib.util.module_from_spec(sp)
+            sp.loader.exec_module(mod)
+            _FORGE_GATE_DAG_MOD = mod
+            return mod
+    except Exception:  # noqa: BLE001
+        return None
+    return None
+
+
 def validate_gates_spec(gates: Sequence[Mapping[str, Any]], objects: Optional[Mapping[str, Any]] = None) -> Tuple[bool, str, str]:
+    gd_mod = _load_forge_gate_dag_mod()
+    if gd_mod is not None and hasattr(gd_mod, "validate_gates_spec"):
+        return gd_mod.validate_gates_spec(gates, objects)
     if not gates:
         return False, "E_GATES_EMPTY", "域至少须包含 1 个门禁节点"
     if len(gates) > 24:
@@ -1583,7 +1747,6 @@ def validate_gates_spec(gates: Sequence[Mapping[str, Any]], objects: Optional[Ma
         seen.add(gid)
         by_id[gid] = g
 
-    # Validate depends_on targets & check for DAG cycles (Kahn topological sort)
     in_deg: Dict[str, int] = {gid: 0 for gid in seen}
     adj: Dict[str, List[str]] = {gid: [] for gid in seen}
     for gid, g in by_id.items():
@@ -1613,6 +1776,9 @@ def validate_gates_spec(gates: Sequence[Mapping[str, Any]], objects: Optional[Ma
 
 def analyze_gate_dag(gates: Sequence[Mapping[str, Any]], domain_id: str = "") -> Dict[str, Any]:
     """Compute layered DAG layout, mainline path, parallel branches, conditional branches & loopback arcs."""
+    gd_mod = _load_forge_gate_dag_mod()
+    if gd_mod is not None and hasattr(gd_mod, "analyze_gate_dag"):
+        return gd_mod.analyze_gate_dag(gates, domain_id=domain_id)
     order = [str(g.get("id") or "") for g in gates if str(g.get("id") or "")]
     by_id = {str(g.get("id") or ""): g for g in gates if str(g.get("id") or "")}
     parents: Dict[str, List[str]] = {gid: [d for d in (by_id[gid].get("depends_on") or []) if d in by_id] for gid in order}
@@ -2078,6 +2244,9 @@ def _load_domain_schemas(dom_dir: Path, domain_id: str = "") -> Dict[str, Any]:
 
     rd = lambda fn: _parse_yaml((sdir / fn).read_text("utf-8-sig", errors="replace")) if ((sdir / fn).is_file() and not _is_link(sdir / fn)) else {}
     lay = rd("layout.yaml")
+    leg_parts = _extract_blueprint_legacy_partitions(dom_dir)
+    if leg_parts and isinstance(lay, dict):
+        lay = {**lay, "legacy_partitions": leg_parts}
     meta = rd("meta.yaml")
     lc = rd("lifecycle.yaml")
     gdoc = rd("gates.yaml")

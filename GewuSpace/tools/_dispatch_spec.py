@@ -129,6 +129,7 @@ KNOWN_BOOL_FLAGS = frozenset({
     "--include-obsolete", "--include-candidates", "--no-expand", "--verbose",
     "--outline", "--list-workbench", "--force-new", "--sync-gates", "--no-peer",
     "--async", "--list-models", "--list-engines",
+    "--strict-release", "--sync-preset",
     "-h", "--help",
 })
 SPACE_VALUE_FLAGS = frozenset({

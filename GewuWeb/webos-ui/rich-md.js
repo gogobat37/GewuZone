@@ -1033,21 +1033,55 @@ function tryRenderBuiltinManifestDv(code, dv) {
   const byPath = (a, b) => a.file.path.localeCompare(b.file.path);
   const figLabel = src.includes("G04-figures（图解卡）") ? "G04-figures（图解卡）" : "G04-figures（读图与图解）";
   const legAtomLabel = src.includes("G05-atoms（原子与书签）") ? "G05-atoms（原子与书签）" : "G05-atoms（原子卡与书签）";
-  const secs = [
-    ["G02-source（来源与问询）", "G02-source", ["编号", "文档", "类型", "状态", "审批/已读", "更新时间"], (p) => [p.id ?? "", docLink(p), p.object_type ?? "", p.status ?? "", p.review_by ?? "", fmtDate(p)], byName],
-    ["G04-atoms（原子与书签）", "G04-atoms", ["编号", "文档", "认识论", "状态", "审批/已读", "更新时间"], (p) => [p.id ?? "", docLink(p), p.epistemic_type ?? "", p.status ?? "", p.review_by ?? "", fmtDate(p)], byName],
-    ["G05-moc（概念地图）", "G05-moc", ["编号", "文档", "覆盖领域", "状态", "审批/已读", "更新时间"], (p) => [p.id ?? "", docLink(p), p.coverage_domain ?? "", p.status ?? "", p.review_by ?? "", fmtDate(p)], byName],
-    ["G06-artifacts（成果物与图解）", "G06-artifacts", ["编号", "文档", "框架/类型", "状态", "审批/已读", "更新时间"], (p) => [p.id ?? "", docLink(p), p.report_framework ?? p.figure_kind ?? "", p.status ?? "", p.review_by ?? "", fmtDate(p)], byRound],
-    [figLabel, "G04-figures", ["编号", "文档", "图解类型", "状态", "更新时间"], (p) => [p.id ?? "", docLink(p), p.figure_kind ?? "", p.status ?? "", fmtDate(p)], byName],
-    [legAtomLabel, "G05-atoms", ["编号", "文档", "认识论", "状态", "审批/已读", "更新时间"], (p) => [p.id ?? "", docLink(p), p.epistemic_type ?? "", p.status ?? "", p.review_by ?? "", fmtDate(p)], byName],
-    ["G06-moc（概念地图）", "G06-moc", ["编号", "文档", "覆盖领域", "状态", "审批/已读", "更新时间"], (p) => [p.id ?? "", docLink(p), p.coverage_domain ?? "", p.status ?? "", p.review_by ?? "", fmtDate(p)], byName],
-    ["G07-artifacts（成果物）", "G07-artifacts", ["编号", "文档", "框架", "状态", "审批/已读", "更新时间"], (p) => [p.id ?? "", docLink(p), p.report_framework ?? "", p.status ?? "", p.review_by ?? "", fmtDate(p)], byRound],
-    ["M01-decision（冲突裁决）", "M01-decision", ["文档", "状态", "更新时间"], (p) => [docLink(p), p.status ?? "", fmtDate(p)], byName],
-    ["M02-workbench（人类工作台）", "M02-workbench", ["文档", "子目录", "修改时间"], (p) => [docLink(p), p.file.folder === `${base}/M02-workbench` ? "-" : p.file.folder.slice(`${base}/M02-workbench/`.length), p.file.mtime ? p.file.mtime.toFormat("yyyy-MM-dd HH:mm") : ""], byPath],
-  ];
-  for (const [title, sub, cols, rowFn, cmp] of secs) {
-    const rows = pages.filter((p) => inDir(p, sub)).sort(cmp);
+  const knownSpecs = new Map([
+    ["G02-source", ["G02-source（来源与问询）", ["编号", "文档", "类型", "状态", "审批/已读", "更新时间"], (p) => [p.id ?? "", docLink(p), p.object_type ?? "", p.status ?? "", p.review_by ?? "", fmtDate(p)], byName]],
+    ["G04-atoms", ["G04-atoms（原子与书签）", ["编号", "文档", "认识论", "状态", "审批/已读", "更新时间"], (p) => [p.id ?? "", docLink(p), p.epistemic_type ?? "", p.status ?? "", p.review_by ?? "", fmtDate(p)], byName]],
+    ["G05-moc", ["G05-moc（概念地图）", ["编号", "文档", "覆盖领域", "状态", "审批/已读", "更新时间"], (p) => [p.id ?? "", docLink(p), p.coverage_domain ?? "", p.status ?? "", p.review_by ?? "", fmtDate(p)], byName]],
+    ["G06-artifacts", ["G06-artifacts（成果物与图解）", ["编号", "文档", "框架/类型", "状态", "审批/已读", "更新时间"], (p) => [p.id ?? "", docLink(p), p.report_framework ?? p.figure_kind ?? "", p.status ?? "", p.review_by ?? "", fmtDate(p)], byRound]],
+    ["G04-figures", [figLabel, ["编号", "文档", "图解类型", "状态", "更新时间"], (p) => [p.id ?? "", docLink(p), p.figure_kind ?? "", p.status ?? "", fmtDate(p)], byName]],
+    ["G05-atoms", [legAtomLabel, ["编号", "文档", "认识论", "状态", "审批/已读", "更新时间"], (p) => [p.id ?? "", docLink(p), p.epistemic_type ?? "", p.status ?? "", p.review_by ?? "", fmtDate(p)], byName]],
+    ["G06-moc", ["G06-moc（概念地图）", ["编号", "文档", "覆盖领域", "状态", "审批/已读", "更新时间"], (p) => [p.id ?? "", docLink(p), p.coverage_domain ?? "", p.status ?? "", p.review_by ?? "", fmtDate(p)], byName]],
+    ["G07-artifacts", ["G07-artifacts（成果物）", ["编号", "文档", "框架", "状态", "审批/已读", "更新时间"], (p) => [p.id ?? "", docLink(p), p.report_framework ?? "", p.status ?? "", p.review_by ?? "", fmtDate(p)], byRound]],
+    ["M01-decision", ["M01-decision（冲突裁决）", ["文档", "状态", "更新时间"], (p) => [docLink(p), p.status ?? "", fmtDate(p)], byName]],
+    ["M02-workbench", ["M02-workbench（人类工作台）", ["文档", "子目录", "修改时间"], (p) => [docLink(p), p.file.folder === `${base}/M02-workbench` ? "-" : p.file.folder.slice(`${base}/M02-workbench/`.length), p.file.mtime ? p.file.mtime.toFormat("yyyy-MM-dd HH:mm") : ""], byPath]],
+  ]);
+  // Parse explicit section order/labels declared in the MANIFEST dataviewjs block, then dynamically append any other active partition folders
+  const orderedSubs = [];
+  const customTitles = new Map();
+  const secRe = /\[\s*["']([^"'\n]+)["']\s*,\s*["']([A-Za-z0-9._-]+)["']\s*,/g;
+  let sm;
+  while ((sm = secRe.exec(src)) !== null) {
+    const lbl = sm[1].trim();
+    const sub = sm[2].trim();
+    if (sub && !orderedSubs.includes(sub)) {
+      orderedSubs.push(sub);
+      customTitles.set(sub, lbl);
+    }
+  }
+  for (const sub of knownSpecs.keys()) {
+    if (!orderedSubs.includes(sub)) orderedSubs.push(sub);
+  }
+  const basePref = base ? `${base}/` : "";
+  const extraSubs = new Set();
+  for (const p of pages) {
+    const fld = String(p?.file?.folder || "");
+    if (!fld || fld === base) continue;
+    const rel = basePref && fld.startsWith(basePref) ? fld.slice(basePref.length) : fld;
+    const top = rel.split("/")[0];
+    if (top && !top.startsWith(".") && !top.startsWith("_") && !orderedSubs.includes(top)) {
+      extraSubs.add(top);
+    }
+  }
+  for (const sub of Array.from(extraSubs).sort()) orderedSubs.push(sub);
+  for (const sub of orderedSubs) {
+    const rows = pages.filter((p) => inDir(p, sub));
     if (!rows.length) continue;
+    const spec = knownSpecs.get(sub);
+    const title = customTitles.get(sub) || (spec ? spec[0] : sub);
+    const cols = spec ? spec[1] : ["编号", "文档", "类型", "状态", "更新时间"];
+    const rowFn = spec ? spec[2] : ((p) => [p.id ?? "", docLink(p), p.object_type ?? "", p.status ?? "", fmtDate(p)]);
+    const cmp = spec ? spec[3] : byName;
+    rows.sort(cmp);
     dv.header(3, title);
     dv.table(cols, rows.map(rowFn));
   }
