@@ -20,7 +20,7 @@
 - **代码、微内核源码与分域数据卷 Git 纪律**：外层代码、空间配置与技能包仓变更走 `GewuTicket` `SYS` 工单同频（确认干净基线与授权 → 记 `start_commit` 与 `write_scope` → `pre_review_status=approved` → 测试与 `validate-commit` → 填 `finish_commit` 结单）；凡涉及修改 `kernel` 微内核源码（`GewuForge/substrate/kernel/`、`GewuForge/runtime/kernel/` 或业务域 `runtime/kernel/`），无论是否授予 `mandate` 或 `delegated`，**必须由人类亲自批签** `SYS` 工单预审及母机发布签批，严禁 Agent 自决或互批。各域数据卷 `<Domain>-data/.git` 由本域 `tools/volume_git.py` 一域一仓自治。环境初始化见 [安装手册](INSTALL.md)。
 
 <!-- forge:gewuaudit:entry -->
-## GewuAudit 域入口（格物空间与业务域专项安全合规审计域）
+## GewuAudit 域入口（格物空间与工作舱专项安全合规审计工作舱）
 
 - **域入口与总纲**：[GewuAudit/AGENTS.md](GewuAudit/AGENTS.md) · [GewuAudit/DOMAIN.md](GewuAudit/DOMAIN.md)
 - **标准命令**：`./gewu.command audit status | describe | search | put | query | trash | gate | tool | ops`
@@ -34,7 +34,7 @@
 <!-- /forge:gewu-forge:entry -->
 
 <!-- forge:gewuproduct:entry -->
-## GewuProduct 域入口（格物产品设计域（需求发现、页面规格、交互原型与研发交接））
+## GewuProduct 域入口（格物产品设计与研发交接工作舱）
 
 - **域入口与总纲**：[GewuProduct/AGENTS.md](GewuProduct/AGENTS.md) · [GewuProduct/DOMAIN.md](GewuProduct/DOMAIN.md)
 - **标准命令**：`./gewu.command product status | describe | search | put | query | trash | gate | tool | ops`
