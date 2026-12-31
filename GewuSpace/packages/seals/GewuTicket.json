@@ -1,10 +1,10 @@
 {
-  "assets_files_sha16": "83896de516cad4d3",
+  "assets_files_sha16": "b630b27bcf07e135",
   "domain_id": "GewuTicket",
   "file_count": 18,
   "files": {
-    "AGENTS.md": "43ed8faa79cdc6cf",
-    "DOMAIN.md": "e233bb5165404684",
+    "AGENTS.md": "3b406133a8343756",
+    "DOMAIN.md": "85b1ea2e859f54e0",
     "blueprint.yaml": "473652fb6366daaa",
     "gewu": "335d0eb93104b38b",
     "hooks/check_ticket_vol.py": "2125147136bedfca",
@@ -23,5 +23,5 @@
     "skills/ticket-triage/SKILL.md": "4f7aa6169bcde8f7"
   },
   "schema": "gewu.domain-assets-seal/v1",
-  "sealed_at": "2026-12-30T13:22:11Z"
+  "sealed_at": "2026-12-31T10:07:45Z"
 }

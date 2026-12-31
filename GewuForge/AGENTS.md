@@ -1,4 +1,4 @@
-# GewuForge（格物造域、编译热检与签批发行母机）
+# GewuForge（格物造舱、编译热检与签批发行母机工作舱）
 
 `GewuForge` 基于单层封存 `GewuKernel` 自举运行，负责业务域与 `GewuSpace` 控制面的单文件蓝图编译（`forge compile`）、亚秒级热检（`forge check`）、净室试车认证（`forge certify`）、审计调优（`forge optimize`）与人类签批定版发布（`forge publish`）。
 

@@ -1,10 +1,10 @@
 {
-  "assets_files_sha16": "dd88b1302708c94d",
+  "assets_files_sha16": "ae60f307d671a6b7",
   "domain_id": "GewuForge",
-  "file_count": 181,
+  "file_count": 184,
   "files": {
-    "AGENTS.md": "e1c5f03edbe88c2b",
-    "DOMAIN.md": "d8a56fd3bc336d0d",
+    "AGENTS.md": "df5978365f9c34e1",
+    "DOMAIN.md": "5bdbe1d506abed99",
     "benchmarks/gdb-v1.json": "6148a571ba757e03",
     "blueprint.yaml": "921639b82769f992",
     "gewu": "335d0eb93104b38b",
@@ -70,6 +70,9 @@
     "substrate/pack-catalog/graph-search/scripts/graph_engine.py": "10af0237a65630e6",
     "substrate/pack-catalog/graph-search/scripts/graph_search.py": "cf9ae3bf1ca974ee",
     "substrate/pack-catalog/graph-search/scripts/moc_weave.py": "166c350e343f6d13",
+    "substrate/pack-catalog/semantic-probe/PACK.yaml": "316d0cd502c1217b",
+    "substrate/pack-catalog/semantic-probe/SKILL.md": "08bebf6ff7a28e31",
+    "substrate/pack-catalog/semantic-probe/scripts/semantic_probe.py": "1875e58e50f81add",
     "substrate/pack-catalog/source-slice/PACK.yaml": "ef302fc1dcc5b370",
     "substrate/pack-catalog/source-slice/SKILL.md": "90207df7d72532d6",
     "substrate/pack-catalog/source-slice/scripts/slice_batch.py": "56e6b23fd157f295",
@@ -156,7 +159,7 @@
     "substrate/tool-catalog/check_ticket_vol.py": "2125147136bedfca",
     "substrate/tool-catalog/cockpit_stage.py": "9bfb8470cc372797",
     "substrate/tool-catalog/doc2md.py": "f332e6beed50769d",
-    "substrate/tool-catalog/md_style.py": "ba5262fcc54f8a40",
+    "substrate/tool-catalog/md_style.py": "a21d63b969c147c6",
     "substrate/tool-catalog/mermaid_lint.py": "eafe17e67edc4525",
     "substrate/tool-catalog/obsidian_sync.py": "6ee11de0ad589695",
     "substrate/tool-catalog/sys_git_verify.py": "2d6c2c60e67c91b3",
@@ -186,5 +189,5 @@
     "workshop/tool_linter.py": "73bde4767e4fd6d2"
   },
   "schema": "gewu.domain-assets-seal/v1",
-  "sealed_at": "2026-12-30T13:22:11Z"
+  "sealed_at": "2026-12-31T10:07:45Z"
 }

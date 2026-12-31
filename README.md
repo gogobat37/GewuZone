@@ -1,13 +1,13 @@
 # Gewu Zone（格物域）· 统一工作空间与微内核造域底座
 
-本工作空间（`Workspace`）为**格物域**（`Gewu Zone / gewuz.com`）的本地运行与工程实现载体，采用**单一同构 `GewuSpace` 薄控制面架构**（不区分域空间与数据空间，空间层自身不装载业务微内核）：由 `GewuSpace/` 统一收口空间身份总纲（`SPACE.md`）、单调治理基线（`policies/governance.yaml`）、程序包注册表（`packages/`）、零实例名逻辑数据卷目录（`catalog/`）以及 Windows / Linux / macOS 跨平台宿主适配与空间运维工具（`tools/`），配合根部开放共享无状态技能包 `packs/`（通用算子 `Operator`），共同承载 `GewuForge`、`GewuTicket`、`GewuProduct`、`GewuResearch`、`GewuAudit` 等在线工作舱（底层工程称受管业务域）。对外标准名词与底层工程映射见 [白皮书-09 第 2 章](docs/格物白皮书-09-格物App桌面与多模式协同工作台.md)。
+本工作空间（`Workspace`）为**格物域**（`Gewu Zone / gewuz.com`）的本地运行与工程实现载体，采用**单一同构 `GewuSpace` 薄控制面架构**（不区分域空间与数据空间，空间层自身不装载业务微内核）：由 `GewuSpace/` 统一收口空间身份总纲（`SPACE.md`）、单调治理基线（`policies/governance.yaml`）、程序包注册表（`packages/`）、零实例名逻辑数据卷目录（`catalog/`）以及 Windows / Linux / macOS 跨平台宿主适配与空间运维工具（`tools/`），配合根部开放共享无状态技能包 `packs/`（通用算子 `Operator`），共同承载 `GewuForge`、`GewuTicket`、`GewuProduct`、`GewuResearch`、`GewuAudit`、`GewuCompile` 六个在线工作舱（`Pod` / `WorkPod`，底层工程载体为受管业务域 `GewuDomain`）。对外标准名词映射见 [白皮书-09 第 2 章](docs/格物白皮书-09-格物App桌面与多模式协同工作台.md)，跨工作舱神经符号微探针协同架构见 [主题专篇](docs/主题专篇-神经符号校验范式与跨工作舱协同架构.md) 与 [白皮书-10](docs/格物白皮书-10-GewuCompile-神经符号语义编译工作舱与微探针范式.md)。
 
 系统按职责清晰分为四层：
 
 - **统一空间控制面 `GewuSpace/`**：管理空间身份、跨平台工具链自举、单调只收紧不降级的三挡执勤守卫与防外泄限流基线、免符号链接可配置数据卷（默认 `./volumes/` 或外部独立数据目录）、零私密实例名 `vol://` 逻辑卷台账与业务域程序包生命周期，受管文件 `100%` 零宿主机物理路径与零明文密钥；
 - **盒内单层纯文件微内核 `<Domain>/runtime/`**：仅承担本域卡片账本导航、门禁校验与进程内 `starlark_lite` 纯函数规则求值，无动态插件层、无外部子进程依赖，16 位哈希（`sha256[:16]`）与 `GewuSpace/packages/registry.json` 双向锁定，支持整目录原子替换升级；
-- **领域总纲 `DOMAIN.md` 与开放式 `schema/` 词典**：`DOMAIN.md` 供人类与 Agent 共读领域方法论；`schema/{layout,meta,gates,rules.star,<methodology>.yaml}` 限定目录边界、字段白名单、单卡状态转移表与行业受控词表；
-- **开放共享技能包 `packs/` 与盒外无状态 `tools/*.py` / `hooks/*.py`**：多域共用的无状态算子（如 `fmt-convert`、`url-harvest`、`source-slice`、`graph-search`、`bundle-export`）置于根 `packs/` 并随独立域 `.zip` 自动封装 `_bundled_packs/`；域内通用底座工具从 `substrate/tool-catalog/` 按需物化配发。
+- **工作舱总纲 `DOMAIN.md` 与开放式 `schema/` 词典**：`DOMAIN.md` 供人类与 Agent 共读领域方法论；`schema/{layout,meta,gates,rules.star,<methodology>.yaml}` 限定目录边界、字段白名单、单卡状态转移表与行业受控词表；
+- **开放共享技能包 `packs/` 与盒外无状态 `tools/*.py` / `hooks/*.py`**：多工作舱共用的无状态算子（如 `fmt-convert`、`url-harvest`、`source-slice`、`graph-search`、`bundle-export`、`semantic-probe`）置于根 `packs/` 并随独立域 `.zip` 自动封装 `_bundled_packs/`；域内通用底座工具从 `substrate/tool-catalog/` 按需物化配发。
 
 [快速开始](#快速开始) · [空间与微内核组成](#统一空间控制面与单层微内核组成) · [空间治理、造域与包管理](#空间治理造域工坊与-gewu_pkg-包管理) · [标准命令与跨窗口接班](#面向业务-agent-的标准命令与冷启动接班) · [代码与数据分仓策略](#代码与数据分仓策略)
 
@@ -39,10 +39,10 @@ flowchart LR
     end
 
     subgraph PACKS["开放共享无状态技能包 packs/"]
-        SPK["tool_sdk.py + fmt-convert / url-harvest / source-slice / graph-search / bundle-export"]
+        SPK["tool_sdk.py + fmt-convert / url-harvest / source-slice / graph-search / bundle-export / semantic-probe"]
     end
 
-    subgraph DOMAINS["在线受管业务域 (GewuForge / GewuTicket / GewuProduct / GewuResearch)"]
+    subgraph DOMAINS["在线受管工作舱 WorkPods (Forge / Ticket / Audit / Research / Product / Compile)"]
         OWN["域自有演进区 (DOMAIN.md + schema/ + rules.star + tools/ 与 hooks/)"]
         SRT["盒内单层纯文件微内核 runtime/ (账本导航 + 门禁校验 · 16 位哈希双检)"]
         OWN --> SRT

@@ -1,4 +1,4 @@
-# GewuProduct（产品需求、规格建模与原型冻结交接域）
+# GewuProduct（产品需求、规格建模与原型冻结交接工作舱）
 
 基于单层封存 `GewuKernel` 与 `blueprint.yaml` 单源契约驱动的产品工程域（`domain_tier: assisted`）。每个任务在 `GewuProduct-data/GewuProduct-YYMM-8hex/` 下独立运行，清单固定为 `MANIFEST-YYMM-8hex.md`，13 级阶段目录与 `G01`–`G13` 门禁 1:1 对应（`G01-dropzone` → `G02-source` → `G03-slices` → `G04-figures` → `G05-strategy` → `G06-scenario` → `G07-requirement` → `G08-group` → `G09-components` → `G10-pages` → `G11-data-rule` → `G12-prototype` → `G13-spec`，辅以 `M01-decision`、`M02-workbench`、`S10-system`）。文档固定 ID 不移动，仅修改状态机。
 
@@ -32,3 +32,4 @@
 - [product-review-freeze](skills/product-review-freeze/SKILL.md)：G12-G13 规格包（SPEC）多轴状态诊断、直交挑战、原型验货与 G13 签批冻结。
 - [product-slice](skills/product-slice/SKILL.md)：G03 自适应语义切片构建与伴生目录挂载（G03-slices/）。
 - [product-system](skills/product-system/SKILL.md)：G09 基于 9 节 DESIGN.md 的设计主题（THM）与公共组件（CMP）管理（G09-components/）。
+- **前半段 3 行微探针与后半段静态编译**（`packs/semantic-probe`）：`G05–G07`（`STG/SCN/REQ`）先经 `verify-grounding` 零成本核验切片子串与覆盖率，再用 `pack-probes` 组装 `3` 行物理剥离微探针专抓不可逆硬规则脑补（极简输入下 `80%` 可逆细节标 `[惯例默认]` 直通，`20%` 不可逆红线配 `A` 推荐行业惯例套餐拍板落盘 `DEC-*.md`）；`G08–G11`（`PG/DAT`）以静态锚点与 Schema 契约编译核验为主，交互走查合流至 `G12` 原型 DOM 实测。

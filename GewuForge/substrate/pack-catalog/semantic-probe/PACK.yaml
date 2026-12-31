@@ -1,0 +1,6 @@
+pack_id: "semantic-probe"
+version: "1.0.0"
+io_mode: "workbench_transform"
+python_packages: []
+entrypoints:
+  probe: "scripts/semantic_probe.py"

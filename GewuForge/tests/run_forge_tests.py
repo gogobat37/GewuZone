@@ -8698,7 +8698,7 @@ def test_phase2_shared_packs_promote_bundle_and_iron_laws() -> None:
     from workshop.tool_linter import lint_domain_tools_and_hooks, lint_pack_dir, lint_tool_file
 
     # 1) Verify all 5 official shared packs in both substrate/pack-catalog & workspace packs/
-    expected_packs = {"fmt-convert", "url-harvest", "source-slice", "graph-search", "bundle-export"}
+    expected_packs = {"fmt-convert", "url-harvest", "source-slice", "graph-search", "bundle-export", "semantic-probe"}
     for proot in (SUBSTRATE_DIR / "pack-catalog", WORKSPACE_ROOT / "packs"):
         found_packs = {p.name for p in proot.iterdir() if p.is_dir() and not p.name.startswith(".")}
         assert expected_packs.issubset(found_packs), (proot, found_packs)
@@ -8907,7 +8907,7 @@ def test_phase3_product_design_md_slimming_and_legacy_evd_compat() -> None:
     cfg, rep = load_and_lint_domain(prod_src, require_full_cartridge=True)
     assert rep.ok and cfg is not None, rep.errors
     assert cfg["domain_tier"] == "assisted", cfg.get("domain_tier")
-    assert cfg["uses_packs"] == ["fmt-convert", "source-slice", "bundle-export"], cfg.get("uses_packs")
+    assert cfg["uses_packs"] == ["fmt-convert", "source-slice", "bundle-export", "semantic-probe"], cfg.get("uses_packs")
     assert "legacy_budget" not in (prod_src / "DOMAIN.md").read_text("utf-8")
 
     tl = lint_domain_tools_and_hooks(prod_src, run_help_probe=True)
@@ -9090,7 +9090,7 @@ def test_phase4_atlas_declarative_slimming_and_legacy_budget_retirement() -> Non
 
     atlas_src = WORKSPACE_ROOT / "GewuResearch"
     acfg, _ = load_and_lint_domain(atlas_src, require_full_cartridge=True)
-    assert acfg["uses_packs"] == ["fmt-convert", "url-harvest", "source-slice", "graph-search", "bundle-export"], acfg["uses_packs"]
+    assert acfg["uses_packs"] == ["fmt-convert", "url-harvest", "source-slice", "graph-search", "bundle-export", "semantic-probe"], acfg["uses_packs"]
     assert acfg["layout"]["zones"]["M01-decision"]["kind"] == "unmanaged" and acfg["layout"]["zones"]["M02-workbench"]["kind"] == "unmanaged", acfg["layout"]
     assert acfg["layout"]["zones"]["G01-dropzone"]["on_ingest"] == "move", acfg["layout"]
     assert "G02-source" in (acfg["objects"]["project"].get("init_subdirs") or []) and "M02-workbench" in (acfg["objects"]["project"].get("init_subdirs") or []), acfg["objects"]["project"]

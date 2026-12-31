@@ -1,4 +1,4 @@
-# GewuResearch（格物深研知识工程与自治深研域）
+# GewuResearch（知识工程与自治深研工作舱）（格物深研知识工程与自治深研域）
 
 基于单层封存 `GewuKernel` 与 `blueprint.yaml` 单源契约构建的声明式知识工程域（`domain_tier: declarative`，`scope_mode: scoped_instance`）。每个任务在 `GewuResearch-data/GewuResearch-YYMM-8hex/` 下独立运行，清单固定为 `MANIFEST-YYMM-8hex.md`（不改目录名与清单文件名；Agent 根据用户交互与文档内容更新 `MANIFEST-YYMM-8hex.md` YAML 与正文中的 `title`、`short_title`、`summary`、`tags`）。
 
@@ -29,3 +29,5 @@
 ## 3. 门禁与目录 1:1 映射
 
 `G01`（`G01-dropzone` 投递清空） → `G02`（`G02-source` 文献与问询入库） → `G03`（`G03-slices` 语义切片完整） → `G04`（`G04-figures` 读图覆盖） → `G05`（`G05-atoms` 认识论原子盲审） → `G06`（`G06-moc` 概念地图织网） → `G07`（`G07-artifacts` 研究交付包签批冻结）。
+
+- **神经符号微探针与大语料防稀释**（`packs/semantic-probe` + `md_style check-prose`）：切片总数 `> 30` 时先调 `semantic_probe.py mine-plan` 与 `slice_query.py project-toc --compact` 分治采矿；`G05-atoms` 客观命题 `OBJ` 可调 `verify-grounding` 核验 `92%` 切片子串并以 `pack-probes` `3` 行微探针防跨段夸大（跨步推论降格为 `HYP`）；`G06-moc` 支持开放漫游型与编译态论证型 `MOC` 双形态。

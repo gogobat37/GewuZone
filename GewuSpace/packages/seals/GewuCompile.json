@@ -1,10 +1,10 @@
 {
-  "assets_files_sha16": "01b441ec93b6982e",
+  "assets_files_sha16": "3189d4fff7c63f40",
   "domain_id": "GewuCompile",
   "file_count": 20,
   "files": {
-    "AGENTS.md": "cb9dc4696e6920f0",
-    "DOMAIN.md": "515a0ede13d2e6bc",
+    "AGENTS.md": "dc2c8e643f259fdf",
+    "DOMAIN.md": "87692f4ffb3f6c75",
     "blueprint.yaml": "4b285f2db64603ab",
     "gewu": "335d0eb93104b38b",
     "hooks/dag_grounding_check.py": "e1c47e9f794a4ebc",
@@ -15,8 +15,8 @@
     "schema/layout.yaml": "2808ef856579117e",
     "schema/meta.yaml": "660dde3a55cc4368",
     "schema/rules.star": "6622a40ee8595c3d",
-    "skills/semc-emit/SKILL.md": "34a63ec17935be1f",
-    "skills/semc-ir/SKILL.md": "4d458ffdf27111ae",
+    "skills/semc-emit/SKILL.md": "3892a2b20c3defab",
+    "skills/semc-ir/SKILL.md": "bd48581233bd576f",
     "skills/semc-plan/SKILL.md": "eec3f26a3e60820f",
     "skills/semc-plan/profiles/en-tech-essay.md": "71888a41c3816977",
     "skills/semc-plan/profiles/zh-arch-rfc.md": "1ab52a9e83301e5f",
@@ -25,5 +25,5 @@
     "tools/ir_ingest.py": "b95105b8da9e276d"
   },
   "schema": "gewu.domain-assets-seal/v1",
-  "sealed_at": "2026-12-31T07:34:22Z"
+  "sealed_at": "2026-12-31T10:09:16Z"
 }

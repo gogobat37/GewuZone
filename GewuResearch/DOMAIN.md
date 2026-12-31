@@ -2,15 +2,15 @@
 schema_version: "gewu.kernel/v3"
 domain_id: "GewuResearch"
 cli_alias: "research"
-title: "格物深研知识工程与自治深研域"
+title: "格物深研知识工程与自治深研工作舱"
 story_summary: "一任务一独立目录（GewuResearch-YYMM-8hex + MANIFEST-YYMM-8hex.md）：依次经 G01-dropzone 投递清空 → G02-source 转义入库 → G03-slices 语义切片 → G04-figures 读图归档 → G05-atoms 原子蒸馏 → G06-moc 概念地图 → G07-artifacts 成果物定稿，文档固定 ID 不移动只改状态机。"
 workflow_topology: "stage_gate"
 default_authority: "interactive"
 domain_tier: "declarative"
-uses_packs: ["fmt-convert", "url-harvest", "source-slice", "graph-search", "bundle-export"]
+uses_packs: ["fmt-convert", "url-harvest", "source-slice", "graph-search", "bundle-export", "semantic-probe"]
 peer_domains: ["ticket", "product"]
 ---
-# GewuResearch · 格物深研知识工程与自治深研域
+# GewuResearch · 格物深研知识工程与自治深研工作舱
 
 ## 1. 统一任务目录与 7 阶门禁（`G01`–`G07`）
 

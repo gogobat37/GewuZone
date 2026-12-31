@@ -1,19 +1,19 @@
 {
-  "assets_files_sha16": "c9e29272c58e3b4f",
+  "assets_files_sha16": "fac1781845ac955b",
   "domain_id": "GewuResearch",
   "file_count": 36,
   "files": {
-    "AGENTS.md": "3aa1542e8737d7f4",
-    "DOMAIN.md": "2e68792c4bcc5086",
+    "AGENTS.md": "f99db0793c44e43b",
+    "DOMAIN.md": "ea242ef00f69d4d6",
     "blueprint.yaml": "9b99c21e03c998c9",
     "gewu": "335d0eb93104b38b",
     "hooks/check_card_style.py": "1cdce616fb11e0dd",
     "hooks/check_report_citations.py": "cabae1f0d945bf7c",
     "rubrics/g1-source-slice.md": "39c8d4a5b4c6386d",
-    "rubrics/g2-epistemic-atomics.md": "06e440c03a840397",
-    "rubrics/g3-moc-weave.md": "b7296ec93c952ae0",
+    "rubrics/g2-epistemic-atomics.md": "685f1f66727f77f0",
+    "rubrics/g3-moc-weave.md": "6a680109fa9d47cb",
     "rubrics/g4-adopted-note.md": "53d1535f80940a43",
-    "rubrics/g4-autonomous-deliberation.md": "c27c5cd862c106eb",
+    "rubrics/g4-autonomous-deliberation.md": "098bdf96e35ec241",
     "rubrics/g4-general-research.md": "84008078779c64d8",
     "rubrics/g4-interactive-focus.md": "b15a8d01ca80900a",
     "rules/epistemic-and-weave.md": "bf4df47cfce8c7f7",
@@ -41,5 +41,5 @@
     "skills/research-vfs/SKILL.md": "db1f15f3e9c65345"
   },
   "schema": "gewu.domain-assets-seal/v1",
-  "sealed_at": "2026-12-30T13:22:11Z"
+  "sealed_at": "2026-12-31T10:07:45Z"
 }

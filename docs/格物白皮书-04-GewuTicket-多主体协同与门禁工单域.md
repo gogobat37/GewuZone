@@ -4,8 +4,8 @@
 
 | 文档属性 | 详细说明 |
 | :--- | :--- |
-| **系列定位** | 格物白皮书系列 · 第 4 篇（多主体协同与门禁工单域专论） |
-| **系列与版本** | **系列版本** `v3.1` · **分册修订** `v2.3`（发布日期：`2026-12-22`；对齐现网 `GewuTicket v7` 封存实装：`353` 行 `rules.star` 原生落地 `reject_class`（`R1–R5`）、`valid_return_count` 与 `false_positive_count`） |
+| **系列定位** | 格物白皮书系列 · 第 4 篇（多主体协同与门禁工单工作舱专论；对外统称**工作舱 `Pod`**，底层工程目录 `GewuDomain`） |
+| **系列与版本** | **系列版本** `v3.2` · **分册修订** `v2.3`（发布日期：`2026-12-22`；对齐现网 `GewuTicket v7` 封存实装：`353` 行 `rules.star` 原生落地 `reject_class`（`R1–R5`）、`valid_return_count` 与 `false_positive_count`） |
 | **对齐基线** | `GewuTicket v7`（`declarative` 档纯函数协同账本）· `GewuKernel v3.0.0` |
 | **适用读者** | 研发与项目交付负责人、多智能体平台架构师、代码仓维护者与技术安全治理团队 |
 

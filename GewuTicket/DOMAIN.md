@@ -2,11 +2,11 @@
 schema_version: "gewu.kernel/v3"
 domain_id: "GewuTicket"
 cli_alias: "ticket"
-title: "格物多主体协同与门禁工单域"
+title: "格物多主体协同与门禁工单工作舱"
 workflow_topology: "stage_gate"
 default_authority: "interactive"
 ---
-# GewuTicket · 格物多主体协同与门禁工单域
+# GewuTicket · 格物多主体协同与门禁工单工作舱
 
 ## 1. 领域定位与方法论
 

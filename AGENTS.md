@@ -1,4 +1,4 @@
-# 格物工作区入口（GewuSpace + 受管业务域）
+# 格物工作区入口（GewuSpace + 受管工作舱）
 
 开始任务前先阅读本文件；涉及空间治理、自举与包管理查看 [GewuSpace/SPACE.md](GewuSpace/SPACE.md)，进入业务域继续阅读对应 `AGENTS.md` 与 `DOMAIN.md`，严守目录边界、只读固件约束与交付门禁。
 

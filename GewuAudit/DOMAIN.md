@@ -2,7 +2,7 @@
 schema_version: "gewu.kernel/v3"
 domain_id: "GewuAudit"
 cli_alias: "audit"
-title: "格物空间与业务域专项安全合规审计域"
+title: "格物空间与工作舱专项安全合规审计工作舱"
 workflow_topology: "ad_hoc_ledger"
 domain_tier: "assisted"
 default_authority: "interactive"
@@ -12,7 +12,7 @@ peer_domains:
   - "GewuForge"
   - "GewuTicket"
 ---
-# GewuAudit · 格物空间与业务域专项安全合规审计域
+# GewuAudit · 格物空间与工作舱专项安全合规审计工作舱
 
 ## 1. 领域定位与方法论
 

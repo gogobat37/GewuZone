@@ -4,8 +4,8 @@
 
 | 文档属性 | 详细说明 |
 | :--- | :--- |
-| **系列定位** | 格物白皮书系列 · 第 5 篇（知识工程与自治深研域专论） |
-| **系列与版本** | **系列版本** `v3.1` · **分册修订** `v2.2`（`2026-12-22`；对齐现网 `GewuResearch v14` 封存版本，补充 PDF 离线依赖边界与单会话降级自审证据等级说明） |
+| **系列定位** | 格物白皮书系列 · 第 5 篇（知识工程与自治深研工作舱专论 · 对外统称工作舱 `Pod`） |
+| **系列与版本** | **系列版本** `v3.2` · **分册修订** `v2.3`（`2026-12-31`；统一工作舱 `Pod` 术语，接入共享 `packs/semantic-probe` 神经符号微探针，确立漫游型与编译态双形态 `MOC` 及 `ART` 分级复核机制） |
 | **对齐基线** | `GewuResearch v14`（`declarative` 档零私有写脚本）· `GewuKernel v3.0.0` |
 | **适用读者** | 研究机构与企业知识工程负责人、AI 系统架构师、战略情报与行业深度研究团队 |
 
@@ -194,6 +194,14 @@ sequenceDiagram
 
 **边界防呆机制**：正式交付物 `ART` 被声明为包级门禁作用域（`gate_scope: "package"`），每次签批仅沿当前报告关联的问询卡、概念地图与原子卡做闭包核验，确保多个并行课题与 `60-workbench/` 免检草稿互不干扰阻塞。同时，门禁规则硬性要求正式研究报告必须包含至少一张结构化证据对比或边界核查表，并自动拦截伪造的官僚审批仪式段落。
 
+### 3.5 神经符号微探针协同：`ATM` 子串硬核验、编译态 `MOC` 与 `ART` 分级复核
+
+随着 `GewuCompile` 沉淀的神经符号校验范式下沉为空间共享技能包 `packs/semantic-probe` 与合一版 `md_style` 标准算子，`GewuResearch` 工作舱在不增加任何私有写盘脚本的前提下，原地打通了从开放知识探索到编译级严谨交付的闭环：
+
+1. **`G05-atoms`（`ATM` 原子蒸馏层）挂接子串算子与 `3` 行微探针**：凡标为客观事实（`OBJ`）的原子命题卡，在常规切片引用校验之上直接调用 `semantic-probe` 的 `92%` 归一化原文子串核验零成本拦截伪引文；针对高敏决策课题，按需拉起 `3` 行相邻原文物理剥离微探针抽检是否存在「将局部受限现象夸大为普适规律」，未获原文充分支撑的前瞻推论强制降格为附带证伪条件的假说（`HYP`）。
+2. **`G06-moc`（概念地图层）支持「开放漫游型」与「编译态论证型」双形态**：日常文献积累保持开放网状 `MOC` 以鼓励跨领域发散留白；当面向特定技术裁决或重磅立论时，可构建**编译态 `MOC`**（引入 DAG 无环收敛检查、必填切面覆盖与反方失效边界对偶约束，未决分歧以明文 `A / B / C` 选择题归档决策）。
+3. **`G07-artifacts`（`ART` 成果出版层）分级复核与大语料防稀释**：当课题切片池超过 `30` 片时，强制经 `slice_query.py project-toc --compact` 或 `route-plan` 微批次只读采矿工分治提取，阻断主模型全量顺读引发的注意力稀释；终稿 `ART` 既支持基于漫游型 `MOC` 自由组织阐发并经合一版 `md_style` 清洗双语句长节奏，亦支持绑定编译态 `MOC` 执行反向事实零越界复核或委托 `GewuCompile` 一图多体裁投射。
+
 ---
 
 ## 4. 实证评估与典型场景验证
@@ -263,10 +271,11 @@ sequenceDiagram
 - **`GewuResearch` 核心契约与共享技能包模块概览**：
   - **单源声明式契约与门禁探针**：`GewuResearch/DOMAIN.md`、`GewuResearch/blueprint.yaml`、编译派生的 `GewuResearch/schema/{layout,meta,lifecycle,views,gates,methodology}.yaml`、`GewuResearch/schema/rules.star`，以及只读门禁探针 `GewuResearch/hooks/check_card_style.py` 与 `GewuResearch/hooks/check_report_citations.py`。
   - **九项领域专属技能与实战路书**：涵盖投递入账（`research-intake`）、多源检索采集（`research-harvest`、`research-url-ingest`）、语义切片（`research-slice`）、双模问询调度（`research-inquiry`）、并发认识论蒸馏（`research-distill`）、图谱循证问答（`research-qa`）、包级研报合成（`research-report`）、微内核完整性运维（`research-vfs`）及 `GewuResearch/usecases/` 实战避坑路书集。
-  - **五套空间无状态共享技能包**：多格式转译与长文预检包 `packs/fmt-convert`、受控并发网页采集包 `packs/url-harvest`、自适应语义切片与锚点导航包 `packs/source-slice`、纯只读图谱权威检索与孤岛聚类包 `packs/graph-search`，以及单向出版归档导出包 `packs/bundle-export`。
+  - **六套空间无状态共享技能包**：多格式转译与长文预检包 `packs/fmt-convert`、受控并发网页采集包 `packs/url-harvest`、自适应语义切片与锚点导航包 `packs/source-slice`、纯只读图谱权威检索与孤岛聚类包 `packs/graph-search`、单向出版归档导出包 `packs/bundle-export`，以及神经符号子串核验与 `3` 行微探针技能包 `packs/semantic-probe`。
 - **格物白皮书系列其余分册延伸导览**：
   - **第 1 篇 · 格物空间与格物域基础设施**：阐述 `GewuSpace` 单一同构空间治理、封存纯文件微内核与逻辑数据卷底座。
   - **第 2 篇 · `GewuForge` 造域编译与发行母机域**：阐述单源蓝图编译、伴游实操归纳、沙盘试车认证与净室定版机制。
   - **第 3 篇 · `GewuAudit` 空间与业务域安全合规审计域**：阐述空间防旁路合规、提示词注入防御、供应链与命名防混淆专项审计。
   - **第 4 篇 · `GewuTicket` 多主体协同与门禁工单域**：阐述热冷四桶状态驻留、防重放审阅及系统代码变更 Git 对账闭环。
   - **第 6 篇 · `GewuProduct` 产品设计与研发交接域**：阐述统一来源原位共创、离线双视口交互原型与双套数据盲测研发交接。
+  - **第 10 篇 · `GewuCompile` 神经符号语义编译工作舱**：阐述强类型 `IR` 骨架、`3` 行物理剥离微探针与一对多文风投影机制。

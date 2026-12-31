@@ -2,15 +2,15 @@
 schema_version: "gewu.kernel/v3"
 domain_id: "GewuProduct"
 cli_alias: "product"
-title: "格物产品设计域"
+title: "格物产品设计与研发交接工作舱"
 story_summary: "一任务一独立目录（GewuProduct-YYMM-8hex + MANIFEST-YYMM-8hex.md）：按 G01-dropzone → G02-source → G03-slices → G04-figures → G05-strategy → G06-scenario → G07-requirement → G08-group → G09-components → G10-pages → G11-data-rule → G12-prototype → G13-spec 十三道门禁推进，文档固定 ID 不移动只改状态机。"
 workflow_topology: "stage_gate"
 default_authority: "interactive"
 domain_tier: "assisted"
-uses_packs: ["fmt-convert", "source-slice", "bundle-export"]
+uses_packs: ["fmt-convert", "source-slice", "bundle-export", "semantic-probe"]
 peer_domains: ["ticket"]
 ---
-# GewuProduct · 格物产品设计域
+# GewuProduct · 格物产品设计与研发交接工作舱
 
 ## 1. 统一任务目录与 13 阶门禁（`G01`–`G13`）
 

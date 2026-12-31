@@ -1,4 +1,4 @@
-# GewuAudit（格物空间与业务域独立安全合规审计域）
+# GewuAudit（格物空间与业务域独立安全合规审计工作舱）
 
 基于单层封存 `GewuKernel` 与 `blueprint.yaml` 单源契约构建的纯只读独立审计域（`domain_tier: assisted`），聚焦 `GewuSpace` 控制面及全体在线业务域的安全与合规基线审计（调用链与数据卷效能诊断已并入 `GewuForge` 的 `forge check --efficiency`）。
 

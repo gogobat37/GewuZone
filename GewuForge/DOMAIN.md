@@ -2,13 +2,13 @@
 schema_version: "gewu.kernel/v3"
 domain_id: "GewuForge"
 cli_alias: "forge"
-title: "格物微内核造域母机与包管理工坊"
+title: "格物微内核造舱母机与包管理工作舱"
 workflow_topology: "stage_gate"
 default_authority: "interactive"
 peer_domains:
   - "GewuAudit"
 ---
-# GewuForge · 格物微内核造域母机与包管理工坊
+# GewuForge · 格物微内核造舱母机与包管理工作舱
 
 ## 1. 领域定位与方法论
 

@@ -4,8 +4,8 @@
 
 | 文档属性 | 说明 |
 | :--- | :--- |
-| **系列与版本** | **系列版本** `v3.1` · **分册修订** `v1.2`（`2026-12-30`） |
-| **修订记录** | `v1.2`：统一格物域（`Gewu Zone / gewuz.com`）与预留品牌**格物志**定位；确立物理根目录统称**工作空间**（`Workspace`）；执行层砍掉易混淆的 `Task` 统一收口为 `Job → Pipeline → Step`，明确**算子**（`Operator`，简写 `op`/`ops`）、**只读子智能体**（`readonly Subagent`，含 `auditor` / `challenger` / `redteam` 角色与结构化 `verdict` 裁决）及「前置 Operator 硬门禁 → 后置只读 Subagent 软门禁 → 人工审批」双层门禁黄金分工。`v1.1`：新增第 `2` 章标准名词与概念体系，同步知识深研域由 `GewuAtlas` 正式更名为 `GewuResearch`（CLI 别名 `research`）。`v1.0`：首发第 `09` 册应用交付与工作台协同专论。 |
+| **系列与版本** | **系列版本** `v3.2` · **分册修订** `v1.3`（`2026-12-31`） |
+| **修订记录** | `v1.3`：纳入第 `6` 个在线预置工作舱 `GewuCompile`（`semc` 语义编译工作舱）与跨舱共享 `packs/semantic-probe` 微探针技能包，细化硬软双门禁中「`Operator` 算子静态核销 -> `3` 行物理剥离只读 `Subagent` 微探针 -> 二八惯例套餐人工拍板」的协同规程。`v1.2`：统一格物域（`Gewu Zone / gewuz.com`）与预留品牌**格物志**定位；确立物理根目录统称**工作空间**（`Workspace`）；执行层砍掉易混淆的 `Task` 统一收口为 `Job → Pipeline → Step`，明确**算子**（`Operator`，简写 `op`/`ops`）、**只读子智能体**（`readonly Subagent`，含 `auditor` / `challenger` / `redteam` 角色与结构化 `verdict` 裁决）及「前置 Operator 硬门禁 → 后置只读 Subagent 软门禁 → 人工审批」双层门禁黄金分工。`v1.1`：新增第 `2` 章标准名词与概念体系，同步知识深研域由 `GewuAtlas` 正式更名为 `GewuResearch`（CLI 别名 `research`）。`v1.0`：首发第 `09` 册应用交付与工作台协同专论。 |
 | **文档定位** | 面向终端使用者与团队落地负责人的**实操形态分册**：回答“日常到底在哪儿干活、不同工具怎么配合同一份数据卷、自动化任务怎么稳妥托管” |
 | **前置阅读** | 建议结合 `00`（体系全景）、`01`（空间与微内核底座）与 `08`（Agent 执行职责与自治刻度）按需参看 |
 
@@ -153,7 +153,7 @@ flowchart LR
 | **工作空间 `Workspace`** | `GewuSpace/` 薄控制面 + 根网关 `./gewu.command` 托管的顶层工作目录 |
 | **数据卷 `Data Volume`** | `volumes/<Domain>-data/` 或外置卷（`vol://` 逻辑句柄 + `ro` / `rw` / `shadow-rw`；如 `GewuResearch-data`、`GewuProduct-data`） |
 | **舱蓝图 `Blueprint`** | 经 `GewuForge` 签批封存的业务域发行包（如 `GewuResearch-v*.zip`、`GewuProduct-v*.zip`，含封存 `runtime/` 与 `schema/`） |
-| **工作舱 `Pod`** | 在线装配的受管业务域及其实例作用域（如 `GewuResearch` / `GewuProduct` / `GewuTicket` / `GewuAudit` / `GewuForge`） |
+| **工作舱 `Pod`** | 在线装配的受管业务域及其实例作用域（如 `GewuResearch` / `GewuProduct` / `GewuCompile` / `GewuTicket` / `GewuAudit` / `GewuForge`） |
 | **作业 `Job` / 流水线 `Pipeline` / 步骤 `Step`** | 域实例作用域或交付包（`<Scope>` / `SPEC`）及其 `G01..Gn` 阶段流转拓扑与单步门禁区间 |
 | **契约 `Contract`** | `DOMAIN.md` + `blueprint.yaml` + `schema/{layout,meta,lifecycle,gates,rules.star}` + `rubrics/` |
 | **技能包 `Pack` / 算子 `Operator (op/ops)`** | 根 `packs/<pack-id>/` 与域内无状态 `tools/*.py`、`hooks/*.py`（遵循标准输入输出协议） |

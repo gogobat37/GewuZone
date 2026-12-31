@@ -1,4 +1,4 @@
-# GewuTicket（多主体协同与系统变更工单域）
+# GewuTicket（多主体协同与系统变更工单工作舱）
 
 基于单层封存 `GewuKernel`（`layout.mode = state_bucket`）与 `blueprint.yaml` 单源契约构建，承载跨主体派单协同、系统文件变更治理（`SYS`）、16 位防重放审阅、冷归档与 `ro / shadow-rw` 隔离。
 
