@@ -13,8 +13,29 @@ SKIP_SEG = frozenset({"release", "reviews", "tours", "_inactive", "G01-dropzone"
 _sha16_obj, _sha16_bytes = (lambda obj: hashlib.sha256(json.dumps(obj, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()[:16]), (lambda b: hashlib.sha256(b).hexdigest()[:16])
 
 
-def _guard_hidden_acceptance() -> None:
+def _guard_hidden_acceptance(ws: Path | None = None, actor: str = "") -> None:
     if os.environ.get("GEWU_ACTOR_ROLE", "").strip().lower() in ("worker", "planner") or os.environ.get("GEWU_LINEAGE_HAS_WRITER", "").strip() == "1": raise ValueError("E_HIDDEN_SLOT_READ_FORBIDDEN: 写手/规划及写手派生角色禁止直接探测隐藏 acceptance 验收答案")
+    act = str(actor or os.environ.get("GEWU_ACTOR") or "").strip()
+    sp_p = (ws / ".runtime/identity/sessions.json") if ws else None
+    if act and sp_p and sp_p.is_file() and not sp_p.is_symlink():
+        try: sess = (json.loads(sp_p.read_text("utf-8")).get("sessions") or {})
+        except Exception: sess = {}
+        for rec in (sess.values() if isinstance(sess, dict) else ()):
+            if isinstance(rec, dict) and str(rec.get("actor") or "").strip() == act and (str(rec.get("role") or "").strip().lower() in ("worker", "planner") or bool(rec.get("lineage_has_writer"))):
+                raise ValueError("E_HIDDEN_SLOT_READ_FORBIDDEN: 写手/规划及写手派生角色禁止直接探测隐藏 acceptance 验收答案")
+
+
+def _safe_pattern_ok(pat: str, val: str = "") -> bool:
+    if len(pat) > 256 or re.search(r"\([^)]*[+*][^)]*\)[+*?{]", pat): raise ValueError(f"E_UNSAFE_REGEX: 拒绝过长或含嵌套量词的高危正则 {pat[:48]!r}")
+    return bool(re.search(pat, val))
+
+
+def _audit_schema_patterns(obj: object) -> None:
+    if isinstance(obj, dict):
+        if isinstance(obj.get("pattern"), str): _safe_pattern_ok(obj["pattern"])
+        for v in obj.values(): _audit_schema_patterns(v)
+    elif isinstance(obj, list):
+        for v in obj: _audit_schema_patterns(v)
 
 
 def _val_id(raw: str, pat: re.Pattern[str], lbl: str) -> str:
@@ -40,7 +61,7 @@ def _check_schema(sch: object, val: object, path: str = "$") -> list[str]:
         if sch.get("maximum") is not None and val > float(sch["maximum"]): errs.append(f"{path}: 大于 maximum {sch['maximum']}")
     elif isinstance(val, str):
         if (sch.get("minLength") is not None and len(val) < int(sch["minLength"])) or (sch.get("maxLength") is not None and len(val) > int(sch["maxLength"])): errs.append(f"{path}: 字符串长度越界")
-        if sch.get("pattern") and not re.search(str(sch["pattern"]), val): errs.append(f"{path}: 未匹配正则 {sch['pattern']!r}")
+        if sch.get("pattern") and not _safe_pattern_ok(str(sch["pattern"]), val): errs.append(f"{path}: 未匹配正则 {sch['pattern']!r}")
     elif isinstance(val, list):
         if (sch.get("minItems") is not None and len(val) < int(sch["minItems"])) or (sch.get("maxItems") is not None and len(val) > int(sch["maxItems"])): errs.append(f"{path}: 数组长度越界")
         if isinstance(sch.get("items"), dict): [errs.extend(_check_schema(sch["items"], it, f"{path}[{i}]")) for i, it in enumerate(val)]
@@ -60,6 +81,7 @@ def _expected_subschema(sch: dict[str, object] | None) -> dict[str, object] | No
 
 
 def _validate_cases_schema(sch: dict[str, object], cases: list[dict[str, object]], role: str) -> None:
+    _audit_schema_patterns(sch)
     dual_top = "type" not in sch and ("input" in sch or "expected" in sch)
     dual_props = not dual_top and ({"input", "expected"} <= set(sch.get("properties") or {}))
     for c in cases:
@@ -136,16 +158,7 @@ def _compare(expected_cases: list[dict[str, object]], obs_map: dict[str, object]
 
 
 def _parse_fm(raw: str) -> dict[str, object]:
-    if not (norm := raw.replace("\r\n", "\n")).startswith("---\n") or "\n---\n" not in norm[4:]: return {}
-    meta, ck = {}, ""
-    for ln in norm[4 : norm.find("\n---\n", 4)].splitlines():
-        if not (st := ln.strip()) or st.startswith("#"): continue
-        if ck and ln.startswith("  - "): meta.setdefault(ck, []).append(st[2:].strip().strip('"'))
-        elif ":" in st:
-            k, v = (x.strip() for x in st.split(":", 1))
-            meta[k], ck = ([] if not v else ([x.strip().strip('"') for x in v[1:-1].split(",") if x.strip()] if (v.startswith("[") and v.endswith("]")) else v.strip('"'))), (k if not v else "")
-        else: ck = ""
-    return meta
+    return tool_sdk.parse_card_frontmatter(raw)[0]
 
 
 def _scan_active_cards(sroot: Path, sdir: str, edir: str) -> dict[str, dict[str, object]]:
@@ -168,8 +181,8 @@ def cmd_export_inputs(sroot: Path, sdir: str, edir: str, wb_id: str, spec_id: st
     return {**payload, "inputs_file": out_p.relative_to(sroot).as_posix()}
 
 
-def cmd_acceptance_verify(sroot: Path, scope: str, alias: str, sdir: str, edir: str, wb_id: str, spec_id: str, observed_json: str, actor: str, verify_note: str) -> dict[str, object]:
-    _, _, spec_id, wdir, cards = _guard_hidden_acceptance(), tool_sdk.assert_writable(), _val_id(spec_id, _SPEC_RE, "SPEC"), tool_sdk.resolve_workbench_dir(sroot, wb_id, sdir), _scan_active_cards(sroot, sdir, edir)
+def cmd_acceptance_verify(sroot: Path, scope: str, alias: str, sdir: str, edir: str, wb_id: str, spec_id: str, observed_json: str, actor: str, verify_note: str, ws: Path | None = None) -> dict[str, object]:
+    _, _, spec_id, wdir, cards = _guard_hidden_acceptance(ws, actor), tool_sdk.assert_writable(), _val_id(spec_id, _SPEC_RE, "SPEC"), tool_sdk.resolve_workbench_dir(sroot, wb_id, sdir), _scan_active_cards(sroot, sdir, edir)
     sm, errors, results, fx_revs, sch_revs, proto_shas, drift = cards.get(spec_id), [], {}, {}, {}, {}, False
     mems = ({str(x).split("#", 1)[0] for x in (sm.get("member_ids") or [])} | {cid for cid, cm in cards.items() if any(str(u).split("#", 1)[0] == spec_id for u in (cm.get("upstream_ids") or []))}) if sm else set()
     req_ids = sorted(({str(x).split("#", 1)[0] for x in ((sm or {}).get("requirement_ids") or []) if str(x).split("#", 1)[0] in cards} | {cid for cid in mems if cid in cards and cards[cid].get("object_type") == "requirement"})) if sm else []
@@ -212,18 +225,20 @@ def main(argv: list[str] | None = None) -> int:
     _, pv, pc, pe, pa = sub.add_parser("template"), sub.add_parser("validate"), sub.add_parser("check"), sub.add_parser("export-inputs"), sub.add_parser("acceptance-verify")
     _ = ([pv.add_argument(k, required=(k != "--schema"), default="") for k in ("--scope", "--workbench", "--id", "--development", "--acceptance", "--schema")], [pc.add_argument(k, required=True) for k in ("--scope", "--id", "--observed")], pc.add_argument("--role", choices=["development", "acceptance"], default="acceptance"), pe.add_argument("--scope", required=True), [pe.add_argument(k, default="") for k in ("--workbench", "--spec", "--id")], [pa.add_argument(k, required=True) for k in ("--scope", "--workbench", "--spec", "--observed")], pa.add_argument("--actor", default="Verifier"), pa.add_argument("--verify-note", default=""))
     a, dom_dir = ap.parse_args(argv), Path(__file__).resolve().parents[1]
+    ws_r = Path(os.environ.get("GEWU_WORKSPACE_ROOT") or dom_dir.parent).resolve()
     try:
         if a.cmd == "template": data, ok = cmd_template(), True
         else:
-            if a.cmd == "acceptance-verify" or (a.cmd == "check" and a.role == "acceptance"): _guard_hidden_acceptance()
+            if a.cmd == "acceptance-verify" or (a.cmd == "check" and a.role == "acceptance"): _guard_hidden_acceptance(ws_r, getattr(a, "actor", ""))
             sroot, sc, alias, sdir, edir = tool_sdk.resolve_scope_root(dom_dir, a.scope)
-            if a.cmd == "validate": data, ok = cmd_validate(sroot, sc, alias, sdir, edir, a.workbench, a.id, Path(a.development), Path(a.acceptance), Path(a.schema) if str(a.schema).strip() else None), True
+            _f = lambda raw_p: tool_sdk.within_fence(sroot, Path(raw_p) if Path(raw_p).is_absolute() else (sroot / raw_p.lstrip("/")))
+            if a.cmd == "validate": data, ok = cmd_validate(sroot, sc, alias, sdir, edir, a.workbench, a.id, _f(a.development), _f(a.acceptance), _f(a.schema) if str(a.schema).strip() else None), True
             elif a.cmd == "export-inputs": data, ok = cmd_export_inputs(sroot, sdir, edir, a.workbench, a.spec, a.id), True
             elif a.cmd == "check":
-                did, op = _val_id(a.id, _DAT_RE, "DAT"), tool_sdk.within_fence(sroot, Path(a.observed) if Path(a.observed).is_absolute() else (sroot / a.observed))
+                did, op = _val_id(a.id, _DAT_RE, "DAT"), _f(a.observed)
                 (fx, rev), (sch_obj, _), obs = _load_dat_fixture(sroot, sdir, did, a.role), _load_dat_schema(sroot, sdir, did), json.loads(op.read_text("utf-8"))
                 data, ok = (d_c := {"dat_id": did, "revision": rev, "role": a.role, **_compare(fx.get("cases") or [], obs.get("results") if isinstance(obs, dict) and isinstance(obs.get("results"), dict) else obs, sch_obj)}), bool(d_c["passed"])
-            else: data, ok = (d_a := cmd_acceptance_verify(sroot, sc, alias, sdir, edir, a.workbench, a.spec, a.observed, a.actor, a.verify_note)), (d_a["verdict"] == "pass")
+            else: data, ok = (d_a := cmd_acceptance_verify(sroot, sc, alias, sdir, edir, a.workbench, a.spec, a.observed, a.actor, a.verify_note, ws=ws_r)), (d_a["verdict"] == "pass")
         sys.stdout.write(json.dumps({"ok": ok, "data": data}, ensure_ascii=False, indent=2) + "\n")
         return 0 if ok else 2
     except Exception as exc:  # noqa: BLE001

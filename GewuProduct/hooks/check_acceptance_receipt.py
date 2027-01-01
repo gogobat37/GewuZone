@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Read-only Gate Hook verifying G13b completed REQ acceptance_receipt sidecars & DAT contract_schema anti-drift."""
 from __future__ import annotations
-import argparse, hashlib, json, re, sys
+import argparse, csv, hashlib, json, re, sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
@@ -18,10 +18,10 @@ def _parse_fm(md_text: str) -> Dict[str, Any]:
     for ln in norm[4 : norm.find("\n---\n", 4)].splitlines():
         s = ln.strip()
         if not s or s.startswith("#"): continue
-        if ln.startswith("  - ") and cur_k: meta[cur_k].append(s[2:].strip().strip('"'))
+        if re.match(r"^\s*-\s+", ln) and cur_k: meta[cur_k].append(s[2:].strip().strip("\"'"))
         elif ":" in s:
             k, v = (x.strip() for x in s.split(":", 1))
-            meta[k], cur_k = ([], k) if not v else (([x.strip().strip('"') for x in v[1:-1].split(",") if x.strip()], None) if (v.startswith("[") and v.endswith("]")) else (v.strip('"'), None))
+            meta[k], cur_k = ([], k) if not v else (([x.strip().strip("\"'") for x in next(csv.reader([v[1:-1].strip()], skipinitialspace=True), []) if x.strip().strip("\"'")] if (v.startswith("[") and v.endswith("]") and v[1:-1].strip()) else ([] if v == "[]" else v.strip("\"'")), None))
     return meta
 
 

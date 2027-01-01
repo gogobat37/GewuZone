@@ -5,7 +5,7 @@
 ## 1. 冷启动与安全边界
 
 1. **先查态、按需自省**：首轮调用 `./gewu.command product status` 获取 `<Scope>`，按需执行 `./gewu.command product describe [--object <type>|--gate <id>|--rules|--tools]` 动态获取字段白名单与门禁条件；撰写前阅读 [rules/modeling-and-quality.md](rules/modeling-and-quality.md)。
-2. **封存围墙与工具分层**：禁止探测或修改 `runtime/`；禁止 `ls`、`find`、`rm`、`mv`、`grep`；通用工具统一调用 `./gewu.command product tool <name>`，显影舞台支持 `./gewu.command product ops --scope <Scope> --mode cockpit`；零宿主机绝对路径。
+2. **封存围墙与工具分层**：禁止探测或修改 `runtime/`；禁止 `ls`、`find`、`rm`、`mv`、`grep`；通用工具统一调用 `./gewu.command product tool <name>`；零宿主机绝对路径。
 3. **门禁盲审与交互停手**：默认 `delivery_mode=prototype` 对齐 `PG#anchor` 与离线 HTML 原型；过门优先 `subagent_blind` 独立盲审；交互模式下每过一门停手汇报。
 4. **人类随时更删改最高优先级、零恢复与 Git 洁净铁律**：操作前核查 `product status` 的 `human_changes`；遇人类手改卡（`human_edited`）或 `E_HUMAN_EDIT_CONFLICT` 先 `query --id` 实读并融合保留人类手写内容再传最新 `--expected-sha`（优先 `--replace-span`/`--append-body`），绝不覆写未纳管手写笔记与手改 `.base` 视图；遇人类删档（`human_deleted`）**严禁追查原因或从 Git/归档恢复重建**，仅清引用方断链后执行 `ops --mode sync-human-changes`；若数据卷已启用 Git，随手执行 `product tool volume_git checkpoint-human --scope <Scope>` 将人类增删改独立入库提交，确保 Git 树始终洁净再继续 Agent 写作。
 

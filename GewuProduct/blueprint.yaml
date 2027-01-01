@@ -104,7 +104,7 @@ objects:
         consume_source: true
         ingest_attach: true
       assets_dir:
-        path: "S10-system/assets/{id}-{slug}"
+        path: "S10-system/assets/{id}"
         kind: "dir"
         allowed_exts: [".png", ".jpg", ".jpeg", ".webp", ".svg", ".gif"]
         sanitize: "media"
@@ -121,6 +121,10 @@ objects:
     enums: {source_kind: ["file", "url", "interactive"]}
     allow_delete: false
     statuses: ["active", "superseded", "offline", "retired"]
+    transitions:
+      active: ["superseded", "offline"]
+      superseded: ["active", "offline"]
+      offline: ["active", "superseded", "retired"]
   ref:
     prefix: "REF"
     role: "constraint"
@@ -191,7 +195,7 @@ objects:
         consume_source: true
         ingest_attach: true
       assets_dir:
-        path: "S10-system/assets/{id}-{slug}"
+        path: "S10-system/assets/{id}"
         kind: "dir"
         allowed_exts: [".png", ".jpg", ".jpeg", ".webp", ".svg", ".gif"]
         sanitize: "media"
@@ -206,6 +210,10 @@ objects:
         name_field: "asset"
         search_zone: "figures"
     statuses: ["active", "superseded", "offline", "retired"]
+    transitions:
+      active: ["superseded", "offline"]
+      superseded: ["active", "offline"]
+      offline: ["active", "superseded", "retired"]
   strategy:
     prefix: "STG"
     body_template: "# {title}\n\n> [!abstract] 一句话界定本策略解决的核心问题、适用范围与生效裁决结论。\n\n## 1. 背景缺口与策略结论\n\n分段说明原始信息基线、既有规范继承或差异取舍及生效策略结论（每段聚焦单一脉络，段末附切片双链）。\n\n## 2. 必守边界与坏实现防呆\n\n- 必守约束（must_hold）：逐条列出不可违背的权限、状态或业务不变量\n- 坏实现陷阱（reject_if）：逐条列出研发易犯的错误做法与拒绝口径\n- 数据规则派生：明确本批是否需独立拆出 DAT 数据与规则卡"
@@ -303,6 +311,9 @@ objects:
     optional: ["owner", "upstream_ids", "prototype_entry", "tags", "prior_active_status", "offline_note"]
     lifecycle_protection: "offline_before_delete"
     statuses: ["active", "offline", "retired"]
+    transitions:
+      active: ["offline"]
+      offline: ["active", "retired"]
   theme:
     prefix: "THM"
     partition: "theme"
@@ -514,14 +525,19 @@ objects:
       - "revising"
       - "approved"
       - "frozen"
-      - "handed_off"
       - "offline"
       - "retired"
-    settled_statuses: ["blueprint_approved", "approved", "frozen", "handed_off"]
-    transition_guards:
-      "*->handed_off":
-        - expr: "old.status in [\"frozen\", \"handed_off\"] and len(card.dev_tasks) >= 1"
-          msg: "SPEC 进入 handed_off 已交接态前须已完成 G13 冻结并在 dev_tasks 登记关联协同工单（如 DLV-xxxx）"
+    settled_statuses: ["blueprint_approved", "approved", "frozen"]
+    transitions:
+      framing: ["blueprint_approved", "drafting", "verifying", "in_review", "offline"]
+      blueprint_approved: ["drafting", "verifying", "in_review", "revising", "offline"]
+      drafting: ["verifying", "in_review", "revising", "offline"]
+      verifying: ["in_review", "revising", "offline"]
+      in_review: ["approved", "revising", "offline"]
+      revising: ["framing", "blueprint_approved", "drafting", "verifying", "in_review", "offline"]
+      approved: ["frozen", "revising", "offline"]
+      frozen: ["revising", "in_review", "offline"]
+      offline: ["framing", "drafting", "revising", "retired"]
 review_policy: {enable_carried_pass: true, max_rounds_before_escalate: 3, forbid_self_review: true, require_verdict_note: true, require_reviewer_ref: true}
 gates:
   - {id: "G01", name: "投递区受理清空（G01-dropzone 入库后清空）", question_policy: "D->G07"}
@@ -551,7 +567,6 @@ gates:
     inherit_pass_from: ["G07"]
     enforce_upstream_freshness: true
     question_policy: "H"
-    rubric: "rubrics/g6-framing.md"
     conditional_checks:
       - {when: "pkg.delivery_mode == \"prototype\"", required_objects: ["page", "prototype"], hooks: ["hooks/check_proto_dom.py"], rubric: "rubrics/g7-prototype-verify.md"}
       - {when: "pkg.delivery_mode == \"direct\"", required_objects: ["data_rule"], rubric: "rubrics/g7-direct-challenge.md"}
@@ -575,12 +590,15 @@ dicts:
       - "wireframe_standard"
       - "enterprise_light"
       - "enterprise_dark"
+      - "compact_minimal"
+      - "flat_vector_clean"
       - "avant_garde_light"
       - "avant_garde_dark"
       - "enterprise_clean"
       - "gov_standard"
       - "modern_minimal"
       - "dark_ops"
+      - "custom_brand"
     component_kinds:
       - "toolbar"
       - "data_table"
@@ -621,7 +639,9 @@ starlark: |-
   HOST_ABS_PATH_RE = r"(?<![A-Za-z0-9_.-])(?:/(?:Users|Volumes|private/var/folders)/|[A-Za-z]:\\Users\\)"
   RAW_LOCAL_IMG_RE = r"!\[[^\]]*\]\(\s*(?!https?://|(?:\.\./)*(?:S10|90)-system/assets/|(?:\./)?S10-system/assets/)[^)\s]+\.(?i:png|jpe?g|webp|svg|gif|bmp)\b"
   SOURCE_ASSET_IMG_RE = r"!\[[^\]]*\]\(\s*(?:\.\./)*(?:S10-system/assets/[^/\s)\x27\"]+/|S10-system/assets/)[^)\s]+\.(?i:png|jpe?g|webp|svg|gif|bmp)\b"
-  BODY_ASSET_IMG_RE = r"!\[[^\]]*\]\(\s*(?:\./)?S10-system/assets/([^)\s\"']+)"
+  BODY_ASSET_IMG_RE = r"!\[[^\]]*\]\(\s*(?:\.\./){0,3}(?:\./)?S10-system/assets/(?:[^/\s)\"']+/)?([^/\s)\"']+)"
+  FENCE_BLOCK_RE = r"(?ms)^ {0,3}(?:`{3,}|~{3,})[^\n]*\n.*?^ {0,3}(?:`{3,}|~{3,})\s*$"
+  INLINE_CODE_RE = r"`+[^`\n]*`+"
   EPISTEMIC_NOISE_RE = r"(?:\[(?:推断|待定|待确认)(?:\s*[:：][^\]]*)?\]|【(?:推断|待定|待确认)(?:\s*[:：][^】]*)?】)"
   NEG_CASE_KINDS = ("negative", "reject", "error")
   GENERIC_CHALLENGERS = ("", "Agent", "agent")
@@ -646,8 +666,9 @@ starlark: |-
   def check_source_body_g02(card, dicts):
       check(len(strip(card.body)) >= 1, "G02 来源卡片正文不能为空：" + card.id, blame=[card.id])
       check(not matches(card.body, dicts.methodology.placeholder_regex), "G02 来源卡片正文禁止残留‘待补充’占位文本：" + card.id, blame=[card.id])
-      check(not matches(card.body, HOST_ABS_PATH_RE), "G02 来源卡片正文禁止泄露宿主机绝对物理路径：" + card.id, blame=[card.id])
-      check(not matches(card.body, RAW_LOCAL_IMG_RE), "G02 来源卡片正文存在未入库至 S10-system/assets/ 的本地图片引用：" + card.id, blame=[card.id])
+      prose_body = re_sub(INLINE_CODE_RE, "", re_sub(FENCE_BLOCK_RE, "", card.body))
+      check(not matches(prose_body, HOST_ABS_PATH_RE), "G02 来源卡片正文禁止泄露宿主机绝对物理路径：" + card.id, blame=[card.id])
+      check(not matches(prose_body, RAW_LOCAL_IMG_RE), "G02 来源卡片正文存在未入库至 S10-system/assets/ 的本地图片引用：" + card.id, blame=[card.id])
       kind = strip(card.source_kind)
       sname = strip(card.source_name)
       ssha = lower(strip(card.source_sha256))
@@ -931,7 +952,7 @@ starlark: |-
   def gate_g12(cards, pkg, dicts):
       sid_map = build_sid_map(cards)
       check_slice_only_refs(pkg, sid_map)
-      for m in pkg.members:
+      for m in pkg.all_members:
           check_slice_only_refs(m, sid_map)
       check_unique_title_seq(cards.spec, "G12 SPEC 规格包")
       check_unique_title_seq(cards.prototype, "G12 PT 交互原型")

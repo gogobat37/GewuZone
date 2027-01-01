@@ -212,6 +212,12 @@ def cmd_report(sroot: Path, sdir: str, edir: str, ids_raw: str, topic: str, incl
     return {"export_dir": folder.relative_to(sroot).as_posix(), **mf}
 
 
+def _hidden_export_res(dom_dir: Path) -> List[re.Pattern[str]]:
+    mp = dom_dir / "schema/meta.yaml"
+    mtxt = mp.read_text("utf-8", errors="ignore") if (mp.is_file() and not mp.is_symlink()) else ""
+    return [re.compile(r"(?:^|/)acceptance\.json$", re.I), *(re.compile("^" + re.sub(r"\\\{[^}]+\\\}", r"[^/]+", re.escape(rp)) + "$") for m in re.finditer(r'path:\s*"([^"]+)"[^\n]*hidden_from_export:\s*true|hidden_from_export:\s*true[^\n]*path:\s*"([^"]+)"', mtxt) if (rp := (m.group(1) or m.group(2) or "").strip().lstrip("/")))]
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     ap = argparse.ArgumentParser(description="Export-only bundle/emit/spec-doc/report/tour/backup generator into 60-exports/")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -253,16 +259,18 @@ def main(argv: Optional[List[str]] = None) -> int:
                 tool_sdk.assert_writable()
                 bdir = tool_sdk.resolve_exports_dir(sroot, "backups", edir)
                 bdir.mkdir(parents=True, exist_ok=True)
+                hid_res, hid_skip = _hidden_export_res(Path(a.domain_dir).resolve()), 0
                 zp, files = tool_sdk.within_fence(bdir, bdir / ((_clean_label(a.name) if a.name else f"{sc}-{_now_ts()}") + ".zip")), {}
                 with zipfile.ZipFile(zp, "w", compression=zipfile.ZIP_DEFLATED) as zf:
                     for p in sorted(sroot.rglob("*")):
                         if not p.is_file() or p.is_symlink(): continue
                         rel = p.relative_to(sroot).as_posix()
                         if any(seg in (".git", ".DS_Store", "__pycache__") for seg in p.relative_to(sroot).parts) or rel.startswith((f"{sdir}/tmp/", f"{sdir}/logs/", f"{edir}/")): continue
+                        if any(hr.search(rel) for hr in hid_res): hid_skip += 1; continue
                         files[rel] = _sha16(p.read_bytes())
                         zf.write(p, f"{sc}/{rel}")
-                    zf.writestr("BACKUP-MANIFEST.json", json.dumps({"schema": "gewu.scope-backup/v2", "scope": sc, "created_at": _now_ts(), "files": files}, ensure_ascii=False, indent=2, sort_keys=True) + "\n")
-                data = {"scope": sc, "files_count": len(files), "backup_file": zp.relative_to(sroot).as_posix(), "zip_sha16": _sha16(zp.read_bytes())}
+                    zf.writestr("BACKUP-MANIFEST.json", json.dumps({"schema": "gewu.scope-backup/v2", "scope": sc, "created_at": _now_ts(), "hidden_excluded_count": hid_skip, "files": files}, ensure_ascii=False, indent=2, sort_keys=True) + "\n")
+                data = {"scope": sc, "files_count": len(files), "hidden_excluded_count": hid_skip, "backup_file": zp.relative_to(sroot).as_posix(), "zip_sha16": _sha16(zp.read_bytes())}
         sys.stdout.write(json.dumps({"ok": True, "pack": "bundle-export", "action": a.cmd, "data": data}, ensure_ascii=False, indent=2) + "\n")
         return 0
     except Exception as exc:  # noqa: BLE001

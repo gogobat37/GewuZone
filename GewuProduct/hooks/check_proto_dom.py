@@ -7,9 +7,9 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 
 EXT_URL_RE = re.compile(r"^(?:https?:)?//", re.I)
 CSS_EXT_RE = re.compile(r"""(?:@import\s+(?:url\s*\(\s*)?["']?|url\s*\(\s*["']?)(?:https?:)?//""", re.I)
-JS_EXT_RE = re.compile(r"""\b(?:fetch|WebSocket|EventSource|import)\s*\(\s*['"`](?:https?:|wss?:)?//|\b(?:new\s+(?:WebSocket|EventSource)|XMLHttpRequest)\b[\s\S]{0,120}(?:https?:|wss?:)?//""", re.I)
+JS_EXT_RE = re.compile(r"""\b(?:fetch|WebSocket|EventSource|import|sendBeacon)\s*\(\s*['"`](?:https?:|wss?:)?//|\b(?:new\s+(?:WebSocket|EventSource)|XMLHttpRequest|navigator\.sendBeacon)\b[\s\S]{0,120}(?:https?:|wss?:)?//""", re.I)
 FIXED_WIDE_RE = re.compile(r"(?<![a-z-])width\s*:\s*(\d{4,})px", re.I)
-URL_TAGS = frozenset({"script", "link", "img", "iframe", "source", "video", "audio", "object", "embed", "track", "form"})
+URL_TAGS = frozenset({"script", "link", "img", "iframe", "source", "video", "audio", "object", "embed", "track", "form", "base"})
 SKIP_PARTS = frozenset({"S10-system", "90-system", "release", "reviews", "tours", "G01-dropzone", "G03-slices", "G04-figures", "M01-decision", "M02-workbench", "10-origin", "20-assets", "30-slices", "40-figures", "_inactive"})
 WF_SLOTS = {"list@1": {"title", "filters", "toolbar", "table", "pagination"}, "detail@1": {"title", "actions", "summary", "sections"}, "edit@1": {"title", "fields", "actions"}}
 COLD_STATES = frozenset({"offline", "retired", "superseded", "declined"})
@@ -30,6 +30,8 @@ class _ProtoDOMInspector(html.parser.HTMLParser):
         if tl in URL_TAGS:
             self.cdn_leaks.extend(f"<{tl} {uk}={v[:80]}>" for uk in ("src", "href", "data", "poster", "action") if (v := ad.get(uk, "").strip()) and EXT_URL_RE.match(v))
             self.cdn_leaks.extend(f"<{tl} srcset={c[:80]}>" for c in re.split(r"[\s,]+", ad.get("srcset", "").strip()) if c and EXT_URL_RE.match(c))
+        if tl == "meta" and ad.get("http-equiv", "").strip().lower() == "refresh" and re.search(r"url\s*=\s*['\"]?(?:https?:)?//", ad.get("content", ""), re.I): self.cdn_leaks.append("<meta refresh=external-url>")
+        self.cdn_leaks.extend(f"<{tl} {uk}={v[:80]}>" for uk in ("xlink:href", "ping") if (v := ad.get(uk, "").strip()) and any(EXT_URL_RE.match(tok) for tok in v.split()))
         if (st := ad.get("style", "")) and CSS_EXT_RE.search(st): self.cdn_leaks.append(f"<{tl} style=external-url>")
         self.wide_overflows.extend(f"{m.group(1)}px" for m in FIXED_WIDE_RE.finditer(st) if int(m.group(1)) > 1440)
 

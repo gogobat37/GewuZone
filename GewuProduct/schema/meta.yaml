@@ -1,4 +1,4 @@
-# gewu-compiled-from: blueprint.yaml | bp_sha16=75db9bebed93f8b4 | content_sha16=9eeae1c74ebb48cf
+# gewu-compiled-from: blueprint.yaml | bp_sha16=f5f0d3577883a249 | content_sha16=c84b22eecd4b0d90
 strict_fields: true
 objects:
   prd:
@@ -22,7 +22,7 @@ objects:
         set_fields: {source_kind: "file"}
         consume_source: true
         ingest_attach: true
-      assets_dir: {path: "S10-system/assets/{id}-{slug}", kind: "dir", allowed_exts: [".png", ".jpg", ".jpeg", ".webp", ".svg", ".gif"], sanitize: "media", max_file_bytes: 2097152}
+      assets_dir: {path: "S10-system/assets/{id}", kind: "dir", allowed_exts: [".png", ".jpg", ".jpeg", ".webp", ".svg", ".gif"], sanitize: "media", max_file_bytes: 2097152}
       slices_dir: {path: "G03-slices/{id}", kind: "dir", allowed_exts: [".json", ".md"], sanitize: "utf8", json_index_file: "index.json"}
       figures_dir: {path: "G04-figures/{id}", kind: "dir", allowed_exts: [".json", ".md"], sanitize: "utf8", json_index_file: "index.json", name_field: "asset", search_zone: "figures"}
     enums: {source_kind: ["file", "url", "interactive"]}
@@ -49,7 +49,7 @@ objects:
         set_fields: {source_kind: "file"}
         consume_source: true
         ingest_attach: true
-      assets_dir: {path: "S10-system/assets/{id}-{slug}", kind: "dir", allowed_exts: [".png", ".jpg", ".jpeg", ".webp", ".svg", ".gif"], sanitize: "media", max_file_bytes: 2097152}
+      assets_dir: {path: "S10-system/assets/{id}", kind: "dir", allowed_exts: [".png", ".jpg", ".jpeg", ".webp", ".svg", ".gif"], sanitize: "media", max_file_bytes: 2097152}
       slices_dir: {path: "G03-slices/{id}", kind: "dir", allowed_exts: [".json", ".md"], sanitize: "utf8", json_index_file: "index.json"}
       figures_dir: {path: "G04-figures/{id}", kind: "dir", allowed_exts: [".json", ".md"], sanitize: "utf8", json_index_file: "index.json", name_field: "asset", search_zone: "figures"}
     statuses: ["active", "superseded", "offline", "retired"]
@@ -193,5 +193,5 @@ objects:
       - "prior_active_status"
       - "offline_note"
     enums: {delivery_mode: ["prototype", "direct"], archetype: ["web_app", "mobile_app", "desktop_app", "api_service", "cli_sdk", "data_pipeline", "ai_agent"], direct_challenge_status: ["pending", "pass", "revise", "escalate"]}
-    statuses: ["framing", "blueprint_approved", "drafting", "verifying", "in_review", "revising", "approved", "frozen", "handed_off", "offline", "retired"]
-    settled_statuses: ["blueprint_approved", "approved", "frozen", "handed_off"]
+    statuses: ["framing", "blueprint_approved", "drafting", "verifying", "in_review", "revising", "approved", "frozen", "offline", "retired"]
+    settled_statuses: ["blueprint_approved", "approved", "frozen"]

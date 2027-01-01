@@ -59,6 +59,19 @@ def _match_text(text: str, q: str, mode: str, is_regex: bool) -> bool:
     return all(t in tl for t in toks) if mode == "all" else any(t in tl for t in toks)
 
 
+def _load_gate_cfg(dom: Path) -> Optional[Tuple[Dict[str, str], Dict[str, int], str]]:
+    gp = dom / "schema/gates.yaml"
+    if not gp.is_file() or gp.is_symlink(): return None
+    tgate, grank, frz_g, cur_g, idx = {}, {}, "", "", 0
+    for ln in gp.read_text("utf-8", errors="ignore").splitlines():
+        if mg := re.match(r'^\s*-\s+id:\s*["\']?([A-Za-z0-9_-]+)["\']?', ln): cur_g, idx = mg.group(1), idx + 1; grank[cur_g] = idx
+        elif cur_g and re.search(r"^\s+freeze_on_signoff:\s*true\b", ln): frz_g = cur_g
+        elif cur_g and (m_arr := re.search(r"^\s+(?:required_objects|target_types):\s*\[([^\]]+)\]", ln)): [tgate.setdefault(ot, cur_g) for ot in (x.strip().strip("\"'") for x in m_arr.group(1).split(",") if x.strip().strip("\"'"))]
+        elif cur_g and (m_st := re.match(r"^\s+([a-z][a-z0-9_]*):\s*\[[^\]]+\]", ln)) and m_st.group(1) not in ("depends_on", "hooks", "inherit_pass_from", "required_objects", "target_types"): tgate.setdefault(m_st.group(1), cur_g)
+    if "prd" in tgate and "ref" not in tgate: tgate["ref"] = tgate["prd"]
+    return (tgate, grank, frz_g or cur_g) if grank else None
+
+
 def _parse_cards_ro(sroot: Path, sdir: str, edir: str, cold_dir: str = "_inactive") -> Dict[str, Dict[str, Any]]:
     skip_top = {sdir.split("/")[0], edir.split("/")[0], "00-index", "00-dropzone", "05-dropzone", "G01-dropzone", "G03-slices", "G04-figures", "M01-decision", "M02-workbench", "10-journal", "50-workbench", "60-workbench", "K02-workbench", "_shadows", "_rehearsals"}
     skip_seg = {"release", "reviews", "50-workbench", "60-workbench", "K02-workbench", "M01-decision", "M02-workbench", "S10-system", "K01-decision", "G01-dropzone", "G01a-dropzone", "G03-slices", "G04-figures", "10-origin", "20-assets", "slices", "30-slices", "35-slice-tags", "40-figures", "45-figure-tags", "21-slices", "97-attic", "evidence", *({cold_dir} if cold_dir else set())}
@@ -67,22 +80,9 @@ def _parse_cards_ro(sroot: Path, sdir: str, edir: str, cold_dir: str = "_inactiv
         if not fp.is_file() or fp.is_symlink(): continue
         pts = fp.relative_to(sroot).parts
         if not pts or pts[0] in skip_top or any(p.startswith(".") or p in skip_seg for p in pts): continue
-        raw = fp.read_text("utf-8-sig", errors="replace").replace("\r\n", "\n")
-        if not raw.startswith("---\n") or "\n---\n" not in raw[4:]: continue
-        ei, meta, ck = raw.find("\n---\n", 4), {}, ""
-        for ln in raw[4:ei].splitlines():
-            if not (st := ln.strip()) or st.startswith("#"): continue
-            if ck and ln.startswith("  - "):
-                meta.setdefault(ck, []).append(st[2:].strip().strip("\"'"))
-                continue
-            ck = ""
-            if ":" not in st: continue
-            k, v = (x.strip() for x in st.split(":", 1))
-            if not v: meta[k], ck = [], k
-            elif v.startswith("[") and v.endswith("]"): meta[k] = [x.strip().strip("\"'") for x in v[1:-1].split(",") if x.strip().strip("\"'")]
-            else: meta[k] = v.strip("\"'")
+        meta, body, _ = tool_sdk.parse_card_frontmatter(fp.read_text("utf-8-sig", errors="replace"))
         if (cid := str(meta.get("id") or "").strip()) and str(meta.get("status") or "active") not in COLD_STS:
-            cards[cid] = {"id": cid, "type": str(meta.get("object_type") or ""), "status": str(meta.get("status") or "active"), "title": str(meta.get("title") or cid), "meta": meta, "body": raw[ei + 5 :]}
+            cards[cid] = {"id": cid, "type": str(meta.get("object_type") or ""), "status": str(meta.get("status") or "active"), "title": str(meta.get("title") or cid), "meta": meta, "body": body}
     return cards
 
 
@@ -284,7 +284,8 @@ def main(argv: Optional[List[str]] = None) -> int:
                 sys.stdout.write("\n\n".join(f"=== {s['citation']} | {s['chapter']} (L{s['first']}-L{s['last']}) ===\n{s['content']}" for s in data["slices"]) + "\n")
                 return 0
         else:
-            handlers = {"toc": lambda: cmd_toc(indices, a.id, a.offset, a.top_k), "project-toc": lambda: cmd_project_toc(sroot, sdir, edir, cards, indices, a.project_id, a.workbench, a.out_name, compact=bool(a.compact), kw_filter=a.filter, full_stdout=bool(a.full_stdout)), "segments": lambda: cmd_segments(indices, a.id, a.slice), "verify": lambda: cmd_verify(ws, alias, sc, indices, dirs, a.id), "search": lambda: cmd_search(cards, indices, a.source_prefix, a.query, a.match_mode, bool(a.regex), a.top_k, a.project_id), "route-plan": lambda: cmd_route_plan(sroot, sdir, edir, cards, indices, a.batch_size, a.workbench, a.out_name, a.project_id), "impact": lambda: cmd_impact(cards, a.ids, a.action), "reassess": lambda: cmd_reassess(cards, indices, a.sources, a.query, a.top_k)}
+            gcfg = _load_gate_cfg(dom)
+            handlers = {"toc": lambda: cmd_toc(indices, a.id, a.offset, a.top_k), "project-toc": lambda: cmd_project_toc(sroot, sdir, edir, cards, indices, a.project_id, a.workbench, a.out_name, compact=bool(a.compact), kw_filter=a.filter, full_stdout=bool(a.full_stdout)), "segments": lambda: cmd_segments(indices, a.id, a.slice), "verify": lambda: cmd_verify(ws, alias, sc, indices, dirs, a.id), "search": lambda: cmd_search(cards, indices, a.source_prefix, a.query, a.match_mode, bool(a.regex), a.top_k, a.project_id), "route-plan": lambda: cmd_route_plan(sroot, sdir, edir, cards, indices, a.batch_size, a.workbench, a.out_name, a.project_id), "impact": lambda: cmd_impact(cards, a.ids, a.action, gate_cfg=gcfg), "reassess": lambda: cmd_reassess(cards, indices, a.sources, a.query, a.top_k, gate_cfg=gcfg)}
             data = handlers.get(a.cmd, lambda: cmd_coverage(cards, indices, {x.strip() for x in a.source_types.split(",") if x.strip()}, a.project_id))()
         sys.stdout.write(json.dumps({"ok": True, "pack": "source-slice", "action": a.cmd, "data": data}, ensure_ascii=False, indent=2) + "\n")
         return 0

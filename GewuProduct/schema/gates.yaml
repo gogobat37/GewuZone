@@ -1,4 +1,4 @@
-# gewu-compiled-from: blueprint.yaml | bp_sha16=75db9bebed93f8b4 | content_sha16=6b79445c46f20b14
+# gewu-compiled-from: blueprint.yaml | bp_sha16=f5f0d3577883a249 | content_sha16=c2a08348abb2d719
 enable_carried_pass: true
 max_rounds_before_escalate: 3
 forbid_self_review: true
@@ -84,7 +84,6 @@ gates:
     inherit_pass_from: ["G07"]
     enforce_upstream_freshness: true
     question_policy: "H"
-    rubric: "rubrics/g6-framing.md"
     conditional_checks:
       - when: "pkg.delivery_mode == \"prototype\""
         required_objects: ["page", "prototype"]

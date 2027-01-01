@@ -1,16 +1,19 @@
-# gewu-compiled-from: blueprint.yaml | bp_sha16=75db9bebed93f8b4 | content_sha16=8cadc47f6186c6f1
+# gewu-compiled-from: blueprint.yaml | bp_sha16=f5f0d3577883a249 | content_sha16=f931255d79b4a38d
 delivery_modes: ["prototype", "direct"]
 archetypes: ["web_app", "mobile_app", "desktop_app", "api_service", "cli_sdk", "data_pipeline", "ai_agent"]
 style_families:
   - "wireframe_standard"
   - "enterprise_light"
   - "enterprise_dark"
+  - "compact_minimal"
+  - "flat_vector_clean"
   - "avant_garde_light"
   - "avant_garde_dark"
   - "enterprise_clean"
   - "gov_standard"
   - "modern_minimal"
   - "dark_ops"
+  - "custom_brand"
 component_kinds: ["toolbar", "data_table", "form_overlay", "confirm_dialog", "status_feedback", "filter_tabs", "button", "field", "filter", "pagination", "text", "widget"]
 surface_kinds: ["page", "screen", "window", "endpoint", "command", "agent_surface"]
 data_kinds: ["entity", "rule", "contract", "state_machine", "metric"]

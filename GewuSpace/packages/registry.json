@@ -40,8 +40,8 @@
     },
     "GewuForge": {
       "archived_zip": "GewuSpace/packages/archive/GewuForge-v63.zip",
-      "assets_files_sha16": "66394a43c37e97c2",
-      "assets_sealed_at": "2027-01-01T22:14:55Z",
+      "assets_files_sha16": "201e431c9aee0bff",
+      "assets_sealed_at": "2027-01-01T22:54:23Z",
       "backup_zip": "GewuSpace/packages/archive/GewuForge-backup-20261231T163402Z-aff574.zip",
       "cli_alias": "forge",
       "conflict_preserved_usecases": [],
@@ -59,8 +59,8 @@
     },
     "GewuProduct": {
       "archived_zip": "GewuSpace/packages/archive/GewuProduct-v1.zip",
-      "assets_files_sha16": "998eeb78d68400e8",
-      "assets_sealed_at": "2026-12-31T16:33:58Z",
+      "assets_files_sha16": "8b57fe01f04a175a",
+      "assets_sealed_at": "2027-01-01T22:51:04Z",
       "backup_zip": "GewuSpace/packages/archive/GewuProduct-backup-20261231T163358Z-4f76e7.zip",
       "cli_alias": "product",
       "conflict_preserved_usecases": [],

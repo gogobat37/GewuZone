@@ -58,11 +58,10 @@ def _extract_refs(cards: Dict[str, Dict[str, Any]]) -> Tuple[Dict[str, Set[Tuple
 
 
 _is_frozen = lambda c: c["status"] == "frozen" or bool(str(c["meta"].get("frozen_by_package") or "").strip())
-_grank = lambda ot, dft=99: _GATE_RANK.get(_TYPE_GATE.get(ot, ""), dft)
 
 
-def cmd_impact(cards: Dict[str, Dict[str, Any]], raw_ids: str, action: str = "modify") -> Dict[str, Any]:
-    seeds = _parse_seed_tokens(raw_ids)
+def cmd_impact(cards: Dict[str, Dict[str, Any]], raw_ids: str, action: str = "modify", gate_cfg: Optional[Tuple[Dict[str, str], Dict[str, int], str]] = None) -> Dict[str, Any]:
+    tgate, grank, frz_gate = gate_cfg if gate_cfg else (_TYPE_GATE, _GATE_RANK, "G8"); _gr = lambda ot, dft=99: grank.get(tgate.get(ot, ""), dft); dflt_g = tgate.get("requirement") or (next(iter(grank)) if grank else "G5"); seeds = _parse_seed_tokens(raw_ids)
     if not seeds: raise ValueError("须通过 --ids 指定至少 1 个卡片编号或切片锚点（如 PRD-0001#S0002,SCN-0001）")
     refs, fhits = _extract_refs(cards); seed_cards = {b for _, b, _, _ in seeds}; direct: Dict[str, str] = {}
     for cid, rs in sorted(refs.items()):
@@ -73,25 +72,25 @@ def cmd_impact(cards: Dict[str, Dict[str, Any]], raw_ids: str, action: str = "mo
     while q:
         cur = q.pop(0); nxt_d = cone[cur]["depth"] + 1
         for cid, rs in sorted(refs.items()):
-            if cid not in cone and cid not in seed_cards and any(rb == cur for rb, _ in rs):
-                cone[cid] = {"id": cid, "type": cards[cid]["type"], "status": cards[cid]["status"], "depth": nxt_d, "triggered_by": cur}; q.append(cid)
+            if cid not in cone and cid not in seed_cards and any(rb == cur for rb, _ in rs): cone[cid] = {"id": cid, "type": cards[cid]["type"], "status": cards[cid]["status"], "depth": nxt_d, "triggered_by": cur}; q.append(cid)
     gates: Set[str] = set(); frozen_specs: Set[str] = set()
     for kind, b, _, _ in seeds:
         if b in cards:
-            gates.update(("G1", "G2")) if (kind == "slice" and cards[b]["type"] in ("prd", "ref")) else (gates.add(_TYPE_GATE[cards[b]["type"]]) if cards[b]["type"] in _TYPE_GATE else None)
+            bt = cards[b]["type"]
+            gates.update((tgate.get(bt, "G02" if "G02" in grank else "G1"), "G03" if "G03" in grank else ("G2" if "G2" in grank else tgate.get(bt, "G2")))) if (kind == "slice" and bt in ("prd", "ref", "source")) else (gates.add(tgate[bt]) if bt in tgate else None)
             frozen_specs.update(x.strip() for x in str(cards[b]["meta"].get("frozen_by_package") or "").split(",") if x.strip())
     for cid, info in cone.items():
-        if g := _TYPE_GATE.get(info["type"]): gates.add(g)
-        if info["type"] == "spec" and info["status"] in ("frozen", "handed_off"): frozen_specs.add(cid); gates.add("G8")
-        for fp in (x.strip() for x in str(cards[cid]["meta"].get("frozen_by_package") or "").split(",") if x.strip()): frozen_specs.add(fp); gates.add("G8")
-    ord_gates = sorted(gates, key=lambda g: _GATE_RANK.get(g, 99)); unaff = sorted(cid for cid in cards if cid not in cone and cid not in seed_cards); ratio = round(len(cone) / max(1, len(cards)), 4)
-    upd_ord = [{"id": cid, "type": cone[cid]["type"], "title": cards[cid]["title"], "status": cone[cid]["status"], "depth": cone[cid]["depth"], "gate": _TYPE_GATE.get(cone[cid]["type"], "G5"), "triggered_by": cone[cid]["triggered_by"], "needs_revising_first": cone[cid]["status"] == "confirmed", "is_frozen": _is_frozen(cards[cid])} for cid in sorted(cone, key=lambda x: (_grank(cone[x]["type"]), cone[x]["depth"], x))]
+        if g := tgate.get(info["type"]): gates.add(g)
+        if info["type"] == "spec" and info["status"] in ("frozen", "handed_off"): frozen_specs.add(cid); gates.add(frz_gate)
+        for fp in (x.strip() for x in str(cards[cid]["meta"].get("frozen_by_package") or "").split(",") if x.strip()): frozen_specs.add(fp); gates.add(frz_gate)
+    ord_gates = sorted(gates, key=lambda g: grank.get(g, 99)); unaff = sorted(cid for cid in cards if cid not in cone and cid not in seed_cards); ratio = round(len(cone) / max(1, len(cards)), 4)
+    upd_ord = [{"id": cid, "type": cone[cid]["type"], "title": cards[cid]["title"], "status": cone[cid]["status"], "depth": cone[cid]["depth"], "gate": tgate.get(cone[cid]["type"], dflt_g), "triggered_by": cone[cid]["triggered_by"], "needs_revising_first": cone[cid]["status"] == "confirmed", "is_frozen": _is_frozen(cards[cid])} for cid in sorted(cone, key=lambda x: (_gr(cone[x]["type"]), cone[x]["depth"], x))]
     cone_all = set(cone) | seed_cards
-    del_ord = [{"id": cid, "type": cone[cid]["type"], "title": cards[cid]["title"], "status": cone[cid]["status"], "depth": cone[cid]["depth"], "gate": _TYPE_GATE.get(cone[cid]["type"], "G5"), "role": "dependent", "blocking_fields": sorted({f for t in cone_all for f in fhits.get(cid, {}).get(t, ())}), "needs_revising_first": cone[cid]["status"] == "confirmed", "is_frozen": _is_frozen(cards[cid]), "action_hint": ("reopen->revising->detach_or_offline" if _is_frozen(cards[cid]) else ("revising->detach_or_offline" if cone[cid]["status"] == "confirmed" else "detach_or_offline"))} for cid in sorted(cone, key=lambda x: (-_DEL_RANK.get(cone[x]["type"], _grank(cone[x]["type"], 0)), -cone[x]["depth"], x))]
-    for b in sorted((b for k, b, _, _ in seeds if k == "card" and b in cards), key=lambda x: (-_DEL_RANK.get(cards[x]["type"], _grank(cards[x]["type"], 0)), x)):
+    del_ord = [{"id": cid, "type": cone[cid]["type"], "title": cards[cid]["title"], "status": cone[cid]["status"], "depth": cone[cid]["depth"], "gate": tgate.get(cone[cid]["type"], dflt_g), "role": "dependent", "blocking_fields": sorted({f for t in cone_all for f in fhits.get(cid, {}).get(t, ())}), "needs_revising_first": cone[cid]["status"] == "confirmed", "is_frozen": _is_frozen(cards[cid]), "action_hint": ("reopen->revising->detach_or_offline" if _is_frozen(cards[cid]) else ("revising->detach_or_offline" if cone[cid]["status"] == "confirmed" else "detach_or_offline"))} for cid in sorted(cone, key=lambda x: (-_DEL_RANK.get(cone[x]["type"], _gr(cone[x]["type"], 0)), -cone[x]["depth"], x))]
+    for b in sorted((b for k, b, _, _ in seeds if k == "card" and b in cards), key=lambda x: (-_DEL_RANK.get(cards[x]["type"], _gr(cards[x]["type"], 0)), x)):
         pol = _DEL_POL.get(cards[b]["type"], "offline_or_delete")
-        del_ord.append({"id": b, "type": cards[b]["type"], "title": cards[b]["title"], "status": cards[b]["status"], "depth": 0, "gate": _TYPE_GATE.get(cards[b]["type"], "G5"), "role": "target", "delete_policy": pol, "is_frozen": _is_frozen(cards[b]), "action_hint": "trash --mode offline" + (" (allow_delete=false)" if pol == "offline_only" else (" (then optional --mode delete)" if pol == "offline_before_delete" else " (or --mode delete)"))})
-    return {"action": action, "targets": [lbl for _, _, _, lbl in seeds], "direct_hits": sorted(direct), "transitive_cone": [cone[k] for k in sorted(cone)], "update_order": upd_ord, "delete_order": del_ord, "affected_count": len(cone), "unaffected_count": len(unaff), "unaffected_ids": unaff, "active_card_count": len(cards), "blast_ratio": ratio, "avalanche_warning": bool(ratio > 0.4 and len(cone) >= 4), "touched_frozen_specs": sorted(frozen_specs), "requires_reopen": bool(frozen_specs), "affected_gates": ord_gates, "recommended_target_gate": ord_gates[0] if ord_gates else "G5", "max_backjump_depth": 1}
+        del_ord.append({"id": b, "type": cards[b]["type"], "title": cards[b]["title"], "status": cards[b]["status"], "depth": 0, "gate": tgate.get(cards[b]["type"], dflt_g), "role": "target", "delete_policy": pol, "is_frozen": _is_frozen(cards[b]), "action_hint": "trash --mode offline" + (" (allow_delete=false)" if pol == "offline_only" else (" (then optional --mode delete)" if pol == "offline_before_delete" else " (or --mode delete)"))})
+    return {"action": action, "targets": [lbl for _, _, _, lbl in seeds], "direct_hits": sorted(direct), "transitive_cone": [cone[k] for k in sorted(cone)], "update_order": upd_ord, "delete_order": del_ord, "affected_count": len(cone), "unaffected_count": len(unaff), "unaffected_ids": unaff, "active_card_count": len(cards), "blast_ratio": ratio, "avalanche_warning": bool(ratio > 0.4 and len(cone) >= 4), "touched_frozen_specs": sorted(frozen_specs), "requires_reopen": bool(frozen_specs), "affected_gates": ord_gates, "recommended_target_gate": ord_gates[0] if ord_gates else dflt_g, "max_backjump_depth": 1}
 
 
 def _check_stale_ro(cards: Dict[str, Dict[str, Any]], indices: Dict[str, Dict[str, Any]]) -> Dict[str, List[str]]:
@@ -121,7 +120,8 @@ def _check_stale_ro(cards: Dict[str, Dict[str, Any]], indices: Dict[str, Dict[st
     return stale
 
 
-def cmd_reassess(cards: Dict[str, Dict[str, Any]], indices: Dict[str, Dict[str, Any]], raw_sources: str = "", query_text: str = "", top_k: int = 10) -> Dict[str, Any]:
+def cmd_reassess(cards: Dict[str, Dict[str, Any]], indices: Dict[str, Dict[str, Any]], raw_sources: str = "", query_text: str = "", top_k: int = 10, gate_cfg: Optional[Tuple[Dict[str, str], Dict[str, int], str]] = None) -> Dict[str, Any]:
+    tgate, grank, frz_gate = gate_cfg if gate_cfg else (_TYPE_GATE, _GATE_RANK, "G8"); dflt_g = tgate.get("requirement") or (next(iter(grank)) if grank else "G5")
     seeds = _parse_seed_tokens(raw_sources) if raw_sources.strip() else []; cited: Set[Tuple[str, str]] = set()
     for c in cards.values():
         if c["type"] in ("prd", "ref", "source", "source_doc"): continue
@@ -138,7 +138,7 @@ def cmd_reassess(cards: Dict[str, Dict[str, Any]], indices: Dict[str, Dict[str, 
             if sl_filter and cid not in whole_cards and (cid, sid) not in sl_filter: continue
             if (cid, sid) not in cited: uncited.append({"source_id": cid, "slice": sid, "citation": f"{cid}#{sid}", "chapter": str(s.get("chapter") or ""), "chars": int(s.get("chars") or 0), "summary": str(s.get("summary") or "")})
             if seeds or (not query_text.strip() and (cid, sid) not in cited): seed_txt.append(f"{s.get('chapter', '')} {s.get('summary', '')} {str(s.get('text') or '')[:1200]}")
-    stale_map = _check_stale_ro(cards, indices); src_imp = cmd_impact(cards, raw_sources) if seeds else None
+    stale_map = _check_stale_ro(cards, indices); src_imp = cmd_impact(cards, raw_sources, gate_cfg=gate_cfg) if seeds else None
     struct_hits = set(src_imp["direct_hits"]) | {x["id"] for x in src_imp["transitive_cone"]} if src_imp else set()
     non_src = [(cid, c, _tok_set(c["title"]), _tok_set(c["body"])) for cid, c in sorted(cards.items()) if c["type"] not in ("prd", "ref", "source", "source_doc")]
     df: Dict[str, int] = {}; q_toks = _tok_set("\n".join(seed_txt)); n_ns = len(non_src)
@@ -158,9 +158,10 @@ def cmd_reassess(cards: Dict[str, Dict[str, Any]], indices: Dict[str, Dict[str, 
     ref_lns = [str(x).strip() for r in reqs for fn in ("constraint_ids", "skip_refs") for x in (r["meta"].get(fn) or []) if str(x).strip()]
     cov_gaps = {"uncovered_stgs": [s["id"] for s in stgs if s["id"] not in scn_up], "uncovered_scns": [s["id"] for s in scns if s["id"] not in req_up], "unreferenced_active_refs": [rf["id"] for rf in refs if not any(re.match(rf"^{re.escape(rf['id'])}\b", ln) for ln in ref_lns)]}
     imp_seeds = sorted({*(cid for cid in (struct_hits | set(stale_map)) if cid in cards and cards[cid]["type"] in _DISC_TYPES), *(lbl for _, b, _, lbl in seeds if b in cards)})
-    dn_imp = cmd_impact(cards, ",".join(imp_seeds)) if imp_seeds else None
-    stale_ord = [{"id": cid, "type": cards[cid]["type"], "title": cards[cid]["title"], "status": cards[cid]["status"], "gate": _TYPE_GATE.get(cards[cid]["type"], "G5"), "reasons": stale_map[cid]} for cid in sorted(stale_map, key=lambda x: (_GATE_RANK.get(_TYPE_GATE.get(cards[x]["type"], "G9"), 99), x))]
-    steps = ["1. 新增信息优先新建伴生 PRD/REF 避免切片边界偏移（原位 --preserve-ids 仅限独立章节局部修订），过 G1/G2 算子核验", "2. 必审项先处理 must_review（structural_hit/is_stale）与 uncited_new_slices；lexical_candidates 仅作语义提示默认不动，确认确有冲突或废止关联再纳入变更", "3. 尽量新增独立 batch_strategy STG 避免改动被大量 SCN 共享的全局 STG；拟删卡先跑 impact --action delete 按 delete_order 自底向上解绑（冻结包先 reopen-revision）再 trash --mode offline", "4. 逐层推进 G3(STG) -> G4(SCN) -> G5(REQ)：改文先置 revising 修订后置 in_review 聚焦盲审再置 confirmed，无契约变动脏卡用 --touch-fresh 阻尼", "5. 按 update_order 修正或 --touch-fresh 下游 GRP/THM/CMP/PG/DAT/PT/SPEC，并顺流完成 G6 -> G7 -> G8 聚焦复核与冻结"]
+    dn_imp = cmd_impact(cards, ",".join(imp_seeds), gate_cfg=gate_cfg) if imp_seeds else None
+    stale_ord = [{"id": cid, "type": cards[cid]["type"], "title": cards[cid]["title"], "status": cards[cid]["status"], "gate": tgate.get(cards[cid]["type"], dflt_g), "reasons": stale_map[cid]} for cid in sorted(stale_map, key=lambda x: (grank.get(tgate.get(cards[x]["type"], ""), 99), x))]
+    g_src, g_stg, g_scn, g_req, g_mod = (tgate.get(k, d) for k, d in (("prd", "G02"), ("strategy", "G05"), ("scenario", "G06"), ("requirement", "G07"), ("group", "G08")))
+    steps = [f"1. 新增信息优先新建伴生 PRD/REF 避免切片边界偏移（原位 --preserve-ids 仅限独立章节局部修订），过 {g_src} 与切片门禁核验", "2. 必审项先处理 must_review（structural_hit/is_stale）与 uncited_new_slices；lexical_candidates 仅作语义提示默认不动", "3. 尽量新增独立 batch_strategy STG；拟删卡先跑 impact --action delete 按 delete_order 自底向上解绑（冻结包先 reopen-revision）再 trash --mode offline", f"4. 逐层推进 {g_stg}(STG) -> {g_scn}(SCN) -> {g_req}(REQ)：改文先置 revising 修订后置 in_review 聚焦盲审再置 confirmed，无契约变动脏卡用 --touch-fresh 阻尼", f"5. 按 update_order 修正或 --touch-fresh 下游设计/原型/规格卡，并顺流完成 {g_mod}..{frz_gate} 聚焦复核与冻结"]
     return {"sources_checked": sorted(src_scope), "query": query_text, "uncited_new_slice_count": len(uncited), "uncited_new_slices": uncited, "stale_count": len(stale_ord), "stale_cards": stale_ord, "must_review": must_rev, "lexical_candidates": lex_cands, "df_filtered_terms": sorted(q_toks - rare_q)[:12], "coverage_gaps": cov_gaps, "downstream_impact": dn_imp, "reassessment_steps": steps}
 
 

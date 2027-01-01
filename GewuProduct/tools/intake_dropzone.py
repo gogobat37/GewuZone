@@ -38,7 +38,8 @@ def _run_json(cmd: List[str], ws: Path, *, stdin_text: Optional[str] = None) -> 
 
 
 def _gw(ws: Path, alias: str, actor: str, args: List[str]) -> Dict[str, Any]:
-    return _run_json([sys.executable, "-I", "-X", "utf8", "-B", str(ws / "gewu"), alias, *args, *(["--actor", actor] if actor and "--actor" not in args else [])], ws)
+    bdg = os.environ.get("GEWU_BADGE", "").strip()
+    return _run_json([sys.executable, "-I", "-X", "utf8", "-B", str(ws / "gewu"), alias, *args, *(["--actor", actor] if actor and "--actor" not in args else []), *(["--badge", bdg] if bdg and "--badge" not in args else [])], ws)
 
 
 def _list_dropzone(sroot: Path) -> List[Dict[str, Any]]:
@@ -172,20 +173,26 @@ def cmd_ingest(dom: Path, ws: Path, sroot: Path, sc: str, alias: str, sdir: str,
                     img_b = src_img.read_bytes()
                     if not img_b or len(img_b) > _MAX_ASSET_BYTES: raise ValueError(f"E_EXTRACTED_ASSET_TOO_LARGE: 提取配图 {fn!r} 大小非法（{len(img_b)} > {_MAX_ASSET_BYTES} 字节）")
                     tool_sdk.atomic_write_sandbox(sroot, ast_dir / fn, img_b, system_dir=sdir, exports_dir=edir)
-                    used_names.add(fn); staged_fns.append(fn); asset_map[rel_a] = f"../S10-system/assets/{fn}"; asset_map.setdefault(src_img.name, f"../S10-system/assets/{fn}")
+                    used_names.add(fn); staged_fns.append(fn); asset_map[rel_a] = f"../{sdir}/assets/{{{{id}}}}/{fn}"; asset_map.setdefault(src_img.name, f"../{sdir}/assets/{{{{id}}}}/{fn}")
                 raw_md = _rewrite_md_assets(raw_md, asset_map); attach_args = ["--attach", f"assets_dir={ast_dir.relative_to(sroot).as_posix()}"]
             body_p = tool_sdk.atomic_write_sandbox(sroot, wb_dir / f"body-{idx}.md", raw_md, system_dir=sdir, exports_dir=edir)
             if update_id and not allow_shift: _run_json([sys.executable, "-I", "-X", "utf8", "-B", slb_py, "build", "--domain-dir", str(dom), "--scope", sc, "--id", update_id, "--workbench", wb_id, "--source-file", str(body_p), "--preserve-ids"], ws)
+            elif not reuse_cid: _run_json([sys.executable, "-I", "-X", "utf8", "-B", slb_py, "plan", str(body_p)], ws)
             cid, created_new = reuse_cid, False
             base_sets = ["--set", "source_kind=file", "--set", f"source_name={item['name']}", "--set", f"request_key=dropzone:{ot}:{sha}", "--set", f"asset_count={len(staged_fns)}"]
             try:
-                if cid: _gw(ws, alias, actor, ["put", "--scope", sc, "--id", cid, *base_sets, "--body-file", body_p.relative_to(sroot).as_posix(), *attach_args])
+                if cid:
+                    raw_md = raw_md.replace("{{id}}", cid)
+                    body_p = tool_sdk.atomic_write_sandbox(sroot, wb_dir / f"body-{idx}.md", raw_md, system_dir=sdir, exports_dir=edir)
+                    r_sl = _run_json([sys.executable, "-I", "-X", "utf8", "-B", slb_py, "build", "--domain-dir", str(dom), "--scope", sc, "--id", cid, "--workbench", wb_id, "--source-file", str(body_p), "--render-md", *(["--preserve-ids"] if update_id else []), *(["--allow-boundary-shift"] if allow_shift else [])], ws)
+                    sl_data = r_sl.get("data") or {}; sl_dir_rel = str(sl_data.get("slices_dir") or ""); sl_cnt = int(sl_data.get("slice_count") or 0)
+                    _gw(ws, alias, actor, ["put", "--scope", sc, "--id", cid, *base_sets, "--set", f"slice_count={sl_cnt}", "--body-file", body_p.relative_to(sroot).as_posix(), *attach_args, "--attach", f"origin_file={item['rel']}", "--attach", f"slices_dir={sl_dir_rel}"])
                 else:
                     r1 = _gw(ws, alias, actor, ["put", "--scope", sc, "--type", ot, "--set", f"title={_next_title(ot, stem, seq_state)}", *base_sets, "--body-file", body_p.relative_to(sroot).as_posix(), *attach_args])
                     cid = str((r1.get("data") or {}).get("saved_ids", [""])[0]); created_new = bool(cid)
-                r_sl = _run_json([sys.executable, "-I", "-X", "utf8", "-B", slb_py, "build", "--domain-dir", str(dom), "--scope", sc, "--id", cid, "--workbench", wb_id, "--render-md", *(["--preserve-ids"] if update_id else []), *(["--allow-boundary-shift"] if allow_shift else [])], ws)
-                sl_data = r_sl.get("data") or {}; sl_dir_rel = str(sl_data.get("slices_dir") or ""); sl_cnt = int(sl_data.get("slice_count") or 0)
-                _gw(ws, alias, actor, ["put", "--scope", sc, "--id", cid, "--set", f"slice_count={sl_cnt}", "--attach", f"origin_file={item['rel']}", "--attach", f"slices_dir={sl_dir_rel}"])
+                    r_sl = _run_json([sys.executable, "-I", "-X", "utf8", "-B", slb_py, "build", "--domain-dir", str(dom), "--scope", sc, "--id", cid, "--workbench", wb_id, "--render-md"], ws)
+                    sl_data = r_sl.get("data") or {}; sl_dir_rel = str(sl_data.get("slices_dir") or ""); sl_cnt = int(sl_data.get("slice_count") or 0)
+                    _gw(ws, alias, actor, ["put", "--scope", sc, "--id", cid, "--set", f"slice_count={sl_cnt}", "--attach", f"origin_file={item['rel']}", "--attach", f"slices_dir={sl_dir_rel}"])
             except Exception:
                 if created_new and cid: _rollback_new_card(ws, alias, sc, cid, actor)
                 raise
@@ -202,7 +209,7 @@ def cmd_ingest(dom: Path, ws: Path, sroot: Path, sc: str, alias: str, sdir: str,
 def cmd_figures(dom: Path, ws: Path, sroot: Path, sc: str, alias: str, sdir: str, edir: str, cid: str, payload_arg: str, actor: str) -> Dict[str, Any]:
     tool_sdk.assert_writable()
     if not _SRC_ID_RE.fullmatch(cid): raise ValueError(f"E_INVALID_ID: 非法来源卡号 {cid!r}")
-    raw_in = sys.stdin.read() if payload_arg == "-" else Path(payload_arg).read_text("utf-8")
+    raw_in = sys.stdin.read() if payload_arg == "-" else tool_sdk.within_fence(sroot, Path(payload_arg) if Path(payload_arg).is_absolute() else (sroot / payload_arg.lstrip("/"))).read_text("utf-8")
     obj = json.loads(raw_in); figs = obj.get("figures") if isinstance(obj, dict) else obj
     if not isinstance(figs, list) or not figs: raise ValueError("E_INVALID_FIGURES: 须提供非空 figures 列表")
     q_items = tool_sdk.query_ro(ws, alias, sc, ids=[cid], actor=actor)

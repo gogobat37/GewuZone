@@ -1,4 +1,4 @@
-# gewu-compiled-from: blueprint.yaml | bp_sha16=75db9bebed93f8b4 | content_sha16=0a9808a05290b3d1
+# gewu-compiled-from: blueprint.yaml | bp_sha16=f5f0d3577883a249 | content_sha16=6cb25567d8ae1a54
 """GewuProduct starlark_lite 业务规则集（零副作用、微内核进程内 AST 纯函数求值）。"""
 
 SKIP_REF_RE = r"^REF-(?:[0-9]{4,}|[0-9a-f]{6,12})\s*[:：]\s*\S.{2,}"
@@ -13,7 +13,9 @@ HEX16_RE = r"^[0-9a-f]{16}$"
 HOST_ABS_PATH_RE = r"(?<![A-Za-z0-9_.-])(?:/(?:Users|Volumes|private/var/folders)/|[A-Za-z]:\\Users\\)"
 RAW_LOCAL_IMG_RE = r"!\[[^\]]*\]\(\s*(?!https?://|(?:\.\./)*(?:S10|90)-system/assets/|(?:\./)?S10-system/assets/)[^)\s]+\.(?i:png|jpe?g|webp|svg|gif|bmp)\b"
 SOURCE_ASSET_IMG_RE = r"!\[[^\]]*\]\(\s*(?:\.\./)*(?:S10-system/assets/[^/\s)\x27\"]+/|S10-system/assets/)[^)\s]+\.(?i:png|jpe?g|webp|svg|gif|bmp)\b"
-BODY_ASSET_IMG_RE = r"!\[[^\]]*\]\(\s*(?:\./)?S10-system/assets/([^)\s\"']+)"
+BODY_ASSET_IMG_RE = r"!\[[^\]]*\]\(\s*(?:\.\./){0,3}(?:\./)?S10-system/assets/(?:[^/\s)\"']+/)?([^/\s)\"']+)"
+FENCE_BLOCK_RE = r"(?ms)^ {0,3}(?:`{3,}|~{3,})[^\n]*\n.*?^ {0,3}(?:`{3,}|~{3,})\s*$"
+INLINE_CODE_RE = r"`+[^`\n]*`+"
 EPISTEMIC_NOISE_RE = r"(?:\[(?:推断|待定|待确认)(?:\s*[:：][^\]]*)?\]|【(?:推断|待定|待确认)(?:\s*[:：][^】]*)?】)"
 NEG_CASE_KINDS = ("negative", "reject", "error")
 GENERIC_CHALLENGERS = ("", "Agent", "agent")
@@ -38,8 +40,9 @@ def has_design_md_body(body, tables):
 def check_source_body_g02(card, dicts):
     check(len(strip(card.body)) >= 1, "G02 来源卡片正文不能为空：" + card.id, blame=[card.id])
     check(not matches(card.body, dicts.methodology.placeholder_regex), "G02 来源卡片正文禁止残留‘待补充’占位文本：" + card.id, blame=[card.id])
-    check(not matches(card.body, HOST_ABS_PATH_RE), "G02 来源卡片正文禁止泄露宿主机绝对物理路径：" + card.id, blame=[card.id])
-    check(not matches(card.body, RAW_LOCAL_IMG_RE), "G02 来源卡片正文存在未入库至 S10-system/assets/ 的本地图片引用：" + card.id, blame=[card.id])
+    prose_body = re_sub(INLINE_CODE_RE, "", re_sub(FENCE_BLOCK_RE, "", card.body))
+    check(not matches(prose_body, HOST_ABS_PATH_RE), "G02 来源卡片正文禁止泄露宿主机绝对物理路径：" + card.id, blame=[card.id])
+    check(not matches(prose_body, RAW_LOCAL_IMG_RE), "G02 来源卡片正文存在未入库至 S10-system/assets/ 的本地图片引用：" + card.id, blame=[card.id])
     kind = strip(card.source_kind)
     sname = strip(card.source_name)
     ssha = lower(strip(card.source_sha256))
@@ -323,7 +326,7 @@ def gate_g11(cards):
 def gate_g12(cards, pkg, dicts):
     sid_map = build_sid_map(cards)
     check_slice_only_refs(pkg, sid_map)
-    for m in pkg.members:
+    for m in pkg.all_members:
         check_slice_only_refs(m, sid_map)
     check_unique_title_seq(cards.spec, "G12 SPEC 规格包")
     check_unique_title_seq(cards.prototype, "G12 PT 交互原型")

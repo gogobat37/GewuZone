@@ -1,6 +1,9 @@
-# gewu-compiled-from: blueprint.yaml | bp_sha16=75db9bebed93f8b4 | content_sha16=d192e39d3f2ffe82
+# gewu-compiled-from: blueprint.yaml | bp_sha16=f5f0d3577883a249 | content_sha16=b12121593f8512f8
 objects:
-  prd: {allow_delete: false}
+  prd:
+    transitions: {active: ["superseded", "offline"], superseded: ["active", "offline"], offline: ["active", "superseded", "retired"]}
+    allow_delete: false
+  ref: {transitions: {active: ["superseded", "offline"], superseded: ["active", "offline"], offline: ["active", "superseded", "retired"]}}
   strategy:
     transitions:
       pending: ["in_review", "confirmed", "offline"]
@@ -30,7 +33,7 @@ objects:
           hook: "hooks/check_acceptance_receipt.py"
           msg: "G13b 需求挂载验收回执（acceptance_receipt）前须通过服务端盲测核验并登记归属本 SPEC 且未漂移的 16 位 acceptance_sha256"
     lifecycle_protection: "offline_before_delete"
-  group: {lifecycle_protection: "offline_before_delete"}
+  group: {transitions: {active: ["offline"], offline: ["active", "retired"]}, lifecycle_protection: "offline_before_delete"}
   theme:
     transitions:
       candidate: ["active", "archived", "offline"]
@@ -70,10 +73,16 @@ objects:
       offline: ["pending", "revising", "confirmed", "retired"]
     permanent_retirement: true
   spec:
-    transition_guards:
-      "*->handed_off":
-        - expr: "old.status in [\"frozen\", \"handed_off\"] and len(card.dev_tasks) >= 1"
-          msg: "SPEC 进入 handed_off 已交接态前须已完成 G13 冻结并在 dev_tasks 登记关联协同工单（如 DLV-xxxx）"
+    transitions:
+      framing: ["blueprint_approved", "drafting", "verifying", "in_review", "offline"]
+      blueprint_approved: ["drafting", "verifying", "in_review", "revising", "offline"]
+      drafting: ["verifying", "in_review", "revising", "offline"]
+      verifying: ["in_review", "revising", "offline"]
+      in_review: ["approved", "revising", "offline"]
+      revising: ["framing", "blueprint_approved", "drafting", "verifying", "in_review", "offline"]
+      approved: ["frozen", "revising", "offline"]
+      frozen: ["revising", "in_review", "offline"]
+      offline: ["framing", "drafting", "revising", "retired"]
     invariants:
       - {expr: "not matches(card.body, dicts.methodology.placeholder_regex) and len(card.body) >= 20", msg: "SPEC 规格包正文禁止空壳或残留‘待补充’占位文本"}
       - {expr: "card.delivery_mode in dicts.methodology.delivery_modes", msg: "交付模式须在 dicts.methodology.delivery_modes 受控词表内"}

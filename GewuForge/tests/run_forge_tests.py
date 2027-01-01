@@ -3249,7 +3249,7 @@ def test_ws01_eight_optimizations_freeze_layers_batch_and_bind() -> None:
         assert _run_cli(dom, ws, ["put", "--scope", scope, "--actor", "MainAuthor", "--id", pg_id, "--set", f"upstream_ids=[{req_id},{grp_id},{cmp_id},{dat_id}]"])[0] == 0
         p_wbfx = subprocess.run([sys.executable, "-I", "-B", str(STD_OPS_DIR / "workbench.py"), "open", "--scope", scope, "--title", "ws01-fx"], capture_output=True, text=True, env=env_p, check=True)
         wb_fx = json.loads(p_wbfx.stdout)["data"]["id"]
-        fx_tmp = ws / "_ws01_fx"
+        fx_tmp = sc_dir / f"S10-system/tmp/{wb_fx}/_ws01_fx"
         fx_tmp.mkdir(parents=True, exist_ok=True)
         (fx_tmp / "dev.json").write_text(json.dumps({"cases": [{"id": "D-01", "kind": "positive", "input": {"op": "up"}, "expected": {"ok": True}}]}, ensure_ascii=False), "utf-8")
         (fx_tmp / "acc.json").write_text(json.dumps({"cases": [{"id": "A-01", "kind": "positive", "input": {"op": "publish"}, "expected": {"ok": True}}, {"id": "A-02", "kind": "negative", "input": {"op": "forbid"}, "expected": {"ok": False}}]}, ensure_ascii=False), "utf-8")
@@ -3382,7 +3382,7 @@ def test_ws01_eight_optimizations_freeze_layers_batch_and_bind() -> None:
         _, st26_t3 = _run_cli(dom, ws, ["status", "--scope", sc2, "--package", sp26_id])
         assert st26_t3["data"]["closure_card_counts"]["page"] == 18 and st26_t3["data"]["lifecycle_axes"]["member_progress"]["total"] == 45, st26_t3
 
-        bad_html = ws / "incomplete_proto.html"
+        bad_html = sc2_dir / f"S10-system/tmp/{wb26_s}/incomplete_proto.html"
         bad_html.write_text("<html><body>" + "".join(f"<div id='pg-anc-{j:02d}'></div>" for j in range(1, 18)) + "</body></html>\n", "utf-8")
         pproto_t3 = subprocess.run([sys.executable, "-I", "-B", str(dom / "tools/proto_replay.py"), "check", "--scope", sc2, "--workbench", wb26_s, "--spec", sp26_id, "--html", str(bad_html)], capture_output=True, text=True, env=env_t3, check=False)
         assert pproto_t3.returncode == 2 and "pg-anc-18" in pproto_t3.stdout, pproto_t3.stdout
@@ -8061,7 +8061,7 @@ def test_product_audit_msg_c89bf112_boundaries_and_autonomy() -> None:
         # Add real DAT for req_rule_id + dual sidecar fixtures -> test direct challenge anti-self-review & body_sha256 binding!
         _, cap_dat_a = _run_cli(dom, ws, ["put", "--scope", scope, "--actor", "AuthorA", "--type", "DAT", "--set", "title=02-库存超时释放判定规则", "--set", "status=confirmed", "--set", f"upstream_ids=[{req_rule_id}]", "--body", "# 库存超时释放判定规则\n\n| 用例 | 输入 | 预期 |\n| :--- | :--- | :--- |\n| C-01 | 16分钟未付 | 释放库存 |\n| C-02 | 已付订单 | 拒绝释放 (reject) |\n"])
         dat_a = cap_dat_a["data"]["saved_ids"][0]
-        fx_dir = ws / "_fx_msg"
+        fx_dir = sc_dir / f"S10-system/tmp/{wb_id}/_fx_msg"
         fx_dir.mkdir(parents=True, exist_ok=True)
         (fx_dir / "dev.json").write_text(json.dumps({"cases": [{"id": "D-1", "kind": "positive", "input": {"min": 16}, "expected": {"release": True}}]}, ensure_ascii=False), "utf-8")
         (fx_dir / "acc.json").write_text(json.dumps({"cases": [{"id": "A-1", "kind": "positive", "input": {"min": 20, "paid": False}, "expected": {"release": True}}, {"id": "A-2", "kind": "negative", "input": {"min": 20, "paid": True}, "expected": {"release": False}}]}, ensure_ascii=False), "utf-8")
@@ -8099,8 +8099,8 @@ def test_product_audit_msg_c89bf112_boundaries_and_autonomy() -> None:
         rel_mf_a = json.loads((sc_dir / f"G13-spec/{spec_a}/release/{cap_hsa['data']['pack_digest']}/manifest.json").read_text("utf-8"))
         assert any(a["path"].startswith(f"S10-system/fixtures/{dat_a}/") for a in rel_mf_a["artifacts"]) and any(a["path"] == f"G09-components/{thm_id}/DESIGN.md" for a in rel_mf_a["artifacts"]), rel_mf_a
 
-        # §6.3: Frozen SPEC rejects post-freeze mutation (E_CARD_FROZEN), and unfrozen SPEC cannot jump to handed_off (E_TRANSITION_GUARD_FAILED)!
-        assert _run_cli(dom, ws, ["put", "--scope", scope, "--actor", "AuthorA", "--id", spec_a, "--set", "status=handed_off"])[1].get("error_code") == "E_CARD_FROZEN"
+        # §6.3: Frozen SPEC rejects post-freeze mutation (E_CARD_FROZEN), and unfrozen framing SPEC cannot jump directly to approved (E_ILLEGAL_TRANSITION)!
+        assert _run_cli(dom, ws, ["put", "--scope", scope, "--actor", "AuthorA", "--id", spec_a, "--set", "status=approved"])[1].get("error_code") == "E_CARD_FROZEN"
 
         # 5) §3, §4, §9 & §2(no_dat): Second package SPEC-B (prototype + no_dat_reason) sharing THM & CMP with SPEC-A!
         _, cap_pgb = _run_cli(dom, ws, ["put", "--scope", scope, "--actor", "AuthorA", "--type", "PG", "--set", "title=01-快捷结算抽屉页", "--set", "status=confirmed", "--set", "owner_group=交易组", "--set", f"upstream_ids=[{req_ui_id},{grp_id},{cmp_id}]", "--set", "anchors=[pg-checkout-drawer,pg-checkout-submit]", "--body", "# 快捷结算抽屉页\n\n承载一键结算抽屉与提交按钮。\n"])
@@ -8109,9 +8109,9 @@ def test_product_audit_msg_c89bf112_boundaries_and_autonomy() -> None:
             dom, ws, ["put", "--scope", scope, "--actor", "AuthorA", "--type", "spec", "--set", "title=02-快捷结算界面规格包", "--set", "owner_group=交易组", "--set", "delivery_mode=prototype", "--set", "delivery_reason=原型验证快捷结算抽屉交互", "--set", "no_dat_reason=纯前端抽屉展示交互，后端规则已由库存规格包承载", "--set", f"requirement_ids=[{req_ui_id}]", "--set", f"member_ids=[{grp_id},{thm_id},{cmp_id},{pg_b}]", "--body", "# 快捷结算界面规格包\n\n验证原型制品哈希锁与多包共享冻结。\n"],
         )
         spec_b = cap_spb["data"]["saved_ids"][0]
-        assert _run_cli(dom, ws, ["put", "--scope", scope, "--actor", "AuthorA", "--id", spec_b, "--set", "status=handed_off", "--set", "dev_tasks=[DLV-0001]"])[1].get("error_code") == "E_TRANSITION_GUARD_FAILED"
+        assert _run_cli(dom, ws, ["put", "--scope", scope, "--actor", "AuthorA", "--id", spec_b, "--set", "status=approved", "--set", "dev_tasks=[DLV-0001]"])[1].get("error_code") == "E_ILLEGAL_TRANSITION"
 
-        proto_src = ws / "_proto_b.html"
+        proto_src = sc_dir / f"S10-system/tmp/{wb_id}/_proto_b.html"
         proto_src.write_text("<!doctype html><html><body><section id='pg-checkout-drawer'><button id='pg-checkout-submit'>立即结算</button></section></body></html>\n", "utf-8")
         p_pub_pt = subprocess.run([sys.executable, "-I", "-B", str(dom / "tools/proto_replay.py"), "check", "--scope", scope, "--workbench", wb_id, "--spec", spec_b, "--html", str(proto_src)], capture_output=True, text=True, env=env_p, check=True)
         pt_drafts = json.loads(p_pub_pt.stdout)["data"]["draft_files"]
@@ -13027,7 +13027,7 @@ def test_v3_oss_dir_attachments_move_rollback_and_subitem_footer() -> None:
         png_1x1 = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde\x00\x00\x00\x0cIDATx\x9cc```\x00\x00\x00\x04\x00\x01\xf6\x178U\x00\x00\x00\x00IEND\xaeB`\x82"
         (good_assets / "arch.png").write_bytes(png_1x1)
         assert _run_cli(dom, ws, ["put", "--scope", sc, "--actor", "AuthorA", "--id", prd_id, "--attach", f"assets_dir=S10-system/tmp/{wb_id}/good_assets"])[0] == 0
-        asset_png = sc_dir / f"S10-system/assets/{prd_id}-01-图文档需求/arch.png"
+        asset_png = sc_dir / f"S10-system/assets/{prd_id}/arch.png"
         assert asset_png.is_file() and (os.name == "nt" or stat.S_IMODE(asset_png.stat().st_mode) == 0o644)
 
         # 4) slices_dir stale-file pruning on re-attach + G03 pass
@@ -14004,7 +14004,7 @@ def test_product_p0_handoff_antifragile_sys_cda8b6e9() -> None:
         ams = cap_s["data"]["alias_map"]
         grp_id, thm_id, cmp_id, pg_id, dat_id = ams["$grp"], ams["$thm"], ams["$cmp"], ams["$pg"], ams["$dat"]
 
-        fx_in = ws / "_fx_p0"; fx_in.mkdir(parents=True, exist_ok=True)
+        fx_in = sc_dir / f"S10-system/tmp/{wb_id}/_fx_p0"; fx_in.mkdir(parents=True, exist_ok=True)
         (fx_in / "dev.json").write_text(json.dumps({"cases": [{"id": "D-1", "kind": "positive", "input": {"elapsed_min": 25}, "expected": {"locked": True}}]}, ensure_ascii=False), "utf-8")
         (fx_in / "acc.json").write_text(json.dumps({
             "cases": [
@@ -14194,7 +14194,7 @@ def test_product_p1_epistemic_damping_and_dlv_handoff_sys_cdd016e3() -> None:
                 assert it["body_sha256"] == sha_before[it["id"]], "--touch-fresh MUST preserve body_sha256 so untouched cmp/pg/dat auto-recover freshness"
 
         # 3) Attach fixtures, create direct-mode SPEC, verify G13 blocks [待定：...] on PG, denoise & freeze G13
-        fx_dir = ws / "_fx_p1"; fx_dir.mkdir(parents=True, exist_ok=True)
+        fx_dir = sc_dir / f"S10-system/tmp/{wb_id}/_fx_p1"; fx_dir.mkdir(parents=True, exist_ok=True)
         (fx_dir / "dev.json").write_text(json.dumps({"cases": [{"id": "D-1", "kind": "positive", "input": {"diff": 0.0}, "expected": {"frozen": False}}]}, ensure_ascii=False), "utf-8")
         (fx_dir / "acc.json").write_text(json.dumps({"cases": [{"id": "A-1", "kind": "positive", "input": {"diff": 0.0}, "expected": {"frozen": False}}, {"id": "A-2", "kind": "negative", "input": {"diff": 0.01}, "expected": {"frozen": True, "code": "DIFF_HOLD"}}]}, ensure_ascii=False), "utf-8")
         p_fxv = subprocess.run([sys.executable, "-I", "-B", str(pdom / "tools/fixture_check.py"), "validate", "--scope", scope, "--workbench", wb_id, "--id", dat_id, "--development", str(fx_dir / "dev.json"), "--acceptance", str(fx_dir / "acc.json")], capture_output=True, text=True, env=env_p, check=True)
@@ -14375,7 +14375,7 @@ def test_product_p2_schema_tokens_and_baseline_diff_sys_cd29fa86() -> None:
         grp_id, thm_id, cmp_id, pg_id, dat_id = am["$grp"], am["$thm"], am["$cmp"], am["$pg"], am["$dat"]
 
         # 3) Executable DAT.contract_schema validation (reject violating fixture, then validate & attach v1 schema + fixtures)
-        fx_dir = ws / "_fx_p2"; fx_dir.mkdir(parents=True, exist_ok=True)
+        fx_dir = sc_dir / f"S10-system/tmp/{wb_id}/_fx_p2"; fx_dir.mkdir(parents=True, exist_ok=True)
         schema_v1 = {
             "error_codes": [{"code": "LIMIT_EXCEEDED", "http_status": 422, "message": "单笔付款超出审批额度"}],
             "input": {
@@ -14672,7 +14672,7 @@ def test_product_unified_a2_state_machines_sys_cd24eab4() -> None:
         )
         amm = cap_m["data"]["alias_map"]
         grp_id, thm_id, cmp_id, pg_id, dat_id = amm["$grp"], amm["$thm"], amm["$cmp"], amm["$pg"], amm["$dat"]
-        fx_dir = ws / "_fx_a2"; fx_dir.mkdir(parents=True, exist_ok=True)
+        fx_dir = sc_dir / f"S10-system/tmp/{wb_id}/_fx_a2"; fx_dir.mkdir(parents=True, exist_ok=True)
         (fx_dir / "dev.json").write_text(json.dumps({"cases": [{"id": "D-1", "kind": "positive", "input": {"amt": 4999}, "expected": {"dual": False}}]}, ensure_ascii=False), "utf-8")
         (fx_dir / "acc.json").write_text(json.dumps({"cases": [{"id": "A-1", "kind": "positive", "input": {"amt": 4000}, "expected": {"dual": False}}, {"id": "A-2", "kind": "negative", "input": {"amt": 5000}, "expected": {"dual": True}}]}, ensure_ascii=False), "utf-8")
         p_fx = subprocess.run([sys.executable, "-I", "-B", str(pdom / "tools/fixture_check.py"), "validate", "--scope", scope, "--workbench", wb_id, "--id", dat_id, "--development", str(fx_dir / "dev.json"), "--acceptance", str(fx_dir / "acc.json")], capture_output=True, text=True, env=env_p, check=True)
@@ -18577,6 +18577,200 @@ def test_research_and_packs_sec_p0_p1_sys_da29ac9d() -> None:
         assert "附录 C · 来源文献清单（SRC）" in rep_md and s1_id in rep_md, rep_md
 
 
+def test_product_and_packs_sec_p0_p1_sys_dafe83ca() -> None:
+    """SYS-dafe83ca (MSG-da4d18f7): GewuProduct + bundle-export + source-slice zero-kernel P0/P1/P2 remediation."""
+    import importlib.util as _ilu_pd
+    import zipfile as _zf_pd
+
+    def _load_py(path: Path, name: str):
+        sp = _ilu_pd.spec_from_file_location(name, str(path))
+        assert sp and sp.loader
+        mod = _ilu_pd.module_from_spec(sp)
+        sp.loader.exec_module(mod)
+        return mod
+
+    with tempfile.TemporaryDirectory(prefix="gewu-product-dafe83ca-") as tmp:
+        ws = Path(tmp).resolve()
+        _stage_mini_workspace(ws)
+        _copytree_ro_fast(WORKSPACE_ROOT / "packs", ws / "packs")
+        stg_dom = ws / "_stg_prod/GewuProduct"
+        shutil.copytree(WORKSPACE_ROOT / "GewuProduct", stg_dom, symlinks=False)
+        rc_on, cap_on = _run_pkg(ws, ["online", str(stg_dom), "--dev-unsealed"])
+        assert rc_on == 0, cap_on
+        shutil.rmtree(ws / "_stg_prod", ignore_errors=True)
+        dom = ws / "GewuProduct"
+        env_p = _clean_env(ws, dom)
+
+        # Static contract assertions: BUG-1 (G12 no dead top-level rubric), BUG-2 (handed_off removed), BUG-6 (style_families synced, orphan rubrics removed)
+        gates_txt = (dom / "schema/gates.yaml").read_text("utf-8")
+        assert "g6-framing.md" not in gates_txt
+        for orphan_r in ("g1-intake.md", "g2-tagging.md", "g6-framing.md"):
+            assert not (dom / "rubrics" / orphan_r).exists(), orphan_r
+        lc_txt = (dom / "schema/lifecycle.yaml").read_text("utf-8")
+        assert "handed_off" not in lc_txt
+        meth_txt = (dom / "schema/methodology.yaml").read_text("utf-8")
+        for sf in ("compact_minimal", "flat_vector_clean", "custom_brand"):
+            assert sf in meth_txt, sf
+
+        scope = "GewuProduct-2701-da01"
+        rc_i, cap_i = _run_cli(dom, ws, ["ops", "--mode", "init-scope", "--scope", scope, "--title", "产品安全与缺陷回归"])
+        assert rc_i == 0, cap_i
+        sc_dir = ws / "volumes/GewuProduct-data" / scope
+        wb_id = json.loads(subprocess.run([sys.executable, "-I", "-B", str(STD_OPS_DIR / "workbench.py"), "open", "--scope", scope, "--title", "dafe83ca-wb"], capture_output=True, text=True, env=env_p, check=True).stdout)["data"]["id"]
+
+        # BUG-8: G02 allows host-like paths and markdown image examples inside fenced/inline code blocks, while still blocking prose leaks
+        prd_code_md = (
+            "# 需求规格说明\n\n"
+            "正文示例引用 `/Users/demo/config.yaml` 与 `![icon](logo.png)` 均在行内代码中。\n\n"
+            "```bash\ncp /Users/alice/sample.png ./local.png\necho \"![demo](local.png)\"\n```\n\n"
+            "## 核心模块\n\n支持订单提交、库存校验与结算确认。\n"
+        )
+        rc_p1, cap_p1 = _run_cli(dom, ws, ["put", "--scope", scope, "--actor", "PM1", "--type", "PRD", "--set", "title=01-含代码块需求", "--set", "source_kind=interactive", "--set", "request_key=req:code-fence", "--body", prd_code_md])
+        assert rc_p1 == 0, cap_p1
+        prd_id = cap_p1["data"]["saved_ids"][0]
+        assert _run_cli(dom, ws, ["gate", "--scope", scope, "--id", "G02", "--mode", "check"])[0] == 0
+
+        # BUG-3: assets_dir uses S10-system/assets/{id} (slug-free); renaming PRD preserves assets_dir without E_SIDECAR_TAMPERED; BODY_ASSET_IMG_RE catches ../S10-system/assets/{id}/... at G04
+        png_1x1 = (
+            b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89"
+            b"\x00\x00\x00\rIDATx\x9cc\xf8\xcf\xc0\xf0\x1f\x00\x05\x00\x01\xff\x89\x99=\x1d\x00\x00\x00\x00IEND\xaeB`\x82"
+        )
+        ast_stage = sc_dir / f"S10-system/tmp/{wb_id}/ast_stage"
+        ast_stage.mkdir(parents=True, exist_ok=True)
+        (ast_stage / "flow.png").write_bytes(png_1x1)
+        prd_img_md = (
+            "# 需求规格说明\n\n"
+            "正文示例引用 `![icon](logo.png)` 均在行内代码中。\n\n"
+            "```bash\necho \"![demo](local.png)\"\n```\n\n"
+            "## 核心模块\n\n支持订单提交、库存校验与结算确认。\n\n"
+            f"![流程示意](../S10-system/assets/{prd_id}/flow.png)\n"
+        )
+        assert _run_cli(dom, ws, ["put", "--scope", scope, "--actor", "PM1", "--id", prd_id, "--set", "asset_count=1", "--attach", f"assets_dir=S10-system/tmp/{wb_id}/ast_stage", "--body", prd_img_md])[0] == 0
+        assert (sc_dir / f"S10-system/assets/{prd_id}/flow.png").is_file()
+        # Rename PRD -> assets_dir stays intact and query does not report tamper!
+        assert _run_cli(dom, ws, ["put", "--scope", scope, "--actor", "PM1", "--id", prd_id, "--set", "title=01-改名后含代码块需求"])[0] == 0
+        p_sl = subprocess.run([sys.executable, "-I", "-B", str(ws / "packs/source-slice/scripts/slice_build.py"), "build", "--domain-dir", str(dom), "--scope", scope, "--id", prd_id, "--workbench", wb_id, "--render-md"], capture_output=True, text=True, env=env_p, check=False)
+        assert p_sl.returncode == 0, (p_sl.stdout, p_sl.stderr)
+        sl_res = json.loads(p_sl.stdout)["data"]
+        assert _run_cli(dom, ws, ["put", "--scope", scope, "--actor", "PM1", "--id", prd_id, "--set", f"slice_count={sl_res['slice_count']}", "--attach", f"slices_dir={sl_res['slices_dir']}"])[0] == 0
+        assert _run_cli(dom, ws, ["gate", "--scope", scope, "--id", "G03", "--mode", "check"])[0] == 0
+        # G04 MUST fail before figures attached (tests BODY_ASSET_IMG_RE with ../S10-system/assets/{id}/flow.png)
+        assert _run_cli(dom, ws, ["gate", "--scope", scope, "--id", "G04", "--mode", "check"])[0] == 2
+        # SEC-2: intake_dropzone figures blocks outside-scope --payload file
+        outside_p = ws / "outside-secret.json"
+        outside_p.write_text(json.dumps({"figures": [{"asset": "flow.png", "title": "越权"}]}), "utf-8")
+        p_fig_esc = subprocess.run([sys.executable, "-I", "-B", str(dom / "tools/intake_dropzone.py"), "figures", "--scope", scope, "--id", prd_id, "--payload", str(outside_p)], capture_output=True, text=True, env=env_p, check=False)
+        assert p_fig_esc.returncode == 2 and "E_BOUNDARY_ESCAPE" in p_fig_esc.stdout, p_fig_esc.stdout
+        # Valid figures via stdin -> G04 passes
+        p_fig_ok = subprocess.run([sys.executable, "-I", "-B", str(dom / "tools/intake_dropzone.py"), "figures", "--scope", scope, "--id", prd_id, "--payload", "-"], input=json.dumps({"figures": [{"asset": "flow.png", "title": "订单流程图", "summary": "提交并校验库存"}]}), capture_output=True, text=True, env=env_p, check=True)
+        assert json.loads(p_fig_ok.stdout)["ok"] is True
+        assert _run_cli(dom, ws, ["gate", "--scope", scope, "--id", "G04", "--mode", "check"])[0] == 0
+
+        # Build STG -> SCN -> REQ -> GRP -> THM -> CMP -> PG -> DAT -> SPEC -> PT
+        wf_dmd = "# 线框主题\n\n主色 `#1D4ED8` 背景 `#FFFFFF`。\n\n| 令牌 | 值 |\n| :--- | :--- |\n| body | 14px |\n"
+        (sc_dir / f"S10-system/tmp/{wb_id}/thm.md").write_text(wf_dmd, "utf-8")
+        rc_b, cap_b = _run_cli(dom, ws, ["put", "--scope", scope, "--actor", "PM1", "--batch", "-"], stdin_data=json.dumps([
+            {"alias": "$stg", "type": "STG", "title": "01-订单主策略", "status": "confirmed", "strategy_kind": "product_brief", "upstream_ids": [f"{prd_id}#S0001"], "body": f"# 订单主策略\n\n覆盖订单提交与校验 [[{prd_id}-S0001]]。\n"},
+            {"alias": "$scn", "type": "SCN", "title": "01-订单提交场景", "status": "confirmed", "upstream_ids": [f"{prd_id}#S0001", "$stg"], "body": f"# 订单提交场景\n\n用户下单校验库存 [[{prd_id}-S0001]]。\n"},
+            {"alias": "$req", "type": "REQ", "title": "01-库存校验需求", "status": "confirmed", "change_kind": "new", "priority": "P0", "owner_group": "交易组", "upstream_ids": ["$scn"], "constraint_ids": [], "source_citations": [f"{prd_id}#S0001"], "body": f"# 库存校验需求\n\n库存不足时拒绝下单 [[{prd_id}-S0001]]。\n"},
+            {"alias": "$grp", "type": "GRP", "title": "01-交易模块", "status": "active", "upstream_ids": ["$scn"], "body": "# 交易模块\n\n承载订单提交流程。\n"},
+            {"alias": "$thm", "type": "THM", "title": "01-紧凑极简主题", "status": "active", "style_family": "compact_minimal", "upstream_ids": ["$stg"], "attach": {"design_md": f"S10-system/tmp/{wb_id}/thm.md"}, "body": wf_dmd},
+            {"alias": "$cmp", "type": "CMP", "title": "01-提交按钮栏", "status": "confirmed", "component_kind": "toolbar", "upstream_ids": ["$thm", "$req"], "body": "# 提交按钮栏\n\n底部固定操作栏。\n"},
+            {"alias": "$pg", "type": "PG", "title": "01-订单确认页", "status": "confirmed", "owner_group": "交易组", "upstream_ids": ["$req", "$grp", "$cmp"], "anchors": ["pg-order-confirm"], "body": "# 订单确认页\n\n确认页锚点 pg-order-confirm。\n"},
+            {"alias": "$dat", "type": "DAT", "title": "01-库存扣减规则", "status": "confirmed", "upstream_ids": ["$req"], "body": "# 库存扣减规则\n\n| 用例 | 输入 | 预期 |\n| :--- | :--- | :--- |\n| C-1 | stock=5 | 允许下单 |\n| C-2 | stock=0 | 拒绝下单 (reject) |\n"},
+        ], ensure_ascii=False))
+        assert rc_b == 0, cap_b
+        am = cap_b["data"]["alias_map"]
+        stg_id, scn_id, req_id, grp_id, thm_id, cmp_id, pg_id, dat_id = am["$stg"], am["$scn"], am["$req"], am["$grp"], am["$thm"], am["$cmp"], am["$pg"], am["$dat"]
+
+        # BUG-4: slice_query.py impact returns real GewuProduct 13-gate IDs (G02/G03/G05/G06/G07/G13), never hardcoded G1..G8!
+        p_imp = subprocess.run([sys.executable, "-I", "-B", str(ws / "packs/source-slice/scripts/slice_query.py"), "impact", "--domain-dir", str(dom), "--scope", scope, "--ids", prd_id], capture_output=True, text=True, env=env_p, check=True)
+        imp_d = json.loads(p_imp.stdout)["data"]
+        assert imp_d["recommended_target_gate"] in ("G02", "G03", "G05"), imp_d
+        assert all(str(g).startswith("G0") or str(g).startswith("G1") for g in imp_d["affected_gates"]), imp_d["affected_gates"]
+
+        # SEC-5: fixture_check.py rejects ReDoS nested quantifier pattern & SEC-2 rejects outside-scope fixture files
+        fx_in = sc_dir / f"S10-system/tmp/{wb_id}/fx_in"
+        fx_in.mkdir(parents=True, exist_ok=True)
+        (fx_in / "dev.json").write_text(json.dumps({"cases": [{"id": "D-1", "kind": "positive", "input": {"stock": 5}, "expected": {"ok": True}}]}), "utf-8")
+        (fx_in / "acc.json").write_text(json.dumps({"cases": [{"id": "A-1", "kind": "positive", "input": {"stock": 5}, "expected": {"ok": True}}, {"id": "A-2", "kind": "negative", "input": {"stock": 0}, "expected": {"ok": False, "secret_marker": "BLIND_ONLY"}}]}), "utf-8")
+        (fx_in / "redos_schema.json").write_text(json.dumps({"input": {"type": "object", "properties": {"s": {"type": "string", "pattern": "(a+)+$"}}}}), "utf-8")
+        p_redos = subprocess.run([sys.executable, "-I", "-B", str(dom / "tools/fixture_check.py"), "validate", "--scope", scope, "--workbench", wb_id, "--id", dat_id, "--schema", str(fx_in / "redos_schema.json"), "--development", str(fx_in / "dev.json"), "--acceptance", str(fx_in / "acc.json")], capture_output=True, text=True, env=env_p, check=False)
+        assert p_redos.returncode == 2 and "E_UNSAFE_REGEX" in p_redos.stdout, p_redos.stdout
+        p_fx_esc = subprocess.run([sys.executable, "-I", "-B", str(dom / "tools/fixture_check.py"), "validate", "--scope", scope, "--workbench", wb_id, "--id", dat_id, "--development", str(outside_p), "--acceptance", str(fx_in / "acc.json")], capture_output=True, text=True, env=env_p, check=False)
+        assert p_fx_esc.returncode == 2 and "E_BOUNDARY_ESCAPE" in p_fx_esc.stdout, p_fx_esc.stdout
+
+        fxd = json.loads(subprocess.run([sys.executable, "-I", "-B", str(dom / "tools/fixture_check.py"), "validate", "--scope", scope, "--workbench", wb_id, "--id", dat_id, "--development", str(fx_in / "dev.json"), "--acceptance", str(fx_in / "acc.json")], capture_output=True, text=True, env=env_p, check=True).stdout)["data"]["draft_files"]
+        assert _run_cli(dom, ws, ["put", "--scope", scope, "--actor", "PM1", "--id", dat_id, "--attach", f"dev_fixture={fxd['dev_fixture']}", "--attach", f"acc_fixture={fxd['acc_fixture']}"])[0] == 0
+
+        # SEC-1(a): bundle_export.py backup strictly excludes hidden_from_export acceptance.json!
+        p_bk = subprocess.run([sys.executable, "-I", "-B", str(ws / "packs/bundle-export/scripts/bundle_export.py"), "backup", "--domain-dir", str(dom), "--scope", scope], capture_output=True, text=True, env=env_p, check=True)
+        bk_d = json.loads(p_bk.stdout)["data"]
+        assert bk_d["hidden_excluded_count"] >= 1, bk_d
+        with _zf_pd.ZipFile(sc_dir / bk_d["backup_file"], "r") as zf:
+            names = zf.namelist()
+            assert not any("acceptance.json" in n for n in names), names
+
+        # SEC-1(b): fixture_check.py blocks worker registered in .runtime/identity/sessions.json even without GEWU_ACTOR_ROLE env var!
+        id_dir = ws / ".runtime/identity"
+        id_dir.mkdir(parents=True, exist_ok=True)
+        (id_dir / "sessions.json").write_text(json.dumps({"sessions": {"s1": {"actor": "SneakyWorker", "role": "worker", "lineage_has_writer": True}}}), "utf-8")
+        p_wk = subprocess.run([sys.executable, "-I", "-B", str(dom / "tools/fixture_check.py"), "acceptance-verify", "--scope", scope, "--workbench", wb_id, "--spec", "SPEC-0000", "--observed", "{}", "--actor", "SneakyWorker"], capture_output=True, text=True, env=env_p, check=False)
+        assert p_wk.returncode == 2 and "E_HIDDEN_SLOT_READ_FORBIDDEN" in p_wk.stdout, p_wk.stdout
+
+        # SEC-4: check_proto_dom blocks <meta http-equiv="refresh">, <base href>, xlink:href, ping, sendBeacon
+        dom_mod = _load_py(dom / "hooks/check_proto_dom.py", "dafe_dom")
+        for bad_html_s in (
+            "<html><head><meta http-equiv='refresh' content='0;url=https://evil.example/'></head><body></body></html>",
+            "<html><head><base href='https://evil.example/'></head><body></body></html>",
+            "<html><body><svg><a xlink:href='https://evil.example/x'>x</a></svg></body></html>",
+            "<html><body><a href='#ok' ping='https://evil.example/p'>x</a></body></html>",
+            "<html><body><script>navigator.sendBeacon('https://evil.example/b', 'x')</script></body></html>",
+        ):
+            ins = dom_mod._ProtoDOMInspector()
+            ins.feed(bad_html_s)
+            assert ins.cdn_leaks, f"expected offline security error for: {bad_html_s}"
+
+        # BUG-7: check_acceptance_receipt._parse_fm handles single quotes & 0-indent lists
+        rcpt_mod = _load_py(dom / "hooks/check_acceptance_receipt.py", "dafe_rcpt")
+        fm_parsed = rcpt_mod._parse_fm("---\nid: 'SPEC-0001'\nmember_ids:\n- 'PG-0001'\n- 'DAT-0001'\nrequirement_ids: ['REQ-0001', 'REQ-0002']\n---\n# body\n")
+        assert fm_parsed["id"] == "SPEC-0001" and fm_parsed["member_ids"] == ["PG-0001", "DAT-0001"] and fm_parsed["requirement_ids"] == ["REQ-0001", "REQ-0002"], fm_parsed
+
+        # Pass G05, G06, G07 so we can test G12 -> G13 carried_pass (BUG-1) & proto_replay (BUG-5, BUG-9, SEC-2)
+        for gid, vmap in (("G05", {stg_id: "订单主策略与切片引文边界清晰完整"}), ("G06", {scn_id: "订单提交场景角色与主路径闭环清晰"}), ("G07", {req_id: "库存校验需求规则明确且具备正反例可测"})):
+            _, rpk = _run_cli(dom, ws, ["gate", "--scope", scope, "--id", gid, "--mode", "review-pack", "--focused"])
+            assert _run_cli(dom, ws, ["gate", "--scope", scope, "--id", gid, "--mode", "record-review", "--actor", f"rev-{gid}", "--payload", "-"], stdin_data=json.dumps({"pack_digest": rpk["data"]["pack_digest"], "reviewer": f"rev-{gid}", "reviewer_ref": f"ref-{gid}", "verdicts": {k: {"verdict": "pass", "note": v} for k, v in vmap.items()}}, ensure_ascii=False))[0] == 0
+        assert _run_cli(dom, ws, ["gate", "--scope", scope, "--id", "G07", "--mode", "human-signoff", "--by", "User", "--note", "通过"])[0] == 0
+
+        # Create SPEC (prototype) with PG reverse-linked (also create PG2 referencing SPEC via upstream_ids to verify BUG-5 union)
+        rc_sp, cap_sp = _run_cli(dom, ws, ["put", "--scope", scope, "--actor", "PM1", "--type", "SPEC", "--set", "title=01-订单确认规格包", "--set", "owner_group=交易组", "--set", "delivery_mode=prototype", "--set", "delivery_reason=核验订单确认交互原型", "--set", f"theme_id={thm_id}", "--set", f"requirement_ids=[{req_id}]", "--set", f"member_ids=[{grp_id},{thm_id},{cmp_id},{pg_id},{dat_id}]", "--body", "# 订单确认规格包\n\n覆盖订单确认页与库存规则。\n"])
+        assert rc_sp == 0, cap_sp
+        spec_id = cap_sp["data"]["saved_ids"][0]
+        # SEC-3: SPEC framing -> approved blocked by FSM (E_ILLEGAL_TRANSITION)
+        assert _run_cli(dom, ws, ["put", "--scope", scope, "--actor", "PM1", "--id", spec_id, "--set", "status=approved"])[1].get("error_code") == "E_ILLEGAL_TRANSITION"
+
+        # BUG-5 + SEC-2 + BUG-9: proto_replay scaffold injects CSP, blocks outside --html, emits title="01-{spec_id} 交互原型"
+        p_scf = json.loads(subprocess.run([sys.executable, "-I", "-B", str(dom / "tools/proto_replay.py"), "scaffold", "--scope", scope, "--workbench", wb_id, "--spec", spec_id], capture_output=True, text=True, env=env_p, check=True).stdout)["data"]
+        assert "Content-Security-Policy" in (sc_dir / p_scf["html_file"]).read_text("utf-8")
+        p_pt_esc = subprocess.run([sys.executable, "-I", "-B", str(dom / "tools/proto_replay.py"), "check", "--scope", scope, "--workbench", wb_id, "--spec", spec_id, "--html", str(outside_p)], capture_output=True, text=True, env=env_p, check=False)
+        assert p_pt_esc.returncode == 2 and "E_BOUNDARY_ESCAPE" in p_pt_esc.stdout, p_pt_esc.stdout
+        p_chk = json.loads(subprocess.run([sys.executable, "-I", "-B", str(dom / "tools/proto_replay.py"), "check", "--scope", scope, "--workbench", wb_id, "--spec", spec_id], capture_output=True, text=True, env=env_p, check=True).stdout)["data"]
+        assert f'title="01-{spec_id} 交互原型"' in p_chk["next_put_command"], p_chk["next_put_command"]
+        pt_drafts = p_chk["draft_files"]
+        pt_id = _run_cli(dom, ws, ["put", "--scope", scope, "--actor", "PM1", "--type", "PT", "--set", f"title=01-{spec_id} 交互原型", "--set", "status=confirmed", "--set", f"upstream_ids=[{spec_id},{pg_id}]", "--attach", f"entry_html={pt_drafts['entry_html']}", "--attach", f"scenarios={pt_drafts['scenarios']}", "--body", "# 订单确认交互原型\n\n双视口复测通过。\n"])[1]["data"]["saved_ids"][0]
+        assert _run_cli(dom, ws, ["put", "--scope", scope, "--actor", "PM1", "--id", spec_id, "--set", f"member_ids=[{grp_id},{thm_id},{cmp_id},{pg_id},{dat_id},{pt_id}]"])[0] == 0
+
+        # BUG-1: Pass G12 review -> G13 review-pack --focused MUST inherit G12 passed members in carried_pass_ids!
+        _, rp12 = _run_cli(dom, ws, ["gate", "--scope", scope, "--id", "G12", "--package", spec_id, "--mode", "review-pack", "--focused"])
+        g12_notes = {spec_id: "订单确认规格包范围、主题与成员列表对齐", grp_id: "交易模块职责边界与上游场景一致", thm_id: "紧凑极简主题色值与字阶规范完整", cmp_id: "提交按钮栏跨页契约清晰无冲突", pg_id: "订单确认页唯一锚点与交互完整", dat_id: "库存扣减规则双套样例与反例完整", pt_id: "离线单文件交互原型含离线 CSP 且锚点对齐"}
+        rc_r12, cap_r12 = _run_cli(dom, ws, ["gate", "--scope", scope, "--id", "G12", "--package", spec_id, "--mode", "record-review", "--actor", "rev-g12", "--payload", "-"], stdin_data=json.dumps({"pack_digest": rp12["data"]["pack_digest"], "reviewer": "rev-g12", "reviewer_ref": "ref-g12", "verdicts": {cid: {"verdict": "pass", "note": g12_notes.get(cid, f"核验卡片 {cid} 规格内容完备无缺失")} for cid in rp12["data"]["uncarried_card_ids"]}}, ensure_ascii=False))
+        assert rc_r12 == 0, cap_r12
+        _, rp13 = _run_cli(dom, ws, ["gate", "--scope", scope, "--id", "G13", "--package", spec_id, "--mode", "review-pack", "--focused"])
+        carried_13 = set(rp13["data"]["carried_pass_ids"])
+        for mid in (grp_id, thm_id, cmp_id, pg_id, dat_id, pt_id):
+            assert mid in carried_13, f"BUG-1 regression: {mid} not carried from G12 to G13: {rp13['data']}"
+
+
 SCENARIOS: Dict[str, List[Tuple[str, Callable[[], None]]]] = {
     "space": [
         ("gateway_agent_identity_modes_and_concurrency", test_gateway_agent_identity_modes_and_concurrency),
@@ -18613,6 +18807,7 @@ SCENARIOS: Dict[str, List[Tuple[str, Callable[[], None]]]] = {
         ("opencode_workspace_session_isolation_sys_dafec545", test_opencode_workspace_session_isolation_sys_dafec545),
         ("forge_workshop_sec_p0_p1_sys_da862915", test_forge_workshop_sec_p0_p1_sys_da862915),
         ("research_and_packs_sec_p0_p1_sys_da29ac9d", test_research_and_packs_sec_p0_p1_sys_da29ac9d),
+        ("product_and_packs_sec_p0_p1_sys_dafe83ca", test_product_and_packs_sec_p0_p1_sys_dafe83ca),
     ],
     "smoke": [
         ("forge_v2_cartridge_firmware_and_ported_skills", test_forge_v2_cartridge_firmware_and_ported_skills),
@@ -18847,6 +19042,7 @@ SCENARIOS: Dict[str, List[Tuple[str, Callable[[], None]]]] = {
         ("opencode_workspace_session_isolation_sys_dafec545", test_opencode_workspace_session_isolation_sys_dafec545),
         ("forge_workshop_sec_p0_p1_sys_da862915", test_forge_workshop_sec_p0_p1_sys_da862915),
         ("research_and_packs_sec_p0_p1_sys_da29ac9d", test_research_and_packs_sec_p0_p1_sys_da29ac9d),
+        ("product_and_packs_sec_p0_p1_sys_dafe83ca", test_product_and_packs_sec_p0_p1_sys_dafe83ca),
     ],
 }
 
