@@ -5,13 +5,13 @@
     "kernel/cli.py": "6ab2552512062137",
     "kernel/codec.py": "4ecab17cacdda62d",
     "kernel/expr.py": "2fef1539f2e7cbf4",
-    "kernel/gates.py": "07d1621c47dec426",
+    "kernel/gates.py": "a087b0613b84e467",
     "kernel/graph.py": "2a6ef52d39582813",
     "kernel/schema.py": "7cedf468c5616d07",
-    "kernel/store.py": "303a270048455bde"
+    "kernel/store.py": "2d180911f8911af2"
   },
   "hash_bits": 64,
-  "injected_at": "2026-12-30T13:22:08Z",
+  "injected_at": "2027-01-01T23:14:18Z",
   "schema": "gewu.substrate-manifest/v2",
   "substrate_version": "3.0.0"
 }

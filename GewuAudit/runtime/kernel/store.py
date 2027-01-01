@@ -1087,13 +1087,17 @@ class IDStore:
                 roots.add(str(d).strip("/").split("/", 1)[0])
         return {r for r in roots if r}
 
+    @staticmethod
+    def _object_root_templates(sp: Mapping[str, Any]) -> List[str]:
+        raws = (sp.get("path_template"), sp.get("cold_path_template"), *(w.get("path_template") for k in ("when_path_templates", "when_cold_path_templates") for w in (sp.get(k) or ()) if isinstance(w, Mapping)))
+        return [ts for r in raws if (ts := re.sub(r"^(?:\./)+", "", str(r or "").strip()).strip("/")) and "/" not in ts and ts.endswith(".md")]
+
     def _is_allowed_root_entry(self, name: str, allowed: Set[str]) -> bool:
         if name in allowed: return True
         for zv in self.external_mount_zones.values():
             pg = str(zv.get("path_glob") or "").strip("/")
-            if pg and "/" not in pg and fnmatch.fnmatchcase(name, pg) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,79}", name):
-                return True
-        return False
+            if pg and "/" not in pg and fnmatch.fnmatchcase(name, pg) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,79}", name): return True
+        return any(re.fullmatch("^" + re.sub(r"\\\{[A-Za-z_][A-Za-z0-9_]*\\\}", r"[^/]+", re.escape(t)) + "$", name) for sp in self.objects.values() for t in self._object_root_templates(sp))
 
     def undeclared_root_entries(self) -> Tuple[List[str], List[str]]:
         if not self.strict_root_clean or not self.scope_root.is_dir(): return [], []
@@ -1237,27 +1241,30 @@ class IDStore:
         skip_zk = {"unmanaged", "staging", "output", "projection", "external_mount"}
         for ot, sp in self.objects.items():
             rdir = str(sp["dir"]).strip("/")
-            scan_dirs = list(dict.fromkeys([rdir, *(str(x).strip("/") for x in (sp.get("scan_dirs") or ()) if str(x).strip("/"))]))
+            scan_dirs = list(dict.fromkeys([rdir, *(str(x).strip("/") for x in (sp.get("scan_dirs") or ()) if str(x).strip("/")), *(("",) if self._object_root_templates(sp) else ())]))
             for sdir_rel in scan_dirs:
-                proot = self.scope_root / sdir_rel
+                is_root_scan = (sdir_rel == "")
+                proot = self.scope_root if is_root_scan else (self.scope_root / sdir_rel)
                 if not proot.is_dir(): continue
                 assert_within_fence(self.scope_root, proot)
-                is_uid = sp.get("addressing") == "uid_ordered"
-                s_ots = self.shared_dir_ots.get(sdir_rel)
+                is_uid, s_ots = (sp.get("addressing") == "uid_ordered"), self.shared_dir_ots.get(sdir_rel)
                 if sdir_rel not in dir_cache:
                     parsed_list: List[Tuple[Path, str, Dict[str, Any], str, str]] = []
                     cand_mps: List[Path] = []
-                    for cur_s, dnames, fnames in os.walk(proot, topdown=True, followlinks=False):
-                        cur_p, keep_d = Path(cur_s), []
-                        for d in sorted(dnames):
-                            if d.startswith(".") or d in self.scan_skip_dirs: continue
-                            dp = cur_p / d
-                            if self._match_zone(dp.relative_to(self.scope_root).as_posix(), skip_zk)[1] is not None: continue
-                            if is_link_or_junction(dp) and any(x.suffix == ".md" and not x.name.startswith(".") for x in dp.rglob("*")):
-                                assert_within_fence(proot, dp, allow_missing_leaf=False)
-                            keep_d.append(d)
-                        dnames[:] = keep_d
-                        cand_mps.extend(cur_p / fn for fn in fnames if fn.endswith(".md") and not fn.startswith("."))
+                    if is_root_scan:
+                        cand_mps = [p for p in sorted(proot.iterdir(), key=lambda x: x.name) if not p.name.startswith(".") and p.name not in self.allowed_root_files and not is_link_or_junction(p) and p.is_file() and p.suffix == ".md"]
+                    else:
+                        for cur_s, dnames, fnames in os.walk(proot, topdown=True, followlinks=False):
+                            cur_p, keep_d = Path(cur_s), []
+                            for d in sorted(dnames):
+                                if d.startswith(".") or d in self.scan_skip_dirs: continue
+                                dp = cur_p / d
+                                if self._match_zone(dp.relative_to(self.scope_root).as_posix(), skip_zk)[1] is not None: continue
+                                if is_link_or_junction(dp) and any(x.suffix == ".md" and not x.name.startswith(".") for x in dp.rglob("*")):
+                                    assert_within_fence(proot, dp, allow_missing_leaf=False)
+                                keep_d.append(d)
+                            dnames[:] = keep_d
+                            cand_mps.extend(cur_p / fn for fn in fnames if fn.endswith(".md") and not fn.startswith("."))
                     for mp in sorted(cand_mps):
                         rel_full = mp.relative_to(self.scope_root).as_posix()
                         if self._match_zone(rel_full, skip_zk)[1] is not None: continue
@@ -1269,7 +1276,9 @@ class IDStore:
                     dir_cache[sdir_rel] = parsed_list
                 for mp, rel_full, raw_meta, cb, ft in dir_cache[sdir_rel]:
                     stem = mp.stem
-                    if s_ots and not is_uid:
+                    if is_root_scan:
+                        if (str(raw_meta.get("object_type") or "").strip() or self.prefix_to_type.get(stem.split("-", 1)[0], "")) != ot: continue
+                    elif s_ots and not is_uid:
                         mot = str(raw_meta.get("object_type") or "").strip()
                         pot = self.prefix_to_type.get(stem.split("-", 1)[0], "")
                         if (mot if mot in s_ots else (pot if pot in s_ots else s_ots[0])) != ot: continue
@@ -2881,6 +2890,7 @@ class IDStore:
                                 raw_b = src_p.read_bytes()
                                 if len(raw_b) > cap_b:
                                     raise KernelError("E_SIDECAR_TOO_LARGE", f"伴生槽位 '{sname}' 文件超过上限（{len(raw_b)} > {cap_b} 字节）", blame_ids=[cid])
+                                if fext == ".svg" and san != "media": self._validate_asset_bytes(fext, raw_b, src_p.name, cid)
                                 if san == "media":
                                     if fext not in MEDIA_EXTS:
                                         raise KernelError("E_ASSET_FORBIDDEN_EXT", f"伴生槽位 '{sname}' 媒体扩展名 '{fext}' 非法", blame_ids=[cid], halt=True)
@@ -2929,6 +2939,7 @@ class IDStore:
                                     tot_b += len(fb)
                                     if tot_b > cap_tot:
                                         raise KernelError("E_SIDECAR_TOO_LARGE", f"伴生目录 '{sname}' 总大小超过上限（{tot_b} > {cap_tot} 字节）", blame_ids=[cid])
+                                    if fext == ".svg" and san != "media": self._validate_asset_bytes(fext, fb, sub_rel, cid)
                                     if san == "media":
                                         if fext not in MEDIA_EXTS:
                                             raise KernelError("E_ASSET_FORBIDDEN_EXT", f"伴生目录 '{sname}' 媒体扩展名 '{fext}' 非法：{sub_rel}", blame_ids=[cid], halt=True)

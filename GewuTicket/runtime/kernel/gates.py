@@ -409,6 +409,10 @@ class GateEngine:
     def _rkey(self, gid: str, pkg_id: Optional[str]) -> str:
         return f"{gid}::{pkg_id}" if pkg_id else gid
 
+    def _gate_rubric_shas(self, gspec: Dict[str, Any]) -> Set[str]:
+        rlist = [gspec.get("rubric"), *(cd.get("rubric") for cd in (gspec.get("conditional_checks") or []) if isinstance(cd, dict))]
+        return {s for r in rlist if str(r or "").strip() and (s := self._rubric_sha16(str(r).strip()))}
+
     def _eff_pfps(
         self, gspec: Dict[str, Any], gstate: Dict[str, Any], pkg_id: Optional[str], rec: Dict[str, Any], *, rubric_sha: str = ""
     ) -> Dict[str, str]:
@@ -419,11 +423,11 @@ class GateEngine:
             for ug in gspec.get("inherit_pass_from") or []:
                 ug_s = str(ug)
                 ugs = self.gates_by_id.get(ug_s) or {}
-                ursha = self._rubric_sha16(str(ugs.get("rubric") or ""))
+                urshas = self._gate_rubric_shas(ugs)
                 for r_k, urec in sorted(recs.items()):
                     if (r_k == ug_s or r_k.startswith(f"{ug_s}::")) and isinstance(urec, dict) and urec.get("review_status") == "PASS":
                         lr_u = str(urec.get("last_rubric_sha") or "")
-                        if not ursha or not lr_u or lr_u == ursha:
+                        if not urshas or not lr_u or lr_u in urshas:
                             out.update({str(k): str(v) for k, v in (urec.get("passed_card_fingerprints") or {}).items() if str(k) != (pkg_id or "")})
             if gid_s:
                 for r_k, srec in sorted(recs.items()):

@@ -18771,6 +18771,115 @@ def test_product_and_packs_sec_p0_p1_sys_dafe83ca() -> None:
             assert mid in carried_13, f"BUG-1 regression: {mid} not carried from G12 to G13: {rp13['data']}"
 
 
+def test_kernel_cond_rubric_root_manifest_svg_audit_sys_da3a0ecc() -> None:
+    """SYS-da3a0ecc: Verify 3 microkernel fixes (gates.py conditional rubric SHA set, store.py root path_template scan, store.py universal SVG audit)."""
+    def _inject_substrate_kernel(dom_dir: Path) -> None:
+        rt_k = dom_dir / "runtime/kernel"
+        if rt_k.exists():
+            shutil.rmtree(rt_k)
+        shutil.copytree(SUBSTRATE_DIR / "kernel", rt_k, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+        k_shas = {f"kernel/{p.name}": sha256_16(p.read_bytes()) for p in sorted(rt_k.glob("*.py"))}
+        (dom_dir / "runtime/substrate-manifest.json").write_text(
+            json.dumps({"schema": "gewu.substrate-manifest/v1", "substrate_version": (SUBSTRATE_DIR / "VERSION").read_text("utf-8").strip(), "files": k_shas}, ensure_ascii=False, indent=2) + "\n",
+            "utf-8",
+        )
+
+    with tempfile.TemporaryDirectory(prefix="gewu-kernel-da3a0ecc-") as td:
+        ws = Path(td).resolve()
+        _stage_mini_workspace(ws)
+
+        # 1) gates.py:_eff_pfps conditional rubric SHA set + tamper invalidation
+        kdom = ws / "GewuKCond"
+        (kdom / "schema").mkdir(parents=True)
+        (kdom / "rubrics").mkdir(parents=True)
+        (kdom / "skills/core").mkdir(parents=True)
+        _inject_substrate_kernel(kdom)
+        (kdom / "DOMAIN.md").write_text("---\nschema_version: gewu.kernel/v3\ndomain_id: GewuKCond\ncli_alias: kcond\ntitle: Kernel Conditional Rubric Test\nworkflow_topology: stage_gate\n---\n\n# GewuKCond\n", "utf-8")
+        (kdom / "AGENTS.md").write_text("# GewuKCond\n", "utf-8")
+        (kdom / "skills/core/SKILL.md").write_text("---\nname: core\ndescription: core\n---\n# core\n", "utf-8")
+        (kdom / "schema/layout.yaml").write_text("system_dir: S10-system\ncold_dir: _inactive\nscope_mode: scoped_instance\nstrict_root_clean: true\nroot_files: [INDEX.md]\npartitions:\n  item: G01-items\n  spec: G02-specs\n", "utf-8")
+        (kdom / "schema/meta.yaml").write_text(
+            "objects:\n"
+            "  item:\n    prefix: ITM\n    partition: item\n    statuses: [active, offline, retired]\n    required_fields: [title]\n"
+            "  spec:\n    prefix: SPC\n    role: package\n    partition: spec\n    statuses: [active, frozen, offline, retired]\n    package_policy:\n      member_fields: [member_ids]\n    required_fields: [title, mode, member_ids]\n    enums:\n      mode: [proto, direct]\n",
+            "utf-8",
+        )
+        (kdom / "schema/lifecycle.yaml").write_text("objects:\n  item:\n    statuses: [active, offline, retired]\n  spec:\n    statuses: [active, frozen, offline, retired]\n", "utf-8")
+        (kdom / "schema/gates.yaml").write_text(
+            "enable_carried_pass: true\nforbid_self_review: true\nrequire_verdict_note: true\nrequire_reviewer_ref: true\ngates:\n"
+            "  - id: G1\n    name: 条件盲审\n    gate_scope: package\n    required_objects: [spec]\n    target_types: [spec, item]\n    rubric: rubrics/fallback.md\n    conditional_checks:\n"
+            "      - when: 'pkg.mode == \"proto\"'\n        rubric: rubrics/proto.md\n"
+            "      - when: 'pkg.mode == \"direct\"'\n        rubric: rubrics/direct.md\n"
+            "  - id: G2\n    name: 终审\n    gate_scope: package\n    depends_on: [G1]\n    required_objects: [spec]\n    target_types: [spec, item]\n    inherit_pass_from: [G1]\n    rubric: rubrics/final.md\n",
+            "utf-8",
+        )
+        (kdom / "rubrics/fallback.md").write_text("# fallback\n", "utf-8")
+        (kdom / "rubrics/proto.md").write_text("# proto rubric v1\n", "utf-8")
+        (kdom / "rubrics/direct.md").write_text("# direct rubric v1\n", "utf-8")
+        (kdom / "rubrics/final.md").write_text("# final rubric v1\n", "utf-8")
+
+        sc_k = "default"
+        rc_itm, cap_itm = _run_cli(kdom, ws, ["put", "--scope", sc_k, "--actor", "AuthorA", "--type", "item", "--set", "title=条目一", "--body", "# 条目一\n\n业务内容。\n"])
+        assert rc_itm == 0, cap_itm
+        itm_id = cap_itm["data"]["saved_ids"][0]
+        rc_spc, cap_spc = _run_cli(kdom, ws, ["put", "--scope", sc_k, "--actor", "AuthorA", "--type", "spec", "--set", "title=原型包", "--set", "mode=proto", "--set", f"member_ids=[{itm_id}]", "--body", "# 原型包\n\n规格内容。\n"])
+        assert rc_spc == 0, cap_spc
+        spc_id = cap_spc["data"]["saved_ids"][0]
+        _, rp1 = _run_cli(kdom, ws, ["gate", "--scope", sc_k, "--id", "G1", "--package", spc_id, "--mode", "review-pack", "--focused"])
+        assert rp1["data"]["rubric_path"] == "rubrics/proto.md", rp1
+        assert _run_cli(kdom, ws, ["gate", "--scope", sc_k, "--id", "G1", "--package", spc_id, "--mode", "record-review", "--actor", "RevA", "--payload", "-"], stdin_data=json.dumps({"pack_digest": rp1["data"]["pack_digest"], "reviewer": "RevA", "reviewer_ref": "ref-1", "verdicts": {spc_id: {"verdict": "pass", "note": "原型包规格范围完整清晰"}, itm_id: {"verdict": "pass", "note": "条目一业务规则与原型对齐"}}}, ensure_ascii=False))[0] == 0
+        _, rp2 = _run_cli(kdom, ws, ["gate", "--scope", sc_k, "--id", "G2", "--package", spc_id, "--mode", "review-pack", "--focused"])
+        assert itm_id in rp2["data"]["carried_pass_ids"], f"G2 MUST inherit G1 conditional rubric pass even with fallback rubric: {rp2['data']}"
+        # Tamper conditional rubric proto.md -> G1 becomes unpassed AND GateEngine._eff_pfps invalidates G1 carry-over!
+        (kdom / "rubrics/proto.md").write_text("# proto rubric v2 (changed criteria)\n", "utf-8")
+        rc_rp2_after, rp2_after = _run_cli(kdom, ws, ["gate", "--scope", sc_k, "--id", "G2", "--package", spc_id, "--mode", "review-pack", "--focused"])
+        assert rc_rp2_after == 2 and rp2_after.get("error_code") == "E_PREDECESSOR_GATE_UNPASSED", rp2_after
+        from kernel.gates import GateEngine as _GE_K
+        rt_k = KernelRuntime(kdom, ws)
+        st_k = IDStore(rt_k.cfg, ws / "volumes/GewuKCond-data" / sc_k, sc_k, domain_root=kdom)
+        ge_k = _GE_K(kdom, st_k)
+        gs_k = json.loads((ws / "volumes/GewuKCond-data" / sc_k / "S10-system/state/gates.json").read_text("utf-8"))
+        eff_after = ge_k._eff_pfps(ge_k.gates_by_id["G2"], gs_k, spc_id, (gs_k.get("records") or {}).get(f"G2::{spc_id}") or {}, rubric_sha=ge_k._rubric_sha16("rubrics/final.md"))
+        assert itm_id not in eff_after, f"_eff_pfps MUST invalidate G1 carry-over after conditional rubric edit: {eff_after}"
+
+        # 2 & 3) store.py root-level path_template scan (MANIFEST-*.md) + universal SVG audit on sanitize: none slots
+        rdom = ws / "GewuResearch"
+        shutil.copytree(WORKSPACE_ROOT / "GewuResearch", rdom, symlinks=False)
+        _inject_substrate_kernel(rdom)
+        sc_r = "GewuResearch-2701-deadbeef"
+        sc_r_dir = ws / "volumes/GewuResearch-data" / sc_r
+        rc_prj, cap_prj = _run_cli(rdom, ws, ["put", "--scope", sc_r, "--actor", "ResearcherA", "--type", "project", "--set", "title=根目录清单测试", "--set", "project_id=2701-deadbeef", "--set", "research_mode=interactive_focus", "--body", "# 根目录清单测试\n\n验证根目录 MANIFEST 卡片可扫描且不触发伪删卡。\n"])
+        assert rc_prj == 0, cap_prj
+        prj_id = cap_prj["data"]["saved_ids"][0]
+        assert (sc_r_dir / "MANIFEST-2701-deadbeef.md").is_file()
+        # Unrelated root markdown must not be hijacked as a project card
+        (sc_r_dir / "scratch-note.md").write_text("---\ntitle: 随手笔记\n---\n# 随手笔记\n", "utf-8")
+        rc_q, cap_q = _run_cli(rdom, ws, ["query", "--scope", sc_r, "--id", prj_id])
+        assert rc_q == 0 and len(cap_q["data"]["items"]) == 1 and cap_q["data"]["items"][0]["id"] == prj_id, cap_q
+        _, st_r = _run_cli(rdom, ws, ["status", "--scope", sc_r])
+        assert not (st_r["data"].get("human_changes") or {}).get("human_deleted"), st_r["data"].get("human_changes")
+        rt_r = KernelRuntime(rdom, ws)
+        st_obj = IDStore(rt_r.cfg, sc_r_dir, sc_r, domain_root=rdom)
+        assert "MANIFEST-2701-deadbeef.md" not in st_obj.undeclared_root_dirs(), st_obj.undeclared_root_dirs()
+
+        # Universal SVG security audit on sanitize: none slots (source.assets_dir & source.origin_file)
+        wb_r = sc_r_dir / "S10-system/tmp/wb-svg-test"
+        bad_dir = wb_r / "bad_dir"
+        bad_dir.mkdir(parents=True, exist_ok=True)
+        (bad_dir / "evil.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"><rect width="10" height="10"/></svg>', "utf-8")
+        (wb_r / "evil_origin.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>', "utf-8")
+        good_dir = wb_r / "good_dir"
+        good_dir.mkdir(parents=True, exist_ok=True)
+        (good_dir / "clean.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10"/></svg>', "utf-8")
+
+        rc_s_bad1, cap_s_bad1 = _run_cli(rdom, ws, ["put", "--scope", sc_r, "--actor", "ResearcherA", "--type", "source", "--set", "title=恶意SVG目录", "--set", "source_kind=file", "--attach", "assets_dir=S10-system/tmp/wb-svg-test/bad_dir", "--body", "# 恶意SVG目录\n\n测试。\n"])
+        assert rc_s_bad1 == 2 and cap_s_bad1.get("error_code") == "E_INVALID_ASSET_CONTENT", cap_s_bad1
+        rc_s_bad2, cap_s_bad2 = _run_cli(rdom, ws, ["put", "--scope", sc_r, "--actor", "ResearcherA", "--type", "source", "--set", "title=恶意SVG原件", "--set", "source_kind=file", "--attach", "origin_file=S10-system/tmp/wb-svg-test/evil_origin.svg", "--body", "# 恶意SVG原件\n\n测试。\n"])
+        assert rc_s_bad2 == 2 and cap_s_bad2.get("error_code") == "E_INVALID_ASSET_CONTENT", cap_s_bad2
+        rc_s_ok, cap_s_ok = _run_cli(rdom, ws, ["put", "--scope", sc_r, "--actor", "ResearcherA", "--type", "source", "--set", "title=合法SVG目录", "--set", "source_kind=file", "--attach", "assets_dir=S10-system/tmp/wb-svg-test/good_dir", "--body", "# 合法SVG目录\n\n测试通过。\n"])
+        assert rc_s_ok == 0, cap_s_ok
+
+
 SCENARIOS: Dict[str, List[Tuple[str, Callable[[], None]]]] = {
     "space": [
         ("gateway_agent_identity_modes_and_concurrency", test_gateway_agent_identity_modes_and_concurrency),
@@ -18808,6 +18917,7 @@ SCENARIOS: Dict[str, List[Tuple[str, Callable[[], None]]]] = {
         ("forge_workshop_sec_p0_p1_sys_da862915", test_forge_workshop_sec_p0_p1_sys_da862915),
         ("research_and_packs_sec_p0_p1_sys_da29ac9d", test_research_and_packs_sec_p0_p1_sys_da29ac9d),
         ("product_and_packs_sec_p0_p1_sys_dafe83ca", test_product_and_packs_sec_p0_p1_sys_dafe83ca),
+        ("kernel_cond_rubric_root_manifest_svg_audit_sys_da3a0ecc", test_kernel_cond_rubric_root_manifest_svg_audit_sys_da3a0ecc),
     ],
     "smoke": [
         ("forge_v2_cartridge_firmware_and_ported_skills", test_forge_v2_cartridge_firmware_and_ported_skills),
@@ -19043,6 +19153,7 @@ SCENARIOS: Dict[str, List[Tuple[str, Callable[[], None]]]] = {
         ("forge_workshop_sec_p0_p1_sys_da862915", test_forge_workshop_sec_p0_p1_sys_da862915),
         ("research_and_packs_sec_p0_p1_sys_da29ac9d", test_research_and_packs_sec_p0_p1_sys_da29ac9d),
         ("product_and_packs_sec_p0_p1_sys_dafe83ca", test_product_and_packs_sec_p0_p1_sys_dafe83ca),
+        ("kernel_cond_rubric_root_manifest_svg_audit_sys_da3a0ecc", test_kernel_cond_rubric_root_manifest_svg_audit_sys_da3a0ecc),
     ],
 }
 
