@@ -33,22 +33,8 @@ def _scan_cards(sroot: Path, sdir: str, edir: str) -> Dict[str, Dict[str, Any]]:
         if not p.is_file() or p.is_symlink(): continue
         pts = p.relative_to(sroot).parts
         if not pts or pts[0] in skip_top or any(x.startswith(".") or x in SKIP_SEG for x in pts): continue
-        raw = p.read_text("utf-8-sig", errors="replace").replace("\r\n", "\n")
-        if not raw.startswith("---\n") or "\n---\n" not in raw[4:]: continue
-        ei, meta, ck = raw.find("\n---\n", 4), {}, ""
-        for ln in raw[4:ei].splitlines():
-            if not (st := ln.strip()) or st.startswith("#"): continue
-            if ck and ln.startswith("  - "):
-                meta.setdefault(ck, []).append(st[2:].strip().strip("\"'"))
-                continue
-            ck = ""
-            if ":" not in st: continue
-            k, v = (x.strip() for x in st.split(":", 1))
-            if not v: meta[k], ck = [], k
-            elif v.startswith("[") and v.endswith("]"): meta[k] = [x.strip().strip("\"'") for x in v[1:-1].split(",") if x.strip().strip("\"'")]
-            else: meta[k] = v.strip("\"'")
+        meta, body, _ = tool_sdk.parse_card_frontmatter(p.read_text("utf-8-sig", errors="replace"))
         if cid := str(meta.get("id") or "").strip():
-            body = raw[ei + 5 :].split("<!-- gewu:auto:start -->", 1)[0].strip()
             cards[cid] = {"id": cid, "type": str(meta.get("object_type") or ""), "status": str(meta.get("status") or "active"), "title": str(meta.get("title") or cid), "meta": meta, "body": body, "rel": p.relative_to(sroot).as_posix()}
     return cards
 
@@ -192,15 +178,25 @@ def cmd_report(sroot: Path, sdir: str, edir: str, ids_raw: str, topic: str, incl
     art_ids = [s.strip() for s in ids_raw.split(",") if s.strip()] or [c["id"] for c in cards.values() if c["type"] in ("artifact", "deliverable") and c["status"] not in COLD_STS and (not topic or topic in (str(c["meta"].get("topic") or ""), str(c["meta"].get("project_id") or "")))]
     if not art_ids: raise ValueError("未指定或未找到可导出的交付报告卡片")
     picked, secs = set(), []
+    def _meta_refs(c: Dict[str, Any], flds: tuple[str, ...]) -> List[str]:
+        out: List[str] = []
+        for fk in flds:
+            vals = c["meta"].get(fk) or []
+            for raw_v in (vals if isinstance(vals, list) else [vals]):
+                tok = re.sub(r"-(?:S\d{4,}|TOC)$", "", str(raw_v).split("#", 1)[0].strip())
+                if tok in cards: out.append(tok)
+        return out
     for rid in art_ids:
         if rid not in cards: raise ValueError(f"未找到交付物：{rid}")
         rc = cards[rid]
         secs.extend([f"# {rc['id']} · {rc['title']}", "", re.sub(r"^#\s+[^\n]+\n*", "", rc["body"]).strip(), ""])
-        q = [s for s in ([str(m).split("#", 1)[0].strip() for m in (rc["meta"].get("member_ids") or [])] + WIKILINK_ID_RE.findall(rc["body"])) if s in cards and s != rid]
+        q = [s for s in (_meta_refs(rc, ("member_ids", "upstream_ids", "source_citations")) + WIKILINK_ID_RE.findall(rc["body"])) if s in cards and s != rid]
         while q:
             if (cid := q.pop(0)) in picked: continue
             picked.add(cid)
-            if cards[cid]["type"] in ("moc", "atomic"): q.extend(nxt for nxt in WIKILINK_ID_RE.findall(cards[cid]["body"]) if nxt in cards and nxt not in picked and cards[nxt]["type"] in ("atomic", "source"))
+            if cards[cid]["type"] in ("moc", "atomic"):
+                nxt_all = _meta_refs(cards[cid], ("upstream_ids", "source_citations")) + WIKILINK_ID_RE.findall(cards[cid]["body"])
+                q.extend(nxt for nxt in nxt_all if nxt in cards and nxt not in picked and cards[nxt]["type"] in ("atomic", "source"))
     if include_app and picked:
         for hdr, ot in (("# 附录 A · 主题概念地图（MOC）", "moc"), ("# 附录 B · 原子命题（ATM）", "atomic"), ("# 附录 C · 来源文献清单（SRC）", "source")):
             if grp := [cards[i] for i in sorted(picked) if cards[i]["type"] == ot]:
@@ -235,12 +231,12 @@ def main(argv: Optional[List[str]] = None) -> int:
     a = ap.parse_args(argv)
     try:
         if a.cmd == "verify-backup":
-            arch = Path(a.archive).resolve()
+            arch, zb = Path(a.archive).resolve(), [0]
             with zipfile.ZipFile(arch, "r") as zf:
-                mf = json.loads(zf.read("BACKUP-MANIFEST.json").decode("utf-8"))
+                mf = json.loads(tool_sdk.safe_zip_read(zf, "BACKUP-MANIFEST.json", max_file_bytes=16 * 1024 * 1024, max_total_bytes=256 * 1024 * 1024, budget=zb).decode("utf-8"))
                 sc = str(mf["scope"])
                 for rel, exp in sorted((mf.get("files") or {}).items()):
-                    if _sha16(zf.read(f"{sc}/{rel}")) != exp: raise ValueError(f"备份文件哈希不一致：{rel}")
+                    if _sha16(tool_sdk.safe_zip_read(zf, f"{sc}/{rel}", max_file_bytes=64 * 1024 * 1024, max_total_bytes=256 * 1024 * 1024, budget=zb)) != exp: raise ValueError(f"备份文件哈希不一致：{rel}")
             data: Any = {"scope": sc, "verified_files": len(mf.get("files") or {}), "archive_sha16": _sha16(arch.read_bytes())}
         else:
             sroot, sc, _, sdir, edir = tool_sdk.resolve_scope_root(Path(a.domain_dir).resolve(), a.scope)

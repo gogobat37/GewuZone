@@ -9301,13 +9301,13 @@ def test_phase4_atlas_declarative_slimming_and_legacy_budget_retirement() -> Non
         assert rc_art == 0, cap_art
         art_id = cap_art["data"]["saved_ids"][0]
 
-        # Mode 1 (interactive_focus): INQ-01-需求理解 -> INQ-02-<话题> -> G04F -> G06-artifacts report directly
+        # Mode 1 (interactive_focus): INQ-<id>-R01-需求理解 -> INQ-<id>-R02-<话题> -> G04F -> G06-artifacts report directly
         rc_iq1, cap_iq1 = _run_cli(dom, ws, ["put", "--scope", scope, "--actor", "ResearcherA", "--type", "inquiry", "--set", "project_id=2612-互动快研", "--set", "round=01", "--set", "inquiry_stage=requirement_understanding", "--set", "status=confirmed", "--set", "title=需求理解", "--body", "## 需求理解与方向建议\n\n建议方向 A 与 B。\n"])
-        assert rc_iq1 == 0 and (sc_dir / "G02-source/INQ-01-需求理解.md").is_file(), cap_iq1
         iq1_id = cap_iq1["data"]["saved_ids"][0]
+        assert rc_iq1 == 0 and (sc_dir / f"G02-source/{iq1_id}-R01-需求理解.md").is_file(), cap_iq1
         rc_iq2, cap_iq2 = _run_cli(dom, ws, ["put", "--scope", scope, "--actor", "ResearcherA", "--type", "inquiry", "--set", "project_id=2612-互动快研", "--set", "round=02", "--set", "inquiry_stage=topic_focus", "--set", "status=awaiting_feedback", "--set", f'upstream_ids=["{iq1_id}"]', "--set", "title=状态机复制选型", "--body", "## 预设报告大纲\n\n围绕状态机复制时延对比产出研报。\n"])
-        assert rc_iq2 == 0 and (sc_dir / "G02-source/INQ-02-状态机复制选型.md").is_file(), cap_iq2
         iq2_id = cap_iq2["data"]["saved_ids"][0]
+        assert rc_iq2 == 0 and (sc_dir / f"G02-source/{iq2_id}-R02-状态机复制选型.md").is_file(), cap_iq2
         rc_art_if, cap_art_if = _run_cli(
             dom, ws,
             [
@@ -9520,16 +9520,16 @@ def test_phase4_atlas_declarative_slimming_and_legacy_budget_retirement() -> Non
             wsrc_id = cap_wsrc["data"]["saved_ids"][0]
             w_card_path = sc_dir / cap_wsrc["data"]["items"][0]["uri"].split(f"vol://GewuResearch/{scope}/", 1)[1]
             w_card_txt = w_card_path.read_text("utf-8")
-            assert f"S10-system/assets/{wsrc_id}-网页图片与附件测试/" in w_card_txt and "TinyTracker" not in w_card_txt and "/imgs/tiny.png" not in w_card_txt and "20-assets/" not in w_card_txt and "/imgs/arch.png" not in w_card_txt and ".pdf)" in w_card_txt and ".csv)" in w_card_txt, w_card_txt
-            w_ast_dir = sc_dir / f"S10-system/assets/{wsrc_id}-网页图片与附件测试"
+            assert f"S10-system/assets/{wsrc_id}/" in w_card_txt and "TinyTracker" not in w_card_txt and "/imgs/tiny.png" not in w_card_txt and "20-assets/" not in w_card_txt and "/imgs/arch.png" not in w_card_txt and ".pdf)" in w_card_txt and ".csv)" in w_card_txt, w_card_txt
+            w_ast_dir = sc_dir / f"S10-system/assets/{wsrc_id}"
             assert w_ast_dir.is_dir() and len(list(w_ast_dir.iterdir())) == 3, list(w_ast_dir.iterdir()) if w_ast_dir.is_dir() else "missing"
             p_wsl = subprocess.run([sys.executable, "-I", "-B", str(ws / "packs/source-slice/scripts/slice_build.py"), "build", "--domain-dir", str(dom), "--scope", scope, "--id", wsrc_id, "--workbench", wb_id, "--render-md"], capture_output=True, text=True, env=env_a, check=True)
             wsl_d = json.loads(p_wsl.stdout)["data"]
             assert _run_cli(dom, ws, ["put", "--scope", scope, "--actor", "ResearcherA", "--id", wsrc_id, "--set", "ingested=true", "--set", f"slice_count={wsl_d['slice_count']}", "--attach", f"slices_dir={wsl_d['slices_dir']}"])[0] == 0
             sl_md_p = sc_dir / f"G03-slices/{wsrc_id}/{wsrc_id}-S0001.md"
             sl_md_txt = sl_md_p.read_text("utf-8")
-            assert f"S10-system/assets/{wsrc_id}-网页图片与附件测试/" in sl_md_txt, sl_md_txt
-            # Verify G06-artifacts (FIG) stores companion images under S10-system/assets/{id}-{slug}/ and keeps G02..G06 binary-free!
+            assert f"S10-system/assets/{wsrc_id}/" in sl_md_txt, sl_md_txt
+            # Verify G06-artifacts (FIG) stores companion images under S10-system/assets/{id}/ and keeps G02..G06 binary-free!
             fig_ast_tmp = sc_dir / f"S10-system/tmp/{wb_id}/fig-assets"
             fig_ast_tmp.mkdir(parents=True, exist_ok=True)
             (fig_ast_tmp / "quorum-topo.png").write_bytes(png_bytes)
@@ -9538,9 +9538,9 @@ def test_phase4_atlas_declarative_slimming_and_legacy_budget_retirement() -> Non
             fig_id = cap_fig["data"]["saved_ids"][0]
             fig_md_p = sc_dir / cap_fig["data"]["items"][0]["uri"].split(f"vol://GewuResearch/{scope}/", 1)[1]
             assert fig_md_p.parent.name == "G06-artifacts", fig_md_p
-            assert (sc_dir / f"S10-system/assets/{fig_id}-多数派拓扑示意/quorum-topo.png").is_file()
-            assert (fig_md_p.parent / f"../S10-system/assets/{fig_id}-多数派拓扑示意/quorum-topo.png").resolve().is_file()
-            assert f"../S10-system/assets/{fig_id}-多数派拓扑示意/quorum-topo.png" in fig_md_p.read_text("utf-8")
+            assert (sc_dir / f"S10-system/assets/{fig_id}/quorum-topo.png").is_file()
+            assert (fig_md_p.parent / f"../S10-system/assets/{fig_id}/quorum-topo.png").resolve().is_file()
+            assert f"../S10-system/assets/{fig_id}/quorum-topo.png" in fig_md_p.read_text("utf-8")
             # Rogue binary file inside G02-source MUST be rejected by G02 check_card_style.py, and assets_tidy cleans all 3 scenarios!
             rogue_bin = sc_dir / "G02-source/rogue-orphan.png"
             rogue_bin.write_bytes(png_bytes)
@@ -9561,7 +9561,7 @@ def test_phase4_atlas_declarative_slimming_and_legacy_budget_retirement() -> Non
             p_td_app = subprocess.run([sys.executable, "-I", "-B", str(ws / "GewuSpace/tools/std-ops/assets_tidy.py"), "apply", "--domain-dir", str(dom), "--scope", scope, "--actor", "ResearcherA"], capture_output=True, text=True, env=env_a, check=True)
             td_app = json.loads(p_td_app.stdout)
             assert td_app["ok"] and src_id in td_app["updated_cards"] and not leg_dir.exists() and not rogue_bin.exists(), td_app
-            assert (sc_dir / f"S10-system/assets/{src_md_p.stem}/legacy-fig.png").is_file() and not (sc_dir / f"S10-system/assets/{src_md_p.stem}/tiny-badge.png").exists()
+            assert (sc_dir / f"S10-system/assets/{src_id}/legacy-fig.png").is_file() and not (sc_dir / f"S10-system/assets/{src_id}/tiny-badge.png").exists()
             assert "tiny-badge.png" not in src_md_p.read_text("utf-8") and "![小图标]" not in src_md_p.read_text("utf-8")
             assert (sc_dir / "S10-system/assets/free-draft/Pasted image 999.png").is_file() and not (sc_dir / "S10-system/assets/Pasted image 999.png").exists()
             assert not (sc_dir / "S10-system/assets/tiny-note-icon.png").exists() and "tiny-note-icon.png" not in (sc_dir / "M02-workbench/free-draft.md").read_text("utf-8")
@@ -18415,6 +18415,168 @@ def test_forge_workshop_sec_p0_p1_sys_da862915() -> None:
         assert not dec_pp_live["allow"] and dec_pp_live["block_code"] == "E_ADMIN_AUTH_REQUIRED", dec_pp_live
 
 
+def test_research_and_packs_sec_p0_p1_sys_da29ac9d() -> None:
+    """SYS-da29ac9d (MSG-da0e38fb zero-kernel batch): SEC-1..6 & BUG-3..9 across GewuResearch, tool_sdk, assets_tidy & shared packs."""
+    import importlib.util as _ilu
+    import zipfile as _zf
+
+    def _load_py(fp_m: Path, mname: str) -> Any:
+        sp_m = _ilu.spec_from_file_location(mname, str(fp_m))
+        assert sp_m and sp_m.loader
+        md_m = _ilu.module_from_spec(sp_m)
+        sp_m.loader.exec_module(md_m)
+        return md_m
+
+    sdk_mod = _load_py(WORKSPACE_ROOT / "GewuSpace/tools/std-ops/tool_sdk.py", "da29_sdk")
+    # 1) SEC-1: audit_svg_bytes blocks XSS/foreignObject/onload/javascript:/external href/DOCTYPE
+    good_svg = b"<svg xmlns='http://www.w3.org/2000/svg' width='400' height='200' viewBox='0 0 400 200'><g id='l1'><rect width='400' height='200'/></g><g id='l2'><text x='10' y='20'>ok</text></g></svg>"
+    assert sdk_mod.audit_svg_bytes(good_svg) is not None
+    for bad_svg in (
+        b"<svg xmlns='http://www.w3.org/2000/svg' onload='alert(1)'><rect/></svg>",
+        b"<svg xmlns='http://www.w3.org/2000/svg'><foreignObject><html><script>alert(1)</script></html></foreignObject></svg>",
+        b"<svg xmlns='http://www.w3.org/2000/svg'><a href='javascript:alert(1)'><rect/></a></svg>",
+        b"<svg xmlns='http://www.w3.org/2000/svg'><image href='https://evil.example/x.png'/></svg>",
+        b"<!DOCTYPE svg [<!ENTITY xxe SYSTEM 'file:///etc/passwd'>]><svg xmlns='http://www.w3.org/2000/svg'>&xxe;</svg>",
+    ):
+        try:
+            sdk_mod.audit_svg_bytes(bad_svg)
+            raise AssertionError(f"unsafe svg not blocked: {bad_svg!r}")
+        except ValueError:
+            pass
+
+    # 2) SEC-2: validate_public_url & safe_http_fetch_bytes block localhost/private IPs
+    for bad_u in ("http://127.0.0.1:8080/a", "http://169.254.169.254/latest/meta-data", "http://localhost/x", "file:///etc/passwd"):
+        try:
+            sdk_mod.validate_public_url(bad_u)
+            raise AssertionError(f"unsafe url not blocked: {bad_u}")
+        except ValueError:
+            pass
+
+    # 3) SEC-3: safe_zip_read bomb guard & safe_xml_fromstring XXE guard
+    with tempfile.TemporaryDirectory(prefix="gw-da29-") as td:
+        ws = Path(td).resolve()
+        bomb_zp = ws / "bomb.zip"
+        with _zf.ZipFile(bomb_zp, "w", compression=_zf.ZIP_DEFLATED) as zf:
+            zf.writestr("big.txt", b"A" * 4096)
+            zf.writestr("xxe.xml", b"<!DOCTYPE foo [<!ENTITY a '1'>]><root/>")
+        with _zf.ZipFile(bomb_zp, "r") as zf:
+            assert len(sdk_mod.safe_zip_read(zf, "big.txt", max_file_bytes=8192)) == 4096
+            try:
+                sdk_mod.safe_zip_read(zf, "big.txt", max_file_bytes=1024)
+                raise AssertionError("zip bomb single-file limit not enforced")
+            except ValueError as exc:
+                assert "E_ZIP_BOMB_REFUSED" in str(exc)
+            try:
+                sdk_mod.safe_zip_read(zf, "big.txt", max_file_bytes=8192, max_total_bytes=2048, budget=[0])
+                raise AssertionError("zip bomb cumulative limit not enforced")
+            except ValueError as exc:
+                assert "E_ZIP_BOMB_REFUSED" in str(exc)
+            try:
+                sdk_mod.safe_xml_fromstring(zf.read("xxe.xml"))
+                raise AssertionError("XXE DOCTYPE not rejected")
+            except ValueError as exc:
+                assert "E_XML_XXE_REFUSED" in str(exc)
+
+        # 4) BUG-7: parse_card_frontmatter handles 0-space YAML list items & quoted commas
+        fm_raw = '---\nid: ATM-0001\nstatus: active\nsource_citations:\n- SRC-0001#S10000\n- SRC-0002#S0001\ntags: ["alpha, beta", "gamma"]\n---\n# 正文\n'
+        pm, pbody, _ = sdk_mod.parse_card_frontmatter(fm_raw)
+        assert pm["source_citations"] == ["SRC-0001#S10000", "SRC-0002#S0001"], pm
+        assert pm["tags"] == ["alpha, beta", "gamma"], pm
+        assert "# 正文" in pbody
+
+        # 5) BUG-6: research-harvest SKILL.md uses G01-dropzone/ and zero --scope default
+        harv_md = (WORKSPACE_ROOT / "GewuResearch/skills/research-harvest/SKILL.md").read_text("utf-8")
+        assert "G01-dropzone/" in harv_md and "00-dropzone/" not in harv_md and "--scope default" not in harv_md
+
+        # 6) End-to-end GewuResearch + packs live sandbox verification (SEC-1/4/5/6 & BUG-3/4/5/7/8/9)
+        _stage_mini_workspace(ws)
+        _copytree_ro_fast(WORKSPACE_ROOT / "packs", ws / "packs")
+        stg = ws / "_stg_r/GewuResearch"
+        shutil.copytree(WORKSPACE_ROOT / "GewuResearch", stg, symlinks=False)
+        rc_on, cap_on = _run_pkg(ws, ["online", str(stg), "--dev-unsealed"])
+        assert rc_on == 0, cap_on
+        shutil.rmtree(ws / "_stg_r", ignore_errors=True)
+        dom, scope = ws / "GewuResearch", "GewuResearch-2701-da2901"
+        sc_dir = ws / "volumes/GewuResearch-data" / scope
+        env_a = _clean_env(ws, dom)
+        env_a["GEWU_ACTOR"] = "ResearcherD"
+        assert _run_cli(dom, ws, ["ops", "--scope", scope, "--mode", "init-scope"])[0] == 0
+
+        # Verify blueprint SEC-1/4/5 properties
+        rcfg, rrep = load_and_lint_domain(dom, require_full_cartridge=True)
+        assert rrep.ok, rrep.errors
+        assert rcfg["objects"]["figure"]["attachments"]["assets_dir"]["sanitize"] == "media"
+        assert rcfg["objects"]["artifact"]["attachments"]["assets_dir"]["sanitize"] == "media"
+        assert "freeze_rules" not in (rcfg["objects"]["artifact"].get("package_policy") or {})
+        g06_cfg = next(g for g in rcfg["gates"] if g["id"] == "G06")
+        assert g06_cfg.get("human_signoff_required") is False
+
+        # SEC-5: artifact cannot jump framing -> published; valid framing -> in_review -> approved -> published succeeds
+        rc_art, cap_art = _run_cli(dom, ws, ["put", "--scope", scope, "--actor", "ResearcherD", "--type", "artifact", "--set", "title=状态机约束测试报告", "--set", "report_framework=interactive_focus", "--set", "status=framing", "--body", "# 报告\n\n| 项 | 值 |\n| :--- | :--- |\n| a | 1 |\n"])
+        assert rc_art == 0, cap_art
+        art_id = cap_art["data"]["saved_ids"][0]
+        rc_jmp, cap_jmp = _run_cli(dom, ws, ["put", "--scope", scope, "--actor", "ResearcherD", "--id", art_id, "--set", "status=published"])
+        assert rc_jmp != 0, cap_jmp
+        for nxt_st in ("in_review", "approved", "published"):
+            rc_mv, cap_mv = _run_cli(dom, ws, ["put", "--scope", scope, "--actor", "ResearcherD", "--id", art_id, "--set", f"status={nxt_st}"])
+            assert rc_mv == 0, (nxt_st, cap_mv)
+
+        # SEC-1: figure sanitize=media rejects XSS SVG upload via put --attach assets_dir
+        wb_id = json.loads(subprocess.run([sys.executable, "-I", "-B", str(STD_OPS_DIR / "workbench.py"), "open", "--scope", scope, "--title", "sec-da29"], capture_output=True, text=True, env=env_a, check=True).stdout)["data"]["id"]
+        bad_svg_dir = sc_dir / f"S10-system/tmp/{wb_id}/bad-fig"
+        bad_svg_dir.mkdir(parents=True, exist_ok=True)
+        (bad_svg_dir / "xss.svg").write_bytes(b"<svg xmlns='http://www.w3.org/2000/svg' onload='alert(1)'><rect width='10' height='10'/></svg>")
+        rc_xss, cap_xss = _run_cli(dom, ws, ["put", "--scope", scope, "--actor", "ResearcherD", "--type", "figure", "--set", "title=XSS图", "--set", "figure_kind=svg_diagram", "--attach", f"assets_dir=S10-system/tmp/{wb_id}/bad-fig", "--body", "# XSS图\n"])
+        assert rc_xss != 0, cap_xss
+
+        # BUG-3: renaming source with assets_dir (S10-system/assets/{id}) does NOT trigger E_SIDECAR_TAMPERED!
+        src_ast_dir = sc_dir / f"S10-system/tmp/{wb_id}/src-ast"
+        src_ast_dir.mkdir(parents=True, exist_ok=True)
+        (src_ast_dir / "chart.svg").write_bytes(good_svg)
+        rc_s1, cap_s1 = _run_cli(dom, ws, ["put", "--scope", scope, "--actor", "ResearcherD", "--type", "source", "--set", "title=初始标题", "--set", "source_kind=interactive", "--set", "asset_count=1", "--attach", f"assets_dir=S10-system/tmp/{wb_id}/src-ast", "--body", "# 初始标题\n\n![图表](../S10-system/assets/{{id}}/chart.svg)\n\n正文内容用于切片与更名核验。\n"])
+        assert rc_s1 == 0, cap_s1
+        s1_id = cap_s1["data"]["saved_ids"][0]
+        assert (sc_dir / f"S10-system/assets/{s1_id}/chart.svg").is_file()
+        rc_s1_ren, cap_s1_ren = _run_cli(dom, ws, ["put", "--scope", scope, "--actor", "ResearcherD", "--id", s1_id, "--set", "title=修改后的新标题"])
+        assert rc_s1_ren == 0, cap_s1_ren
+        rc_st_ok, cap_st_ok = _run_cli(dom, ws, ["status", "--scope", scope])
+        assert rc_st_ok == 0 and cap_st_ok["ok"] is True, cap_st_ok
+
+        # BUG-4: slice_build WITHOUT --render-md auto-detects inline slices_dir, rewrites ![[S10-system/assets/...]] & emits --set ingested=true
+        p_slb = subprocess.run([sys.executable, "-I", "-B", str(ws / "packs/source-slice/scripts/slice_build.py"), "build", "--domain-dir", str(dom), "--scope", scope, "--id", s1_id, "--workbench", wb_id, "--min-chars", "50", "--target-chars", "120", "--max-chars", "300"], capture_output=True, text=True, env=env_a, check=True)
+        slb_d = json.loads(p_slb.stdout)["data"]
+        assert "slices_dir" in slb_d and "--set ingested=true" in slb_d["next_put_command"], slb_d
+        assert f"![[S10-system/assets/{s1_id}/chart.svg]]" in (sc_dir / f"{slb_d['slices_dir']}/{s1_id}-S0001.md").read_text("utf-8")
+        assert _run_cli(dom, ws, ["put", "--scope", scope, "--actor", "ResearcherD", "--id", s1_id, "--set", "ingested=true", "--set", f"slice_count={slb_d['slice_count']}", "--attach", f"slices_dir={slb_d['slices_dir']}"])[0] == 0
+
+        # BUG-5: two inquiry cards with same round=01 & title do NOT overwrite each other
+        rc_i1, cap_i1 = _run_cli(dom, ws, ["put", "--scope", scope, "--actor", "ResearcherD", "--type", "inquiry", "--set", "round=01", "--set", "inquiry_stage=requirement_understanding", "--set", "title=同轮同题问询", "--body", "## 第一份\n\n内容一。\n"])
+        rc_i2, cap_i2 = _run_cli(dom, ws, ["put", "--scope", scope, "--actor", "ResearcherD", "--type", "inquiry", "--set", "round=01", "--set", "inquiry_stage=requirement_understanding", "--set", "title=同轮同题问询", "--body", "## 第二份\n\n内容二。\n"])
+        assert rc_i1 == 0 and rc_i2 == 0 and cap_i1["data"]["saved_ids"][0] != cap_i2["data"]["saved_ids"][0]
+        assert cap_i1["data"]["items"][0]["uri"] != cap_i2["data"]["items"][0]["uri"]
+        assert (sc_dir / f"G02-source/{cap_i1['data']['saved_ids'][0]}-R01-同轮同题问询.md").is_file()
+        assert (sc_dir / f"G02-source/{cap_i2['data']['saved_ids'][0]}-R01-同轮同题问询.md").is_file()
+
+        # SEC-6: draft_pack lint & web_harvest localize block outside-scope arbitrary file reads
+        outside_f = ws / "outside-secret.md"
+        outside_f.write_text("SECRET_TOKEN_XYZ\n", "utf-8")
+        p_dp_esc = subprocess.run([sys.executable, "-I", "-B", str(ws / "packs/fmt-convert/scripts/draft_pack.py"), "lint", "--domain-dir", str(dom), "--scope", scope, "--file", str(outside_f)], capture_output=True, text=True, env=env_a, check=False)
+        assert p_dp_esc.returncode == 2 and "E_BOUNDARY_ESCAPE" in p_dp_esc.stdout, p_dp_esc.stdout
+        p_wh_esc = subprocess.run([sys.executable, "-I", "-B", str(ws / "packs/url-harvest/scripts/web_harvest.py"), "localize", "--domain-dir", str(dom), "--scope", scope, "--workbench", wb_id, "--file", str(outside_f), "--base-url", "https://example.org/a"], capture_output=True, text=True, env=env_a, check=False)
+        assert p_wh_esc.returncode == 2 and "E_BOUNDARY_ESCAPE" in p_wh_esc.stdout, p_wh_esc.stdout
+
+        # BUG-8 + BUG-9: draft_pack accepts S10000 & bundle_export report includes Appendix C from source_citations
+        dp_mod = _load_py(ws / "packs/fmt-convert/scripts/draft_pack.py", "da29_dp")
+        assert dp_mod.SLICE_HASH_RE.match(f"{s1_id}#S10000") and dp_mod.SLICE_STEM_RE.match(f"{s1_id}-S10000")
+        rc_art_c, cap_art_c = _run_cli(dom, ws, ["put", "--scope", scope, "--actor", "ResearcherD", "--type", "artifact", "--set", "title=附录C溯源核验报告", "--set", "report_framework=interactive_focus", "--set", f'source_citations=["{s1_id}#S0001"]', "--body", "# 附录C溯源核验报告\n\n仅通过 frontmatter source_citations 关联来源，正文不含裸 SRC 编号。\n\n| 项 | 值 |\n| :--- | :--- |\n| a | 1 |\n"])
+        assert rc_art_c == 0, cap_art_c
+        art_c_id = cap_art_c["data"]["saved_ids"][0]
+        p_rep = subprocess.run([sys.executable, "-I", "-B", str(ws / "packs/bundle-export/scripts/bundle_export.py"), "report", "--domain-dir", str(dom), "--scope", scope, "--ids", art_c_id], capture_output=True, text=True, env=env_a, check=True)
+        rep_d = json.loads(p_rep.stdout)["data"]
+        rep_md = (sc_dir / rep_d["export_dir"] / "artifact-export.md").read_text("utf-8")
+        assert "附录 C · 来源文献清单（SRC）" in rep_md and s1_id in rep_md, rep_md
+
+
 SCENARIOS: Dict[str, List[Tuple[str, Callable[[], None]]]] = {
     "space": [
         ("gateway_agent_identity_modes_and_concurrency", test_gateway_agent_identity_modes_and_concurrency),
@@ -18450,6 +18612,7 @@ SCENARIOS: Dict[str, List[Tuple[str, Callable[[], None]]]] = {
         ("forge_opt01_02_03_05_sys_d9d1ac10", test_forge_opt01_02_03_05_sys_d9d1ac10),
         ("opencode_workspace_session_isolation_sys_dafec545", test_opencode_workspace_session_isolation_sys_dafec545),
         ("forge_workshop_sec_p0_p1_sys_da862915", test_forge_workshop_sec_p0_p1_sys_da862915),
+        ("research_and_packs_sec_p0_p1_sys_da29ac9d", test_research_and_packs_sec_p0_p1_sys_da29ac9d),
     ],
     "smoke": [
         ("forge_v2_cartridge_firmware_and_ported_skills", test_forge_v2_cartridge_firmware_and_ported_skills),
@@ -18683,6 +18846,7 @@ SCENARIOS: Dict[str, List[Tuple[str, Callable[[], None]]]] = {
         ("forge_opt01_02_03_05_sys_d9d1ac10", test_forge_opt01_02_03_05_sys_d9d1ac10),
         ("opencode_workspace_session_isolation_sys_dafec545", test_opencode_workspace_session_isolation_sys_dafec545),
         ("forge_workshop_sec_p0_p1_sys_da862915", test_forge_workshop_sec_p0_p1_sys_da862915),
+        ("research_and_packs_sec_p0_p1_sys_da29ac9d", test_research_and_packs_sec_p0_p1_sys_da29ac9d),
     ],
 }
 

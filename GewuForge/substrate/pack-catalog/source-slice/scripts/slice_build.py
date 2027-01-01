@@ -249,7 +249,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         figs, tot_cl = linked_figures(res["slices"]), sum(int(s.get("clause_count") or 0) for s in res["slices"])
         idx_obj: Dict[str, Any] = {"schema": "gewu.source-slices/v2", "source_id": a.id, "edition_sha16": sha, "total_lines": tot_l, "covered_lines": cov_l, "total_chars": tot_c, "total_clauses": tot_cl, "truncated": False, "slice_budget": {"min_chars": a.min_chars, "target_chars": a.target_chars, "max_chars": a.max_chars, "split_level": a.split_level}, "slice_count": len(res["slices"]), "bundles": res["bundles"], "over_budget_count": sum(1 for s in res["slices"] if s["budget_exceeded"]), "figure_links": figs, **({"tombstones": pres["tombstones"], "id_preservation": {k: v for k, v in pres.items() if k != "tombstones"}} if pres else {}), "slices": res["slices"]}
         mtxt = (dom / "schema/meta.yaml").read_text("utf-8", errors="ignore") if (dom / "schema/meta.yaml").is_file() else ""
-        auto_dir, is_atlas_sl = bool(re.search(r"^\s+slices_dir:\s*$", mtxt, re.M) and not re.search(r"^\s+slices_index:\s*$", mtxt, re.M)), ("21-slices/" in mtxt or "G01-文献入库/slices/" in mtxt)
+        auto_dir = bool(re.search(r"^\s+slices_dir\s*:", mtxt, re.M) and not re.search(r"^\s+slices_index\s*:", mtxt, re.M))
+        is_atlas_sl = bool(re.search(r'\b"?ingested"?\b', mtxt)) or ("G03-slices/" in mtxt) or ("21-slices/" in mtxt) or ("G01-文献入库/slices/" in mtxt)
         base_d: Dict[str, Any] = {"source_id": a.id, "edition_sha16": sha, "total_lines": tot_l, "covered_lines": cov_l, "total_chars": tot_c, "total_clauses": tot_cl, "truncated": False, "slice_count": len(res["slices"]), "bundles": res["bundles"], "over_budget_count": idx_obj["over_budget_count"], "figure_links": figs, **({"id_preservation": pres} if pres else {})}
         if a.render_md or auto_dir:
             out_dir, ing_flag = wdir / f"{a.id}-slices", (" --set ingested=true" if is_atlas_sl else "")

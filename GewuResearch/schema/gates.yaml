@@ -1,4 +1,4 @@
-# gewu-compiled-from: blueprint.yaml | bp_sha16=fafc417fbe614259 | content_sha16=b85fb6b913de90f6
+# gewu-compiled-from: blueprint.yaml | bp_sha16=7ab4fe237180e3f4 | content_sha16=91c02f963976f85f
 enable_carried_pass: true
 max_rounds_before_escalate: 3
 forbid_self_review: false
@@ -13,20 +13,20 @@ gates:
     name: "源文档转义入库（G02-source 与 archives 归档）"
     depends_on: ["G01"]
     required_objects: ["source"]
-    status_in: {source: ["active", "frozen", "superseded", "offline", "retired"]}
+    status_in: {source: ["active", "frozen"]}
     question_policy: "D->G06"
     hooks: ["hooks/check_card_style.py"]
   - id: "G03"
     name: "语义切片与配图归档（G03-slices 行覆盖与 assets 挂载）"
     depends_on: ["G02"]
     required_objects: ["source"]
-    status_in: {source: ["active", "frozen", "superseded", "offline", "retired"]}
+    status_in: {source: ["active", "frozen"]}
     question_policy: "D->G06"
   - id: "G04"
     name: "认识论原子蒸馏（G04-atoms 四分法与切片溯源）"
     depends_on: ["G03"]
     target_types: ["atomic"]
-    status_in: {atomic: ["active", "frozen", "superseded", "offline", "retired"]}
+    status_in: {atomic: ["active", "frozen"]}
     enforce_upstream_freshness: true
     question_policy: "D->G06"
     hooks: ["hooks/check_card_style.py"]
@@ -42,7 +42,7 @@ gates:
     name: "问询聚焦快轨（INQ 议题收敛与切片直连预检）"
     depends_on: ["G03"]
     target_types: ["inquiry"]
-    status_in: {inquiry: ["confirmed", "completed", "superseded", "offline", "retired"]}
+    status_in: {inquiry: ["confirmed", "completed"]}
     enforce_upstream_freshness: true
     question_policy: "D->G06"
     hooks: ["hooks/check_card_style.py"]
@@ -53,7 +53,7 @@ gates:
     name: "概念地图织网（G05-moc 双链织网与闭环评估）"
     depends_on: ["G04"]
     target_types: ["moc"]
-    status_in: {moc: ["active", "frozen", "offline", "retired"]}
+    status_in: {moc: ["active", "frozen"]}
     enforce_upstream_freshness: true
     question_policy: "D->G06"
     hooks: ["hooks/check_card_style.py"]
@@ -69,7 +69,7 @@ gates:
     required_objects: ["artifact"]
     target_types: ["artifact", "inquiry", "moc", "atomic"]
     inherit_pass_from: ["G04", "G05"]
-    status_in: {artifact: ["in_review", "approved", "frozen", "published", "offline", "retired"]}
+    status_in: {artifact: ["in_review", "approved", "frozen", "published"]}
     enforce_upstream_freshness: true
     question_policy: "H"
     human_signoff_required: false

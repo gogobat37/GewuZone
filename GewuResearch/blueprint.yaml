@@ -35,7 +35,7 @@ objects:
     subitem_index: {slot: "slices_dir", index_file: "index.json", items_key: "slices", id_key: "id", sha_key: "sha16", text_key: "text", title_key: "chapter", search_zone: "slices", target_stem_template: "{card_id}-{sub_id}"}
     attachments:
       origin_file: {path: "S10-system/archives/{id}-{source_name}", kind: "file", format: "raw", sha_field: "source_sha256", path_field: "original_path", name_field: "source_name", set_fields: {source_kind: "file"}, consume_source: true, ingest_attach: true, verify_on_gate: false}
-      assets_dir: {path: "S10-system/assets/{id}-{slug}", kind: "dir", allowed_exts: [".png", ".jpg", ".jpeg", ".webp", ".svg", ".gif", ".bmp", ".pdf", ".docx", ".doc", ".pptx", ".ppt", ".xlsx", ".xls", ".csv", ".txt", ".md", ".rtf", ".json", ".xml", ".zip"], sanitize: "none", max_file_bytes: 52428800, max_bytes: 209715200}
+      assets_dir: {path: "S10-system/assets/{id}", kind: "dir", allowed_exts: [".png", ".jpg", ".jpeg", ".webp", ".svg", ".gif", ".bmp", ".pdf", ".docx", ".doc", ".pptx", ".ppt", ".xlsx", ".xls", ".csv", ".txt", ".md", ".rtf", ".json", ".xml", ".zip"], sanitize: "none", max_file_bytes: 52428800, max_bytes: 209715200}
       slices_dir: {path: "G03-slices/{id}", kind: "dir", allowed_exts: [".json", ".md"], sanitize: "utf8", json_index_file: "index.json"}
     required: ["title", "source_kind"]
     optional: ["topic", "project_id", "summary", "ingested", "authority_tier", "source_sha256", "source_url", "request_key", "index_candidate", "tags", "derived_from", "supersedes", "superseded_by", "source_name", "original_path", "asset_count", "slice_count", "crawl_depth", "prose_chars", "prior_active_status", "offline_note", "review_by", "reviewed_at"]
@@ -58,6 +58,7 @@ objects:
       - {expr: "not card.lens or card.lens in dicts.methodology.atomic_lenses", msg: "ATM 思维透镜 lens 须在 dicts.methodology.atomic_lenses 词表内"}
     lifecycle_protection: "offline_before_delete"
     statuses: ["pending", "active", "frozen", "contested", "superseded", "offline", "retired"]
+    transitions: {pending: ["active", "contested", "offline", "retired"], active: ["frozen", "contested", "superseded", "offline", "retired"], contested: ["active", "superseded", "offline", "retired"], frozen: ["active", "superseded", "offline", "retired"], superseded: ["active", "offline", "retired"], offline: ["pending", "active", "retired"]}
   moc:
     prefix: "MOC"
     partition: "moc"
@@ -71,6 +72,7 @@ objects:
     invariants: [{expr: "not matches(card.body, dicts.methodology.placeholder_regex)", msg: "MOC 主题地图正文禁止残留待补充或 TODO 占位符"}]
     lifecycle_protection: "offline_before_delete"
     statuses: ["draft", "active", "frozen", "revising", "offline", "retired"]
+    transitions: {draft: ["active", "revising", "offline", "retired"], active: ["frozen", "revising", "offline", "retired"], revising: ["active", "draft", "offline", "retired"], frozen: ["revising", "active", "offline", "retired"], offline: ["draft", "active", "retired"]}
   figure:
     prefix: "FIG"
     partition: "figure"
@@ -78,7 +80,7 @@ objects:
     cold_path_template: "G06-artifacts/_inactive/{id}-{slug}.md"
     types: {asset_count: "int"}
     attachments:
-      assets_dir: {path: "S10-system/assets/{id}-{slug}", kind: "dir", allowed_exts: [".png", ".jpg", ".jpeg", ".webp", ".svg", ".gif", ".bmp"], sanitize: "none", max_file_bytes: 15728640, max_bytes: 52428800}
+      assets_dir: {path: "S10-system/assets/{id}", kind: "dir", allowed_exts: [".png", ".jpg", ".jpeg", ".webp", ".svg", ".gif", ".bmp"], sanitize: "media", max_file_bytes: 15728640, max_bytes: 52428800}
     upstream_types: ["source", "atomic", "moc", "artifact"]
     citation_field: "source_citations"
     prefer_subitem_links: true
@@ -105,8 +107,8 @@ objects:
   inquiry:
     prefix: "INQ"
     partition: "inquiry"
-    path_template: "G02-source/INQ-{round}-{slug}.md"
-    cold_path_template: "G02-source/_inactive/INQ-{round}-{slug}.md"
+    path_template: "G02-source/{id}-R{round}-{slug}.md"
+    cold_path_template: "G02-source/_inactive/{id}-R{round}-{slug}.md"
     defaults: {round: "01", research_mode: "interactive_focus"}
     required: ["title", "round", "inquiry_stage"]
     optional: ["topic", "project_id", "research_mode", "research_directions", "selected_directions", "preset_report_outline", "user_feedback", "upstream_ids", "summary", "tags", "prior_active_status", "offline_note", "review_by", "reviewed_at"]
@@ -115,6 +117,7 @@ objects:
       research_mode: ["interactive_focus", "autonomous_deliberation"]
     invariants: [{expr: "not matches(card.body, dicts.methodology.placeholder_regex)", msg: "INQ 问询卡正文禁止残留待补充或 TODO 占位符"}]
     statuses: ["draft", "awaiting_feedback", "confirmed", "completed", "superseded", "offline", "retired"]
+    transitions: {draft: ["awaiting_feedback", "confirmed", "offline", "retired"], awaiting_feedback: ["confirmed", "draft", "superseded", "offline", "retired"], confirmed: ["completed", "awaiting_feedback", "superseded", "offline", "retired"], completed: ["superseded", "offline", "retired"], superseded: ["confirmed", "offline", "retired"], offline: ["draft", "awaiting_feedback", "confirmed", "retired"]}
   artifact:
     prefix: "ART"
     role: "package"
@@ -124,8 +127,8 @@ objects:
     defaults: {ingested: false}
     types: {asset_count: "int"}
     attachments:
-      assets_dir: {path: "S10-system/assets/{id}-{slug}", kind: "dir", allowed_exts: [".png", ".jpg", ".jpeg", ".webp", ".svg", ".gif", ".bmp"], sanitize: "none", max_file_bytes: 15728640, max_bytes: 52428800}
-    package_policy: {member_fields: ["member_ids"], freeze_rules: [{types: ["inquiry", "moc", "atomic"], lock: true}]}
+      assets_dir: {path: "S10-system/assets/{id}", kind: "dir", allowed_exts: [".png", ".jpg", ".jpeg", ".webp", ".svg", ".gif", ".bmp"], sanitize: "media", max_file_bytes: 15728640, max_bytes: 52428800}
+    package_policy: {member_fields: ["member_ids"]}
     upstream_types: ["inquiry", "moc", "atomic", "source", "figure"]
     citation_field: "source_citations"
     prefer_subitem_links: true
@@ -134,16 +137,17 @@ objects:
     enums: {report_framework: ["interactive_focus", "autonomous_deliberation", "general_research", "adopted_note"]}
     permanent_retirement: true
     statuses: ["framing", "drafting", "in_review", "revising", "approved", "frozen", "published", "offline", "retired"]
+    transitions: {framing: ["drafting", "in_review", "offline", "retired"], drafting: ["in_review", "framing", "offline", "retired"], in_review: ["approved", "revising", "offline", "retired"], revising: ["in_review", "drafting", "offline", "retired"], approved: ["published", "frozen", "revising", "offline", "retired"], frozen: ["published", "revising", "offline", "retired"], published: ["revising", "offline", "retired"], offline: ["drafting", "in_review", "approved", "published", "retired"]}
 review_policy: {enable_carried_pass: true, max_rounds_before_escalate: 3, forbid_self_review: false, allow_degraded_self_review: true, require_verdict_note: true, require_reviewer_ref: true}
 gates:
   - {id: "G01", name: "投递区清空（G01-dropzone 入库后清空）", question_policy: "D->G06"}
-  - {id: "G02", name: "源文档转义入库（G02-source 与 archives 归档）", depends_on: ["G01"], required_objects: ["source"], status_in: {source: ["active", "frozen", "superseded", "offline", "retired"]}, question_policy: "D->G06", hooks: ["hooks/check_card_style.py"]}
-  - {id: "G03", name: "语义切片与配图归档（G03-slices 行覆盖与 assets 挂载）", depends_on: ["G02"], required_objects: ["source"], status_in: {source: ["active", "frozen", "superseded", "offline", "retired"]}, question_policy: "D->G06"}
+  - {id: "G02", name: "源文档转义入库（G02-source 与 archives 归档）", depends_on: ["G01"], required_objects: ["source"], status_in: {source: ["active", "frozen"]}, question_policy: "D->G06", hooks: ["hooks/check_card_style.py"]}
+  - {id: "G03", name: "语义切片与配图归档（G03-slices 行覆盖与 assets 挂载）", depends_on: ["G02"], required_objects: ["source"], status_in: {source: ["active", "frozen"]}, question_policy: "D->G06"}
   - id: "G04"
     name: "认识论原子蒸馏（G04-atoms 四分法与切片溯源）"
     depends_on: ["G03"]
     target_types: ["atomic"]
-    status_in: {atomic: ["active", "frozen", "superseded", "offline", "retired"]}
+    status_in: {atomic: ["active", "frozen"]}
     enforce_upstream_freshness: true
     question_policy: "D->G06"
     hooks: ["hooks/check_card_style.py"]
@@ -155,7 +159,7 @@ gates:
     name: "问询聚焦快轨（INQ 议题收敛与切片直连预检）"
     depends_on: ["G03"]
     target_types: ["inquiry"]
-    status_in: {inquiry: ["confirmed", "completed", "superseded", "offline", "retired"]}
+    status_in: {inquiry: ["confirmed", "completed"]}
     enforce_upstream_freshness: true
     question_policy: "D->G06"
     hooks: ["hooks/check_card_style.py"]
@@ -166,7 +170,7 @@ gates:
     name: "概念地图织网（G05-moc 双链织网与闭环评估）"
     depends_on: ["G04"]
     target_types: ["moc"]
-    status_in: {moc: ["active", "frozen", "offline", "retired"]}
+    status_in: {moc: ["active", "frozen"]}
     enforce_upstream_freshness: true
     question_policy: "D->G06"
     hooks: ["hooks/check_card_style.py"]
@@ -182,7 +186,7 @@ gates:
     required_objects: ["artifact"]
     target_types: ["artifact", "inquiry", "moc", "atomic"]
     inherit_pass_from: ["G04", "G05"]
-    status_in: {artifact: ["in_review", "approved", "frozen", "published", "offline", "retired"]}
+    status_in: {artifact: ["in_review", "approved", "frozen", "published"]}
     enforce_upstream_freshness: true
     question_policy: "H"
     human_signoff_required: false
@@ -238,18 +242,16 @@ starlark: |-
       if (not matches(b, "S10-system/assets/")) and (not matches(b, "90-system/assets/")) and (not matches(b, "20-assets/")):
           return b
       up = base_up + ("../" if (card.status in COLD_TUP) else "")
-      doc_d = card.id + "-" + slugify(card.title)
+      doc_d = card.id
       cid_q = re_sub(r"([.^$*+?{}\[\]\\|()])", r"\\\1", card.id)
+      cid_pat = cid_q + r"(?:-[^/\s)\"']+)?"
+      cid_wpat = cid_q + r"(?:-[^/\]|#\n]+)?"
       if wiki_img:
-          cid_pat = (cid_q + r"(?:-[^/\s)\"']+)?") if op.is_new else cid_q
-          cid_wpat = (cid_q + r"(?:-[^/\]|#\n]+)?") if op.is_new else cid_q
           b = re_sub(r"`?!\[[^\]]*\]\(\s*(?:\./)?(?:\.\./)*(?:(?:S10|90)-system/assets/" + cid_pat + r"|20-assets/" + cid_q + r")/([^)\s\"']+\." + IMG_EXT + r")(?:\s+(?:\"[^\"]*\"|'[^']*'))?\s*\)`?", r"![[S10-system/assets/" + doc_d + r"/\1]]", b)
           b = re_sub(r"`?!\[[^\]]*\]\(\s*(?:\./)?(?:\.\./)*(?:S10|90)-system/assets/([^/\s)\"']+)/([^)\s\"']+\." + IMG_EXT + r")(?:\s+(?:\"[^\"]*\"|'[^']*'))?\s*\)`?", r"![[S10-system/assets/\1/\2]]", b)
           b = re_sub(r"!\[\[(?:\./)?(?:\.\./)*(?:(?:S10|90)-system/assets/" + cid_wpat + r"|20-assets/" + cid_q + r")/([^\]|#\n]+\." + IMG_EXT + r")(?:\|[^\]\n]*)?\]\]", r"![[S10-system/assets/" + doc_d + r"/\1]]", b)
           b = re_sub(r"!\[\[(?:\./)?(?:\.\./)*(?:S10|90)-system/assets/([^/\]|#\n]+)/([^\]|#\n]+\." + IMG_EXT + r")(?:\|[^\]\n]*)?\]\]", r"![[S10-system/assets/\1/\2]]", b)
-      if op.is_new:
-          return re_sub(r"(\]\(\s*)(?:\./)?(?:\.\./)*(?:(?:S10|90)-system/assets/" + cid_q + r"(?:-[^/\s)\"']+)?|20-assets/" + cid_q + r")/", r"\g<1>" + up + "S10-system/assets/" + doc_d + "/", b)
-      b = re_sub(r"(\]\(\s*)(?:\./)?(?:\.\./)*(?:(?:S10|90)-system/assets/" + cid_q + r"|20-assets/" + cid_q + r")/", r"\g<1>" + up + "S10-system/assets/" + doc_d + "/", b)
+      b = re_sub(r"(\]\(\s*)(?:\./)?(?:\.\./)*(?:(?:S10|90)-system/assets/" + cid_pat + r"|20-assets/" + cid_q + r")/", r"\g<1>" + up + "S10-system/assets/" + doc_d + "/", b)
       return re_sub(r"(\]\(\s*)(?:\.\./)*(?:S10|90)-system/assets/", r"\g<1>" + up + "S10-system/assets/", b)
 
   def clean_span(tok):
@@ -387,7 +389,7 @@ starlark: |-
       patch = {"body": nb} if nb != card.body else {}
       if ap and (not starts_with(ap, "S10-system/assets/")):
           fn = split(replace(ap, "\\", "/"), "/")[-1]
-          patch = merge(patch, {"set": {"asset_path": "S10-system/assets/" + card.id + "-" + slugify(card.title) + "/" + fn}})
+          patch = merge(patch, {"set": {"asset_path": "S10-system/assets/" + card.id + "/" + fn}})
       return patch
 
   def before_put_artifact(old, card, actor, op, dicts):
@@ -401,10 +403,10 @@ starlark: |-
       if matches(b, G1_BAD_RE) or (wiki_img and matches(b, MD_SRC_IMG_RE)):
           pr = b if len(b) > 2000000 else xform_src(b, True)
           check(not matches(pr, LEAK_LNK_RE), label + " 正文禁止未脱敏宿主机文件链接：" + card.id)
-          check(not matches(pr, LEG_AST_RE), label + " 禁止引用旧附件目录，请统一归档至 S10-system/assets/{id}-{slug}/：" + card.id)
+          check(not matches(pr, LEG_AST_RE), label + " 禁止引用旧附件目录，请统一归档至 S10-system/assets/{id}/：" + card.id)
           check(not matches(pr, RAW_IMG_RE), label + " 正文存在未归档至 S10-system/assets/ 的本地图片路径：" + card.id)
           if wiki_img:
-              check(not matches(pr, MD_SRC_IMG_RE), label + " 归档图片须使用 ![[S10-system/assets/{id}-{slug}/{file}]] 双链嵌入：" + card.id)
+              check(not matches(pr, MD_SRC_IMG_RE), label + " 归档图片须使用 ![[S10-system/assets/{id}/{file}]] 双链嵌入：" + card.id)
 
   def invariant_project(card, dicts):
       check(has_prj_dv(card.body), "PRJ 课题清单须包含基于 dataviewjs 的 G02-G06 / M01 / M02 按需文档索引：" + card.id)
@@ -415,7 +417,7 @@ starlark: |-
   def invariant_figure(card, dicts):
       chk_pure_assets(card, "FIG")
       ap = strip(str(card.asset_path or ""))
-      check((not ap) or starts_with(ap, "S10-system/assets/"), "FIG asset_path 须位于 S10-system/assets/{id}-{slug}/：" + card.id)
+      check((not ap) or starts_with(ap, "S10-system/assets/"), "FIG asset_path 须位于 S10-system/assets/{id}/：" + card.id)
 
   def invariant_artifact(card, dicts):
       check(not matches(card.body, dicts.methodology.placeholder_regex) and len(strip(card.body)) >= 20, "ART 交付物正文禁止空壳或待补充占位符")
@@ -459,9 +461,9 @@ starlark: |-
       if matches(b, G1_BAD_RE) or matches(b, MD_SRC_IMG_RE):
           pr = b if len(b) > 2000000 else xform_src(b, True)
           check(not matches(pr, LEAK_LNK_RE), "G02 来源正文禁止未脱敏宿主机链接：" + src.id, blame=[src.id])
-          check(not matches(pr, LEG_AST_RE), "G02 来源禁止引用旧附件目录，须归入 S10-system/assets/{id}-{slug}/：" + src.id, blame=[src.id])
+          check(not matches(pr, LEG_AST_RE), "G02 来源禁止引用旧附件目录，须归入 S10-system/assets/{id}/：" + src.id, blame=[src.id])
           check(not matches(pr, RAW_IMG_RE), "G02 来源正文存在未入库本地图片：" + src.id, blame=[src.id])
-          check(not matches(pr, MD_SRC_IMG_RE), "G02 来源归档图片须使用 ![[S10-system/assets/{id}-{slug}/{file}]] 双链嵌入：" + src.id, blame=[src.id])
+          check(not matches(pr, MD_SRC_IMG_RE), "G02 来源归档图片须使用 ![[S10-system/assets/{id}/{file}]] 双链嵌入：" + src.id, blame=[src.id])
 
   def chk_src_slices(src):
       if src.status in COLD_TUP:

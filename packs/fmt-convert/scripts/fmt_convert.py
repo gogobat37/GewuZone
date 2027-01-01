@@ -2,7 +2,7 @@
 # gewu-budget: heavy
 """Stateless multimodal converter (PDF/DOCX/PPTX/XLSX/CSV/HTML/RTF/diagrams), Markdown normalizer, window refiner & layered SVG validator."""
 from __future__ import annotations
-import argparse, csv, hashlib, html.parser, io, ipaddress, json, os, posixpath, re, socket, sys, urllib.parse, urllib.request, xml.etree.ElementTree as ET, zipfile
+import argparse, csv, hashlib, html.parser, io, json, os, posixpath, re, sys, urllib.parse, zipfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -37,9 +37,7 @@ def _guard_out_path(target: Path, scope_root: Optional[Path] = None, system_dir:
 
 
 def _validate_url(url: str) -> None:
-    p = urllib.parse.urlparse(url)
-    if p.scheme not in ("http", "https") or not p.hostname or p.username or p.password or p.hostname.lower() in ("localhost", "ip6-localhost") or p.hostname.lower().endswith(".local"): raise ValueError(f"仅允许无凭据非回环 http/https 链接：{url}")
-    if any(not ipaddress.ip_address(info[4][0]).is_global for info in socket.getaddrinfo(p.hostname, p.port or (443 if p.scheme == "https" else 80))): raise ValueError("SSRF 防护拦截非公网地址")
+    tool_sdk.validate_public_url(url)
 
 
 class _HTMLRich(html.parser.HTMLParser):
@@ -99,10 +97,10 @@ def _md_table(rows: List[List[str]]) -> str:
     return "" if not rows else "\n".join(["| " + " | ".join(rows[0] + [""] * ((w := max(len(r) for r in rows)) - len(rows[0]))) + " |", "| " + " | ".join([":---"] * w) + " |", *("| " + " | ".join(r + [""] * (w - len(r))) + " |" for r in rows[1:])])
 
 
-def _save_zip_entry(zf: zipfile.ZipFile, entry: str, wb_out: Path, assets: List[Dict[str, str]], seen: Dict[str, str]) -> str:
+def _save_zip_entry(zf: zipfile.ZipFile, entry: str, wb_out: Path, assets: List[Dict[str, str]], seen: Dict[str, str], zb: Optional[List[int]] = None) -> str:
     ext = Path(entry).suffix.lower()
     if entry not in zf.namelist() or ext not in IMG_EXTS: return ""
-    raw = zf.read(entry)
+    raw = tool_sdk.safe_zip_read(zf, entry, budget=zb)
     fn = seen.get(s := _sha16(raw)) or f"{s}{ext}"
     if s not in seen:
         _write_0644(wb_out / fn, raw)
@@ -111,15 +109,15 @@ def _save_zip_entry(zf: zipfile.ZipFile, entry: str, wb_out: Path, assets: List[
     return fn
 
 
-def _rels_map(zf: zipfile.ZipFile, rels_path: str, base_dir: str) -> Dict[str, str]:
-    return {} if rels_path not in zf.namelist() else {rel.attrib["Id"]: posixpath.normpath(posixpath.join(base_dir, rel.attrib["Target"].lstrip("/")) if not rel.attrib["Target"].startswith("/") else rel.attrib["Target"].lstrip("/")) for rel in ET.fromstring(zf.read(rels_path)) if rel.attrib.get("Id") and rel.attrib.get("Target") and not rel.attrib["Target"].startswith(("http://", "https://"))}
+def _rels_map(zf: zipfile.ZipFile, rels_path: str, base_dir: str, zb: Optional[List[int]] = None) -> Dict[str, str]:
+    return {} if rels_path not in zf.namelist() else {rel.attrib["Id"]: posixpath.normpath(posixpath.join(base_dir, rel.attrib["Target"].lstrip("/")) if not rel.attrib["Target"].startswith("/") else rel.attrib["Target"].lstrip("/")) for rel in tool_sdk.safe_xml_fromstring(tool_sdk.safe_zip_read(zf, rels_path, budget=zb)) if rel.attrib.get("Id") and rel.attrib.get("Target") and not rel.attrib["Target"].startswith(("http://", "https://"))}
 
 
 def _extract_docx(src: Path, wb_out: Path) -> Tuple[str, List[Dict[str, str]]]:
-    assets, seen, blocks, used = [], {}, [], set()
+    assets, seen, blocks, used, zb = [], {}, [], set(), [0]
     with zipfile.ZipFile(src) as zf:
-        rmap = _rels_map(zf, "word/_rels/document.xml.rels", "word")
-        body = next((el for el in ET.fromstring(zf.read("word/document.xml")) if el.tag.endswith("}body")), None) if "word/document.xml" in zf.namelist() else None
+        rmap = _rels_map(zf, "word/_rels/document.xml.rels", "word", zb)
+        body = next((el for el in tool_sdk.safe_xml_fromstring(tool_sdk.safe_zip_read(zf, "word/document.xml", budget=zb)) if el.tag.endswith("}body")), None) if "word/document.xml" in zf.namelist() else None
         for ch in (list(body) if body is not None else []):
             if ch.tag.endswith("}p"):
                 hlv, is_li, parts = 0, False, []
@@ -127,25 +125,25 @@ def _extract_docx(src: Path, wb_out: Path) -> Tuple[str, List[Dict[str, str]]]:
                     if el.tag.endswith("}pStyle") and (m := re.match(r"^(?:Heading|标题)\s*([1-6])$", el.attrib.get("{http://schemas.openxmlformats.org/wordprocessingml/2006/main}val", ""), re.I)): hlv = int(m.group(1))
                     elif el.tag.endswith("}numPr"): is_li = True
                     elif el.tag.endswith("}t") and el.text: parts.append(el.text)
-                    elif el.tag.endswith(("}blip", "}imagedata")) and (ent := rmap.get(next((v for k, v in el.attrib.items() if k.endswith(("}embed", "}id"))), ""), "")) and (fn := _save_zip_entry(zf, ent, wb_out, assets, seen)):
+                    elif el.tag.endswith(("}blip", "}imagedata")) and (ent := rmap.get(next((v for k, v in el.attrib.items() if k.endswith(("}embed", "}id"))), ""), "")) and (fn := _save_zip_entry(zf, ent, wb_out, assets, seen, zb)):
                         _ = (used.add(ent), parts.append(f"\n\n![image]({fn})\n\n"))
                 if txt := "".join(parts).strip(): blocks.append(f"{'#' * hlv} {txt}" if hlv else (f"- {txt}" if is_li and not txt.startswith("![") else txt))
             elif ch.tag.endswith("}tbl") and (tbl := _md_table([r for r in [[" ".join("".join(t.text or "" for t in tc.iter() if t.tag.endswith("}t")).split()).replace("|", "\\|") for tc in tr if tc.tag.endswith("}tc")] for tr in ch if tr.tag.endswith("}tr")] if any(r)])):
                 blocks.append(tbl)
-        blocks.extend(f"![media]({fn})" for n in sorted(zf.namelist()) if n.startswith("word/media/") and n not in used and (fn := _save_zip_entry(zf, n, wb_out, assets, seen)))
+        blocks.extend(f"![media]({fn})" for n in sorted(zf.namelist()) if n.startswith("word/media/") and n not in used and (fn := _save_zip_entry(zf, n, wb_out, assets, seen, zb)))
     return "\n\n".join(blocks), assets
 
 
 def _extract_pptx(src: Path, wb_out: Path) -> Tuple[str, List[Dict[str, str]]]:
-    assets, seen, slides, used = [], {}, [], set()
+    assets, seen, slides, used, zb = [], {}, [], set(), [0]
     with zipfile.ZipFile(src) as zf:
         for idx, sn in enumerate(sorted((n for n in zf.namelist() if re.fullmatch(r"ppt/slides/slide\d+\.xml", n)), key=lambda s: int(re.findall(r"\d+", s)[-1])), 1):
-            rmap, root = _rels_map(zf, f"ppt/slides/_rels/{Path(sn).name}.rels", "ppt/slides"), ET.fromstring(zf.read(sn))
+            rmap, root = _rels_map(zf, f"ppt/slides/_rels/{Path(sn).name}.rels", "ppt/slides", zb), tool_sdk.safe_xml_fromstring(tool_sdk.safe_zip_read(zf, sn, budget=zb))
             paras = [x for x in ("".join(t.text or "" for t in p.iter() if p.tag.endswith("}t")).strip() for p in root.iter() if p.tag.endswith("}p")) if x]
-            imgs = [f"![slide-{idx}]({fn})" for el in root.iter() if el.tag.endswith("}blip") and (ent := rmap.get(next((v for k, v in el.attrib.items() if k.endswith("}embed")), ""), "")) and (fn := _save_zip_entry(zf, ent, wb_out, assets, seen)) and (used.add(ent) or True)]
+            imgs = [f"![slide-{idx}]({fn})" for el in root.iter() if el.tag.endswith("}blip") and (ent := rmap.get(next((v for k, v in el.attrib.items() if k.endswith("}embed")), ""), "")) and (fn := _save_zip_entry(zf, ent, wb_out, assets, seen, zb)) and (used.add(ent) or True)]
             ttl, body = (paras[0][:60] if paras else f"Slide {idx}"), ("\n".join([*(f"- {p}" for p in paras[1:]), *imgs]) or (paras[0] if paras else ""))
             if ttl or body: slides.append(f"## Slide {idx} · {ttl}\n\n{body}".strip())
-        slides.extend(f"![ppt-media]({fn})" for n in sorted(zf.namelist()) if n.startswith("ppt/media/") and n not in used and (fn := _save_zip_entry(zf, n, wb_out, assets, seen)))
+        slides.extend(f"![ppt-media]({fn})" for n in sorted(zf.namelist()) if n.startswith("ppt/media/") and n not in used and (fn := _save_zip_entry(zf, n, wb_out, assets, seen, zb)))
     return "\n\n".join(slides), assets
 
 
@@ -171,13 +169,13 @@ def _extract_body(src: Path, wb_out: Path) -> Tuple[str, List[Dict[str, str]], s
     if ext in (".docx", ".pptx"): return (*(_extract_docx(src, wb_out) if ext == ".docx" else _extract_pptx(src, wb_out)), src.stem)
     if ext == ".csv": return (_md_table([[c.replace("|", "\\|").strip() for c in r] for r in csv.reader(io.StringIO(raw.decode("utf-8", "replace"))) if any(r)]), [], src.stem)
     if ext == ".xlsx":
-        assets, seen, out = [], {}, []
+        assets, seen, out, zb = [], {}, [], [0]
         with zipfile.ZipFile(src) as zf:
-            sh = ["".join(t.text or "" for t in si.iter() if t.tag.endswith("}t")) for si in ET.fromstring(zf.read("xl/sharedStrings.xml"))] if "xl/sharedStrings.xml" in zf.namelist() else []
+            sh = ["".join(t.text or "" for t in si.iter() if t.tag.endswith("}t")) for si in tool_sdk.safe_xml_fromstring(tool_sdk.safe_zip_read(zf, "xl/sharedStrings.xml", budget=zb))] if "xl/sharedStrings.xml" in zf.namelist() else []
             for sn in sorted(n for n in zf.namelist() if re.fullmatch(r"xl/worksheets/sheet\d+\.xml", n)):
-                if rows := [r for r in [[((sh[int(v)] if c.attrib.get("t") == "s" and v.isdigit() and int(v) < len(sh) else v).replace("|", "\\|").strip()) for c in r for v in [next((ch.text or "" for ch in c if ch.tag.endswith("}v")), "")]] for r in ET.fromstring(zf.read(sn)).iter() if r.tag.endswith("}row")] if any(r)]:
+                if rows := [r for r in [[((sh[int(v)] if c.attrib.get("t") == "s" and v.isdigit() and int(v) < len(sh) else v).replace("|", "\\|").strip()) for c in r for v in [next((ch.text or "" for ch in c if ch.tag.endswith("}v")), "")]] for r in tool_sdk.safe_xml_fromstring(tool_sdk.safe_zip_read(zf, sn, budget=zb)).iter() if r.tag.endswith("}row")] if any(r)]:
                     out.append(f"## {Path(sn).stem}\n\n" + _md_table(rows))
-            out.extend(f"![sheet-media]({fn})" for n in sorted(zf.namelist()) if n.startswith("xl/media/") and (fn := _save_zip_entry(zf, n, wb_out, assets, seen)))
+            out.extend(f"![sheet-media]({fn})" for n in sorted(zf.namelist()) if n.startswith("xl/media/") and (fn := _save_zip_entry(zf, n, wb_out, assets, seen, zb)))
         return "\n\n".join(out), assets, src.stem
     if ext in (".html", ".htm"):
         enc_m = re.search(rb'charset=["\']?([A-Za-z0-9._-]+)', raw[:4096], re.I)
@@ -201,8 +199,7 @@ def _extract_body(src: Path, wb_out: Path) -> Tuple[str, List[Dict[str, str]], s
 
 
 def validate_layered_svg(raw_bytes: bytes, w: int = 1440, h: int = 810, no_gradient: bool = True) -> List[str]:
-    root = ET.fromstring(raw_bytes.decode("utf-8-sig"))
-    if _ltag(root) != "svg": raise ValueError("SVG 根节点必须为 <svg>")
+    root = tool_sdk.audit_svg_bytes(raw_bytes)
     if [int(float(x)) for x in re.split(r"[\s,]+", (root.attrib.get("viewBox") or "").strip()) if x] != [0, 0, w, h]: raise ValueError(f"SVG viewBox 须为 '0 0 {w} {h}'")
     if len(layers := [str(el.attrib["id"]).strip() for el in root.iter() if _ltag(el) == "g" and str(el.attrib.get("id") or "").strip()]) < 2: raise ValueError("分层可编辑 SVG 至少须包含 2 个带语义 id 的 <g> 图层组")
     if not any(_ltag(el) == "text" and "".join(el.itertext()).strip() for el in root.iter()): raise ValueError("可编辑 SVG 须包含非空 <text> 节点")
@@ -262,8 +259,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             wb_out = tool_sdk.resolve_workbench_dir(sroot, a.workbench, sdir) if (a.workbench and sroot is not None) else _guard_out_path(raw_out, sroot, sdir, edir)
             wb_out.mkdir(parents=True, exist_ok=True)
             if src_url := (a.source if a.source.startswith(("http://", "https://")) else ""):
-                _validate_url(src_url)
-                (wb_out / "fetched.html").write_bytes(urllib.request.urlopen(src_url, timeout=15).read(2 * 1024 * 1024))
+                (wb_out / "fetched.html").write_bytes(tool_sdk.safe_http_fetch_bytes(src_url))
                 src = wb_out / "fetched.html"
             else: src = Path(a.source)
             dmeta, ws_r = (detect_domain_source_meta(dom_p) if (dom_p and a.scope and not a.no_dedup) else {}), (Path(os.environ.get("GEWU_WORKSPACE_ROOT") or dom_p.parent).resolve() if dom_p else None)

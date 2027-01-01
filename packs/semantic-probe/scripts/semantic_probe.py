@@ -16,7 +16,7 @@ import tool_sdk
 
 COLD_STS = {"superseded", "offline", "retired", "declined"}
 NORM_RE = re.compile(r"[\s\u3000`*_>#\-\[\]()（）【】「」『』“”\"'‘’、，。；：！？,.;:!?]+")
-SLICE_REF_RE = re.compile(r"\b([A-Z]{2,6}-[0-9a-fA-F]{4,12})#(S\d{4})\b|\[\[([A-Z]{2,6}-[0-9a-fA-F]{4,12})-(S\d{4})(?:[#|][^\]]*)?\]\]")
+SLICE_REF_RE = re.compile(r"\b([A-Z]{2,6}-[0-9a-fA-F]{4,12})#(S\d{4,})\b|\[\[([A-Z]{2,6}-[0-9a-fA-F]{4,12})-(S\d{4,})(?:[#|][^\]]*)?\]\]")
 
 
 def _norm(text: str) -> str:
@@ -61,31 +61,9 @@ def _load_all_slices(scope_root: Path, system_dir: str) -> Dict[str, str]:
 
 
 def _parse_card_fm(md_path: Path) -> Optional[Tuple[Dict[str, Any], str]]:
-    raw = md_path.read_text("utf-8", errors="replace").replace("\r\n", "\n")
-    if not raw.startswith("---\n") or "\n---\n" not in raw[4:]:
-        return None
-    end = raw.find("\n---\n", 4)
-    meta: Dict[str, Any] = {}
-    cur_k = ""
-    for ln in raw[4:end].splitlines():
-        st = ln.strip()
-        if not st or st.startswith("#"):
-            continue
-        if cur_k and ln.startswith("  - "):
-            meta.setdefault(cur_k, []).append(st[2:].strip().strip("\"'"))
-            continue
-        cur_k = ""
-        if ":" in st:
-            k, v = (x.strip() for x in st.split(":", 1))
-            if not v:
-                meta[k], cur_k = [], k
-            elif v.startswith("[") and v.endswith("]"):
-                meta[k] = [x.strip().strip("\"'") for x in v[1:-1].split(",") if x.strip().strip("\"'")]
-            else:
-                meta[k] = v.strip("\"'")
+    meta, body, _ = tool_sdk.parse_card_frontmatter(md_path.read_text("utf-8", errors="replace"))
     if not meta.get("id") or str(meta.get("status") or "") in COLD_STS:
         return None
-    body = raw[end + 5 :].split("<!-- gewu:auto:start -->", 1)[0]
     return meta, body
 
 

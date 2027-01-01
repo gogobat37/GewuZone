@@ -1,15 +1,46 @@
-# gewu-compiled-from: blueprint.yaml | bp_sha16=fafc417fbe614259 | content_sha16=c6dfe9b6bbcc40fe
+# gewu-compiled-from: blueprint.yaml | bp_sha16=7ab4fe237180e3f4 | content_sha16=736dc423aa5bed00
 objects:
   source: {allow_delete: false}
   atomic:
+    transitions:
+      pending: ["active", "contested", "offline", "retired"]
+      active: ["frozen", "contested", "superseded", "offline", "retired"]
+      contested: ["active", "superseded", "offline", "retired"]
+      frozen: ["active", "superseded", "offline", "retired"]
+      superseded: ["active", "offline", "retired"]
+      offline: ["pending", "active", "retired"]
     invariants:
       - {expr: "not matches(card.body, dicts.methodology.placeholder_regex)", msg: "ATM 原子卡正文禁止残留待补充或 TODO 占位符"}
       - {expr: "not card.lens or card.lens in dicts.methodology.atomic_lenses", msg: "ATM 思维透镜 lens 须在 dicts.methodology.atomic_lenses 词表内"}
     lifecycle_protection: "offline_before_delete"
   moc:
+    transitions:
+      draft: ["active", "revising", "offline", "retired"]
+      active: ["frozen", "revising", "offline", "retired"]
+      revising: ["active", "draft", "offline", "retired"]
+      frozen: ["revising", "active", "offline", "retired"]
+      offline: ["draft", "active", "retired"]
     invariants: [{expr: "not matches(card.body, dicts.methodology.placeholder_regex)", msg: "MOC 主题地图正文禁止残留待补充或 TODO 占位符"}]
     lifecycle_protection: "offline_before_delete"
   figure: {invariants: [{expr: "not matches(card.body, dicts.methodology.placeholder_regex)", msg: "FIG 图解卡正文禁止残留待补充或 TODO 占位符"}]}
   project: {invariants: [{expr: "not matches(card.body, dicts.methodology.placeholder_regex)", msg: "PRJ 课题清单正文禁止残留待补充或 TODO 占位符"}], allow_delete: false}
-  inquiry: {invariants: [{expr: "not matches(card.body, dicts.methodology.placeholder_regex)", msg: "INQ 问询卡正文禁止残留待补充或 TODO 占位符"}]}
-  artifact: {permanent_retirement: true}
+  inquiry:
+    transitions:
+      draft: ["awaiting_feedback", "confirmed", "offline", "retired"]
+      awaiting_feedback: ["confirmed", "draft", "superseded", "offline", "retired"]
+      confirmed: ["completed", "awaiting_feedback", "superseded", "offline", "retired"]
+      completed: ["superseded", "offline", "retired"]
+      superseded: ["confirmed", "offline", "retired"]
+      offline: ["draft", "awaiting_feedback", "confirmed", "retired"]
+    invariants: [{expr: "not matches(card.body, dicts.methodology.placeholder_regex)", msg: "INQ 问询卡正文禁止残留待补充或 TODO 占位符"}]
+  artifact:
+    transitions:
+      framing: ["drafting", "in_review", "offline", "retired"]
+      drafting: ["in_review", "framing", "offline", "retired"]
+      in_review: ["approved", "revising", "offline", "retired"]
+      revising: ["in_review", "drafting", "offline", "retired"]
+      approved: ["published", "frozen", "revising", "offline", "retired"]
+      frozen: ["published", "revising", "offline", "retired"]
+      published: ["revising", "offline", "retired"]
+      offline: ["drafting", "in_review", "approved", "published", "retired"]
+    permanent_retirement: true

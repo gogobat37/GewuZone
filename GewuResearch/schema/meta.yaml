@@ -1,4 +1,4 @@
-# gewu-compiled-from: blueprint.yaml | bp_sha16=fafc417fbe614259 | content_sha16=e3ba4f508dca643c
+# gewu-compiled-from: blueprint.yaml | bp_sha16=7ab4fe237180e3f4 | content_sha16=20292958fc1ef359
 strict_fields: true
 objects:
   source:
@@ -31,7 +31,7 @@ objects:
         ingest_attach: true
         verify_on_gate: false
       assets_dir:
-        path: "S10-system/assets/{id}-{slug}"
+        path: "S10-system/assets/{id}"
         kind: "dir"
         allowed_exts:
           - ".png"
@@ -148,10 +148,10 @@ objects:
     types: {asset_count: "int"}
     attachments:
       assets_dir:
-        path: "S10-system/assets/{id}-{slug}"
+        path: "S10-system/assets/{id}"
         kind: "dir"
         allowed_exts: [".png", ".jpg", ".jpeg", ".webp", ".svg", ".gif", ".bmp"]
-        sanitize: "none"
+        sanitize: "media"
         max_file_bytes: 15728640
         max_bytes: 52428800
     upstream_types: ["source", "atomic", "moc", "artifact"]
@@ -224,8 +224,8 @@ objects:
   inquiry:
     prefix: "INQ"
     partition: "inquiry"
-    path_template: "G02-source/INQ-{round}-{slug}.md"
-    cold_path_template: "G02-source/_inactive/INQ-{round}-{slug}.md"
+    path_template: "G02-source/{id}-R{round}-{slug}.md"
+    cold_path_template: "G02-source/_inactive/{id}-R{round}-{slug}.md"
     defaults: {round: "01", research_mode: "interactive_focus"}
     required: ["title", "round", "inquiry_stage"]
     optional:
@@ -255,13 +255,13 @@ objects:
     types: {asset_count: "int"}
     attachments:
       assets_dir:
-        path: "S10-system/assets/{id}-{slug}"
+        path: "S10-system/assets/{id}"
         kind: "dir"
         allowed_exts: [".png", ".jpg", ".jpeg", ".webp", ".svg", ".gif", ".bmp"]
-        sanitize: "none"
+        sanitize: "media"
         max_file_bytes: 15728640
         max_bytes: 52428800
-    package_policy: {member_fields: ["member_ids"], freeze_rules: [{types: ["inquiry", "moc", "atomic"], lock: true}]}
+    package_policy: {member_fields: ["member_ids"]}
     upstream_types: ["inquiry", "moc", "atomic", "source", "figure"]
     citation_field: "source_citations"
     prefer_subitem_links: true

@@ -21,8 +21,8 @@ HOST_PATH_RE = re.compile(r"(?<![A-Za-z0-9_.-])/(?:Users|home|root|private|var/f
 SPILL_MARKER_RE = re.compile(r"\[\.\.\.\s*(?:已自动溢写|已按总输出预算溢写|正文已自动溢写|rubric\s*其余)[^\n\]]*(?:_spills/|分段读取)[^\n\]]*\.\.\.\]")
 WIKILINK_RE, TABLE_SEP_RE = re.compile(r"(!?)\[\[([^\]\n]+)\]\]"), re.compile(r"(?m)^\s*\|(?:\s*:?-{3,}:?\s*\|)+\s*$")
 CARD_ID_PFX_RE, RAW_ID_ONLY_RE = re.compile(r"^((?:PRJ|INQ|SRC|ATM|MOC|FIG|SLP|ART)-(?:[0-9]{4,}|[0-9a-f]{6,12}))\b"), re.compile(r"^(?:PRJ|INQ|SRC|ATM|MOC|FIG|SLP|ART)-(?:[0-9]{4,}|[0-9a-f]{6,12})(?:[#-][A-Za-z0-9_:-]+)?$")
-SLICE_STEM_RE, SLICE_HASH_RE = re.compile(r"^(SRC-(?:[0-9]{4,}|[0-9a-f]{6,12}))-(S\d{4})$"), re.compile(r"^(SRC-(?:[0-9]{4,}|[0-9a-f]{6,12}))(?:-[^#]+)?#(S\d{4})(?::L\d+(?:-L?\d+)?)?$")
-PROSE_SLICE_RE = re.compile(r"\b(SRC-(?:[0-9]{4,}|[0-9a-f]{6,12}))(?:#|-)(S\d{4})\b")
+SLICE_STEM_RE, SLICE_HASH_RE = re.compile(r"^(SRC-(?:[0-9]{4,}|[0-9a-f]{6,12}))-(S\d{4,})$"), re.compile(r"^(SRC-(?:[0-9]{4,}|[0-9a-f]{6,12}))(?:-[^#]+)?#(S\d{4,})(?::L\d+(?:-L?\d+)?)?$")
+PROSE_SLICE_RE = re.compile(r"\b(SRC-(?:[0-9]{4,}|[0-9a-f]{6,12}))(?:#|-)(S\d{4,})\b")
 
 
 def _collect_live_slices(sroot: Path) -> Set[str]:
@@ -104,7 +104,7 @@ def lint_draft(text: str, *, otype: str, fw: str, cites: List[str], slice_keys: 
             for wm in (m for m in WIKILINK_RE.finditer(scrub) if m.group(1) != "!"):
                 tgt, sep, al = wm.group(2).replace("\\|", "|").partition("|")
                 tok, _, frag = tgt.strip().partition("#")
-                is_sl = bool(re.search(r"-(?:S\d{4}|TOC)$", tok) or re.match(r"^(?:S\d{4}|TOC)\b", frag))
+                is_sl = bool(re.search(r"-(?:S\d{4,}|TOC)$", tok) or re.match(r"^(?:S\d{4,}|TOC)\b", frag))
                 if otype in ("atomic", "moc", "artifact") and fw != "adopted_note" and tok.startswith("SRC-") and not is_sl: errs.append(f"L{idx}: 禁止直接双链原文 SRC 卡 {wm.group(0)}，请改引切片")
                 if otype in ("moc", "artifact") and fw != "adopted_note" and not in_ref and (CARD_ID_PFX_RE.match(tok) or tok.startswith("FIG-")) and (not sep or not al.strip() or RAW_ID_ONLY_RE.match(al.strip()) or al.strip().startswith("FIG-")): errs.append(f"L{idx}: 双链须带自然语义别名 [[目标|自然短语]]：{wm.group(0)}")
                 if slice_keys and (sk := f"{m_sh.group(1)}#{m_sh.group(2)}" if (m_sh := SLICE_HASH_RE.match(tgt.strip())) else (f"{m_st.group(1)}#{m_st.group(2)}" if (m_st := SLICE_STEM_RE.match(tok)) else "")):
@@ -141,7 +141,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             fp = tool_sdk.atomic_write_sandbox(sroot, dst, body_out, system_dir=sdir, exports_dir=edir, allow_workbench=bool(proj_wb))
             data: Any = {"file": fp.relative_to(sroot).as_posix(), "chars": len(body_out), "sha16": tool_sdk.sha16_bytes(fp.read_bytes()), **({"lint": {k: v for k, v in lint_rep.items() if k != "text"}} if lint_rep is not None else {})}
         elif a.cmd == "lint":
-            fp = Path(a.file) if Path(a.file).is_absolute() else (sroot / a.file.lstrip("/"))
+            fp = tool_sdk.within_fence(sroot, Path(a.file) if Path(a.file).is_absolute() else (sroot / a.file.lstrip("/")))
             rep = lint_draft(fp.read_text("utf-8"), otype=a.object_type, fw=a.report_framework, cites=[x.strip() for x in a.citations.split(",") if x.strip()], slice_keys=_collect_live_slices(sroot), fix=bool(a.fix), mode=a.mode)
             if a.fix and rep["fixed_lines"] > 0:
                 try: tool_sdk.atomic_write_sandbox(sroot, fp, rep["text"], system_dir=sdir, exports_dir=edir, allow_workbench=(a.mode == "workbench"))
@@ -149,7 +149,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             data = {k: v for k, v in rep.items() if k != "text"}
         else:
             wdir = tool_sdk.resolve_workbench_dir(sroot, a.workbench, sdir)
-            raw_sp = sys.stdin.read() if a.spec == "-" else ((Path(a.spec) if Path(a.spec).is_absolute() else (sroot / a.spec.lstrip("/"))).read_text("utf-8"))
+            raw_sp = sys.stdin.read() if a.spec == "-" else tool_sdk.within_fence(sroot, Path(a.spec) if Path(a.spec).is_absolute() else (sroot / a.spec.lstrip("/"))).read_text("utf-8")
             parsed_sp = json.loads(raw_sp)
             items = [parsed_sp] if isinstance(parsed_sp, dict) else list(parsed_sp)
             ops = [{**{k: v for k, v in it.items() if k != "body_file"}, **({"body": tool_sdk.within_fence(sroot / sdir / "tmp", Path(bf) if Path(bf).is_absolute() else (sroot / bf.lstrip("/"))).read_text("utf-8")} if (bf := str(it.get("body_file") or "").strip()) else {})} for it in items]

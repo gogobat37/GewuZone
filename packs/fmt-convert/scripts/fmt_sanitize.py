@@ -12,7 +12,7 @@ _STATE_EDGE_RE = re.compile(r"^(\[\*\]|[A-Za-z0-9_-]+)\s*-->\s*(\[\*\]|[A-Za-z0-
 _STATE_DECL_RE = re.compile(r'^state\s+(?:"[^"]+"\s+as\s+)?([A-Za-z0-9_-]+)\b')
 _FLOW_EDGE_RE = re.compile(r"\s*(?:-->|-\.->|==>|---|~~~|--\s+[^-]+\s+-->|-\.\s+[^.]+\s+\.->)\s*")
 _NODE_ID_RE = re.compile(r"^([A-Za-z0-9_-]+)")
-RAW_LOCAL_IMG_RE = re.compile(r"(?<!`)!\[[^\]]*\]\(\s*(?!https?://|data:|(?:\.\./)*90-system/assets/|(?:\./)?20-assets/)[^)\s`]+\.(?:png|jpe?g|webp|svg|gif|bmp)\b[^)`]*\)", re.I)
+RAW_LOCAL_IMG_RE = re.compile(r"(?<!`)!\[[^\]]*\]\(\s*(?!https?://|data:|(?:\.\./)*(?:S10|90)-system/assets/|(?:\./)?20-assets/)[^)\s`]+\.(?:png|jpe?g|webp|svg|gif|bmp)\b[^)`]*\)", re.I)
 HOST_LINK_RE = re.compile(r"(?<!`)(?:!\[|(?<!!)\[)[^\]]*\]\(\s*<?(?:file://)?(?:/(?:Users|Volumes|private/var/folders|home|root)/[^\s)\"'>`]+|[A-Za-z]:[\\/][^\s)\"'>`]+)>?\s*\)")
 RFC1918_URL_RE = re.compile(r"https?://(?:10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})(?::\d+)?(?:/[^\s\"'<>)\]`]*)?", re.I)
 
@@ -81,7 +81,7 @@ def _sanitize_prose_line(line: str, is_html: bool, kept_fns: Sequence[str]) -> s
     ep = (lambda s: re.sub(r"(?<!\\)\|", r"\\|", s)) if line.lstrip().startswith("|") else (lambda s: s)
     def _clean(seg: str) -> str:
         seg = re.sub(r"<!--\s*gewu:auto:(?:start|end)\s*-->", lambda m: f"`{m.group(0)}`", seg)
-        seg = re.sub(r"!\[\[(?!90-system/assets/[^\]\n]+\.(?:png|jpe?g|webp|svg|gif|bmp|avif)(?:\|[^\]\n]*)?\]\])([^\[\]\n]+)\]\]", lambda m: f"`![[{ep(m.group(1))}]]`", seg, flags=re.I)
+        seg = re.sub(r"!\[\[(?!(?:S10|90)-system/assets/[^\]\n]+\.(?:png|jpe?g|webp|svg|gif|bmp|avif)(?:\|[^\]\n]*)?\]\])([^\[\]\n]+)\]\]", lambda m: f"`![[{ep(m.group(1))}]]`", seg, flags=re.I)
         seg = re.sub(r"(?<!!)\[\[([^\[\]\n]+)\]\]", lambda m: f"`` [[{ep(m.group(1))}]] ``", seg)
         seg = re.sub(r"\{\{(?!id\}\}|title\}\})([^{}\n]+)\}\}", r"`{{\1}}`", seg)
         return HOST_LINK_RE.sub(lambda m: f"`{m.group(0)}`", RAW_LOCAL_IMG_RE.sub(lambda m: m.group(0) if any(f"({fn})" in m.group(0) for fn in kept_fns) else f"`{m.group(0)}`", seg)) if not is_html else seg

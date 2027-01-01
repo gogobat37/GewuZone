@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """G06 read-only gate probe: verify G06-artifacts ART- slice citations, wikilink integrity, tables & --draft-file precheck."""
 from __future__ import annotations
-import argparse, json, os, re, sys
+import argparse, csv, json, os, re, sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
@@ -33,12 +33,12 @@ def _parse_card(fp: Path, *, allow_headless: bool = False, dflt_fw: str = "gener
         st = ln.strip()
         if not st or st.startswith("#"):
             continue
-        if ck and ln.startswith("  - "):
+        if ck and re.match(r"^\s*-\s+", ln):
             meta.setdefault(ck, []).append(st[2:].strip().strip("\"'"))
         elif ":" in st:
             k, v = (x.strip() for x in st.split(":", 1))
             ck = k if not v else ""
-            meta[k] = [] if not v else ([x.strip().strip("\"'") for x in v[1:-1].split(",") if x.strip().strip("\"'")] if (v.startswith("[") and v.endswith("]")) else v.strip("\"'"))
+            meta[k] = [] if not v else ([x.strip().strip("\"'") for x in next(csv.reader([v[1:-1].strip()], skipinitialspace=True), []) if x.strip().strip("\"'")] if (v.startswith("[") and v.endswith("]") and v[1:-1].strip()) else ([] if v == "[]" else v.strip("\"'")))
         else:
             ck = ""
     if allow_headless:

@@ -40,8 +40,8 @@
     },
     "GewuForge": {
       "archived_zip": "GewuSpace/packages/archive/GewuForge-v63.zip",
-      "assets_files_sha16": "93c0cf0e16201d06",
-      "assets_sealed_at": "2027-01-01T21:40:54Z",
+      "assets_files_sha16": "66394a43c37e97c2",
+      "assets_sealed_at": "2027-01-01T22:14:55Z",
       "backup_zip": "GewuSpace/packages/archive/GewuForge-backup-20261231T163402Z-aff574.zip",
       "cli_alias": "forge",
       "conflict_preserved_usecases": [],
@@ -78,8 +78,8 @@
     },
     "GewuResearch": {
       "archived_zip": "GewuSpace/packages/archive/GewuResearch-v3.zip",
-      "assets_files_sha16": "4ef2f9bf45e41a88",
-      "assets_sealed_at": "2026-12-31T16:34:04Z",
+      "assets_files_sha16": "71abfece909ac983",
+      "assets_sealed_at": "2027-01-01T22:14:55Z",
       "backup_zip": "GewuSpace/packages/archive/GewuResearch-backup-20261231T163403Z-af29a3.zip",
       "cli_alias": "research",
       "conflict_preserved_usecases": [],

@@ -1,9 +1,14 @@
 #!/usr/bin/env python3
 """Pure read-only corpus walker & scanner with directory pruning and PermissionError resilience."""
 from __future__ import annotations
-import argparse, json, os, re
+import argparse, json, os, re, sys
 from pathlib import Path, PurePosixPath
 from typing import Any, Dict, List, Optional, Set, Tuple
+
+_HERE = Path(__file__).resolve().parent
+for _d in (_HERE, _HERE.parents[1], _HERE.parents[2] / "tool-catalog", _HERE.parents[2] / "tools"):
+    if (_d / "tool_sdk.py").is_file() and str(_d) not in sys.path: sys.path.insert(0, str(_d))
+import tool_sdk
 
 COLD_STS = frozenset({"superseded", "offline", "retired", "declined", "archived"})
 FENCE_RE, CODE_OR_WL_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$"), re.compile(r"(`+[^`\n]+`+)|(?<!!)\[\[([^\]\n]+)\]\]")
@@ -13,17 +18,8 @@ _WB_DIRS = frozenset({"M02-workbench", "50-workbench", "60-workbench", "K02-work
 
 
 def parse_fm_md(raw: str) -> Tuple[Dict[str, Any], str]:
-    norm = raw.lstrip("\ufeff").replace("\r\n", "\n")
-    if not norm.startswith("---\n") or "\n---\n" not in norm[4:]: return {}, norm.strip()
-    ei = norm.find("\n---\n", 4); meta: Dict[str, Any] = {}; ck = ""
-    for ln in norm[4:ei].splitlines():
-        if not (st := ln.strip()) or st.startswith("#"): continue
-        if ck and ln.startswith("  - "): meta.setdefault(ck, []).append(st[2:].strip().strip("\"'")); continue
-        ck = ""
-        if ":" in st:
-            k, v = (x.strip() for x in st.split(":", 1))
-            meta[k], ck = ([], k) if not v else (([x.strip().strip("\"'") for x in v[1:-1].split(",") if x.strip().strip("\"'")] if (v.startswith("[") and v.endswith("]")) else v.strip("\"'")), "")
-    return meta, norm[ei + 5 :].split("<!-- gewu:auto:start -->", 1)[0].strip()
+    meta, body, _ = tool_sdk.parse_card_frontmatter(raw)
+    return meta, body
 
 
 def _zone_and_topic(rel: str, m: Dict[str, Any]) -> Tuple[str, str, str]:

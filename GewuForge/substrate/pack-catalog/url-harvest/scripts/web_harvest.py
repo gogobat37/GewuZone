@@ -82,18 +82,19 @@ def _norm_dedup_url(url: str) -> str:
     return urllib.parse.urlunsplit((p.scheme.lower(), p.netloc.lower(), p.path.rstrip("/") or "/", p.query, "")) if (p.scheme and p.netloc) else str(url or "").strip()
 
 
-def _load_existing_sources(ws: Path, dom: Path, alias: str, sc: str, actor: str = "") -> Tuple[Dict[str, Dict[str, Any]], Dict[str, Dict[str, Any]]]:
-    if not (ws / "gewu").is_file() or not (dom / "schema/meta.yaml").is_file(): return {}, {}
+def _load_existing_sources(ws: Path, dom: Path, alias: str, sc: str, actor: str = "") -> Tuple[Dict[str, Dict[str, Any]], Dict[str, Dict[str, Any]], str]:
+    if not (ws / "gewu").is_file() or not (dom / "schema/meta.yaml").is_file(): return {}, {}, ""
     mtxt = (dom / "schema/meta.yaml").read_text("utf-8", errors="ignore")
-    if "source_url" not in mtxt and "source_sha256" not in mtxt: return {}, {}
-    hits: List[Dict[str, Any]] = []
-    with contextlib.suppress(Exception): hits = tool_sdk.query_ro(ws, alias, sc, obj_type="source", status="active,frozen", limit=5000, actor=actor)
+    if "source_url" not in mtxt and "source_sha256" not in mtxt: return {}, {}, ""
+    hits, warn = [], ""
+    try: hits = tool_sdk.query_ro(ws, alias, sc, obj_type="source", status="active,frozen", limit=5000, actor=actor)
+    except Exception as exc: warn = f"dedup_query_failed: {tool_sdk.redact_paths(str(exc))}"
     umap, smap = {}, {}
     for h in hits:
         meta = h.get("meta") if isinstance(h.get("meta"), dict) else h
         if su := str(meta.get("source_url") or h.get("source_url") or "").strip(): umap[su] = umap[_norm_dedup_url(su)] = h
         if ss := str(meta.get("source_sha256") or h.get("source_sha256") or "").strip().lower(): smap[ss] = h
-    return umap, smap
+    return umap, smap, warn
 
 
 def _match_dup(umap: Dict[str, Dict[str, Any]], smap: Dict[str, Dict[str, Any]], *, url: str = "", sha: str = "") -> Optional[Dict[str, Any]]:
@@ -213,7 +214,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             data: Any = {"workbench": a.workbench, "waves": len(waves), "pending_urls": [u for w in waves for u in (w.get("pending_urls") or [])], "records": waves}
         elif a.cmd == "localize":
             tool_sdk.assert_writable()
-            src_f = Path(a.file) if Path(a.file).is_absolute() else (sroot / a.file)
+            src_f = tool_sdk.within_fence(sroot, Path(a.file) if Path(a.file).is_absolute() else (sroot / a.file.lstrip("/")))
             uh, (lpfx, has_ad, w_img) = _sha16(f"{a.base_url}:{src_f.name}".encode("utf-8"))[:10], _detect_asset_link_prefix(dom)
             data = _stage_file_content(sroot, ws_r, wdir / "loc" / uh, src_f, a.base_url, a.base_url, sdir, edir, 1, 0, link_prefix=lpfx, has_assets_dir=has_ad, wiki_img=w_img, alias=alias, sc=sc, card_id_override=a.card_id, fetch_imgs=not a.no_images, fetch_atts=not a.no_attachments, max_att_bytes=int(max(0.0, a.max_attachment_mb) * 1048576), min_img_px=a.min_image_px, min_img_bytes=a.min_image_bytes)
         elif a.cmd == "harvest":
@@ -236,7 +237,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                     raw_u = fp.read_text("utf-8-sig", errors="ignore")
                     pr = parse_url_request(raw_u)
                     urls.extend(u for u in (pr[0] if pr else re.findall(r"https?://[^\s\)\"'<>]+", raw_u)) if u not in urls)
-            umap, smap = ({}, {}) if a.no_dedup else _load_existing_sources(ws_r, dom, alias, sc, actor=a.actor)
+            umap, smap, dedup_warn = ({}, {}, "") if a.no_dedup else _load_existing_sources(ws_r, dom, alias, sc, actor=a.actor)
             (lpfx, has_ad, w_img), max_att_b, ok_l, crawl_l, disc_l, dup_l, err_l, todo = _detect_asset_link_prefix(dom), int(max(0.0, a.max_attachment_mb) * 1048576), [], [], [], [], [], []
             for idx, u in enumerate(urls):
                 dup_l.append(du) if (not a.no_dedup and (du := _match_dup(umap, smap, url=u))) else todo.append((idx, u))
@@ -278,7 +279,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             b_file, m_file = ("", "") if a.no_batch else _emit_url_batch(sroot, wdir, sdir, edir, ok_l, has_ad=has_ad, alias=alias, sc=sc, project_id=a.project_id, authority_tier=a.authority_tier)
             rep = {"at": _now(), "elapsed_ms": int((time.monotonic() - t_all) * 1000), "ok_count": len(ok_l), "error_count": len(err_l), "errors": err_l, "timings": [{"url": r["url"], "status": r["status"], **(r.get("timing_ms") or {})} for r in [*ok_l, *crawl_l, *disc_l]]}
             rep_f = tool_sdk.atomic_write_sandbox(sroot, wdir / "harvest-report.json", json.dumps(rep, ensure_ascii=False, indent=2) + "\n", system_dir=sdir, exports_dir=edir).relative_to(sroot).as_posix()
-            data = {"workbench": a.workbench, "depth": a.depth, "workers": nw, "elapsed_ms": rep["elapsed_ms"], "report_file": rep_f, "staged_ok": ok_l, "batch_file": b_file, "manifest_file": m_file, "next_batch_put_command": (f'./gewu.command {alias} put --scope "{sc}" --batch {b_file}' if b_file else ""), "duplicates": dup_l, "reused_ids": list(dict.fromkeys(d["reused_id"] for d in dup_l if d.get("reused_id"))), "crawl_candidates": crawl_l, "discarded": disc_l, "errors": err_l}
+            data = {"workbench": a.workbench, "depth": a.depth, "workers": nw, "elapsed_ms": rep["elapsed_ms"], "report_file": rep_f, "staged_ok": ok_l, "batch_file": b_file, "manifest_file": m_file, "next_batch_put_command": (f'./gewu.command {alias} put --scope "{sc}" --batch {b_file}' if b_file else ""), "duplicates": dup_l, "reused_ids": list(dict.fromkeys(d["reused_id"] for d in dup_l if d.get("reused_id"))), "crawl_candidates": crawl_l, "discarded": disc_l, "errors": err_l, **({"dedup_warning": dedup_warn} if dedup_warn else {})}
         sys.stdout.write(json.dumps({"ok": True, "pack": "url-harvest", "action": a.cmd, "data": data}, ensure_ascii=False, indent=2) + "\n")
         return 0
     except Exception as exc:  # noqa: BLE001

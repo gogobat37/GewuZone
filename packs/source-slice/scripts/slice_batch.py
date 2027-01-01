@@ -62,7 +62,7 @@ def run_build_batch(dom: Path, sc: str, wb_id: str, *, ids_arg: str = "", from_p
     mtxt = (dom / "schema/meta.yaml").read_text("utf-8", errors="ignore") if (dom / "schema/meta.yaml").is_file() else ""
     auto_dir = bool(re.search(r"^\s+slices_dir\s*:", mtxt, re.M) and not re.search(r"^\s+slices_index\s*:", mtxt, re.M))
     has_ing = bool(re.search(r'\b"?ingested"?\b', mtxt))
-    is_atlas_sl = has_ing or ("21-slices/" in mtxt) or ("G01-文献入库/slices/" in mtxt)
+    is_atlas_sl = has_ing or ("G03-slices/" in mtxt) or ("21-slices/" in mtxt) or ("G01-文献入库/slices/" in mtxt)
     use_render = bool(render_md or auto_dir)
 
     find_prev, plan_fn, pres_fn, verify_fn, render_fn, figs_fn = helpers["find_prev"], helpers["plan"], helpers["preserve"], helpers["verify"], helpers["render"], helpers["figs"]

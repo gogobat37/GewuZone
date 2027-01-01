@@ -234,8 +234,8 @@ def download_image_asset(root: Path, img_url: str, referer_url: str, wb_out: Pat
     ext = _IMG_MIME_MAP.get(mime) or Path(urllib.parse.unquote(urllib.parse.urlsplit(clean_u).path)).suffix.lower()
     if ext not in _IMG_MIME_MAP.values(): ext = ".png" if ("wx_fmt=png" in clean_u or raw.startswith(b"\x89PNG")) else (".gif" if raw.startswith(b"GIF8") else (".webp" if b"WEBP" in raw[:16] else (".svg" if b"<svg" in raw[:512].lower() else ".jpg")))
     if ext == ".svg":
-        stxt = raw.decode("utf-8", errors="ignore").lower()
-        if "<svg" not in stxt or "<script" in stxt: return None
+        try: tool_sdk.audit_svg_bytes(raw)
+        except Exception: return None
     if len(raw) < MIN_IMG_BYTES or is_small_image(raw, ext, min_px=min_px, min_bytes=min_bytes): return {"skipped_small": True, "url": clean_u}
     sha16 = hashlib.sha256(raw).hexdigest()[:16]; fname = f"{sha16}{ext}"; wb_out.mkdir(parents=True, exist_ok=True); dst = wb_out / fname
     dst.write_bytes(raw); os.chmod(dst, 0o644)

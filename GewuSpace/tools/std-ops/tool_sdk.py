@@ -2,13 +2,81 @@
 # gewu-budget: std-ops
 """Stateless sandbox fence, path redactor & Tier-3 chunked RO query SDK for domain tools and packs."""
 from __future__ import annotations
-import argparse, contextlib, hashlib, json, os, re, shutil, subprocess, sys, tempfile
+import argparse, contextlib, csv, hashlib, ipaddress, json, os, re, shutil, socket, subprocess, sys, tempfile, urllib.parse, urllib.request, xml.etree.ElementTree as ET, zipfile
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple, Union
 
 _WB_ID_RE = re.compile(r"^wb-[0-9a-f]{8,16}$")
 _BAD_SC_RE, _VOL_URI_RE = re.compile(r'[\\/:*?"<>|\x00-\x1f\s]'), re.compile(r"^vol://([A-Za-z0-9_-]+)/([^/\\?#\s]+)(?:/.*)?$")
 _ABS_HOST_RE = re.compile(r"(?<![A-Za-z0-9_.-])/(?:Users|home|root|private|var/folders|tmp|opt|etc|Volumes|mnt|data)/[^\s\"'<>|]+|(?<![A-Za-z0-9_])(?:[A-Za-z]:(?:\\|/(?!/))|\\\\[^\\/\s]+\\)[^\s\"'<>|]+")
+_XML_DTD_RE = re.compile(r"<!\s*(?:DOCTYPE|ENTITY)\b", re.I)
+_SVG_BAD_TAGS = frozenset({"script", "foreignobject", "iframe", "object", "embed", "applet", "animate", "animatemotion", "animatetransform", "set", "handler", "listener"})
+
+
+def validate_public_url(u: str) -> None:
+    p = urllib.parse.urlparse(u)
+    if p.scheme not in ("http", "https") or not p.hostname or p.username or p.password or p.hostname.lower() in ("localhost", "ip6-localhost") or p.hostname.lower().endswith(".local"): raise ValueError(f"SSRF 防护拦截非法链接：{u}")
+    if any(not ipaddress.ip_address(info[4][0]).is_global for info in socket.getaddrinfo(p.hostname, p.port or (443 if p.scheme == "https" else 80))): raise ValueError("SSRF 防护拦截非公网地址")
+
+
+def safe_http_fetch_bytes(url: str, *, max_bytes: int = 2_097_152, timeout: int = 15) -> bytes:
+    validate_public_url(url)
+    class _Redir(urllib.request.HTTPRedirectHandler):
+        http_error_308 = urllib.request.HTTPRedirectHandler.http_error_302
+        def redirect_request(self, req: urllib.request.Request, fp: object, code: int, msg: str, headers: object, newurl: str) -> Optional[urllib.request.Request]:
+            validate_public_url(newurl)
+            return super().redirect_request(req, fp, 307 if code == 308 else code, msg, headers, newurl)  # type: ignore[arg-type]
+    with urllib.request.build_opener(urllib.request.ProxyHandler({}), _Redir()).open(urllib.request.Request(url, headers={"User-Agent": "GewuPack-Fetch/1"}), timeout=timeout) as resp:
+        validate_public_url(resp.geturl())
+        sk = next((c for c in (getattr(getattr(getattr(resp, "fp", None), "raw", None), "_sock", None), getattr(getattr(resp, "fp", None), "_sock", None), getattr(resp, "_sock", None)) if c is not None and getattr(c, "getpeername", None)), None)
+        if sk is not None and isinstance((peer := sk.getpeername()), tuple) and peer and not ipaddress.ip_address(str(peer[0])).is_global: raise ValueError("SSRF 防护拦截非公网连接")
+        return resp.read(max_bytes)
+
+
+def safe_zip_read(zf: zipfile.ZipFile, name: str, *, max_file_bytes: int = 33_554_432, max_total_bytes: int = 67_108_864, budget: Optional[List[int]] = None) -> bytes:
+    info = zf.getinfo(name)
+    if info.file_size > max_file_bytes: raise ValueError(f"E_ZIP_BOMB_REFUSED: 压缩包单条目体积超限：{name}")
+    with zf.open(info, "r") as fp: data = fp.read(max_file_bytes + 1)
+    if len(data) > max_file_bytes: raise ValueError(f"E_ZIP_BOMB_REFUSED: 压缩包条目实际解压体积超限：{name}")
+    if budget is not None:
+        budget[0] = (budget[0] if budget else 0) + len(data)
+        if budget[0] > max_total_bytes: raise ValueError(f"E_ZIP_BOMB_REFUSED: 压缩包累计解压体积超过上限（{max_total_bytes} B）")
+    return data
+
+
+def safe_xml_fromstring(raw: Union[bytes, str]) -> ET.Element:
+    txt = raw.decode("utf-8-sig", "replace") if isinstance(raw, bytes) else str(raw).lstrip("\ufeff")
+    if _XML_DTD_RE.search(txt): raise ValueError("E_XML_XXE_REFUSED: 拒绝包含 DOCTYPE 或 ENTITY 声明的 XML 文档")
+    return ET.fromstring(txt)
+
+
+def audit_svg_bytes(raw: bytes) -> ET.Element:
+    root = safe_xml_fromstring(raw)
+    if root.tag.split("}", 1)[-1].lower() != "svg": raise ValueError("E_SVG_UNSAFE: SVG 根节点必须为 <svg>")
+    for el in root.iter():
+        if (lt := el.tag.split("}", 1)[-1].lower()) in _SVG_BAD_TAGS: raise ValueError(f"E_SVG_UNSAFE: SVG 禁止包含高危节点 <{lt}>")
+        for ak, av in el.attrib.items():
+            an, nv = ak.split("}", 1)[-1].lower(), re.sub(r"[\x00-\x20]+", "", str(av or "")).lower()
+            if an.startswith("on") or any(s in nv for s in ("javascript:", "vbscript:", "data:text/html")): raise ValueError(f"E_SVG_UNSAFE: SVG 禁止脚本事件或危险 URI 属性 {an}")
+            if an in ("href", "src") and nv and not nv.startswith("#"): raise ValueError(f"E_SVG_UNSAFE: SVG 禁止外链或内联数据引用 {an}={av!r}")
+    return root
+
+
+def parse_card_frontmatter(raw: str) -> Tuple[Dict[str, Any], str, List[str]]:
+    norm = str(raw or "").lstrip("\ufeff").replace("\r\n", "\n")
+    if not norm.startswith("---\n") or "\n---\n" not in norm[4:]: return {}, norm.strip(), []
+    ei = norm.find("\n---\n", 4)
+    fm_lines, meta, ck = norm[4:ei].splitlines(), {}, ""
+    for ln in fm_lines:
+        if not (st := ln.strip()) or st.startswith("#"): continue
+        if ck and re.match(r"^\s*-\s+", ln):
+            meta.setdefault(ck, []).append(st[2:].strip().strip("\"'"))
+            continue
+        ck = ""
+        if ":" in st:
+            k, v = (x.strip() for x in st.split(":", 1))
+            meta[k], ck = ([], k) if not v else (([x.strip().strip("\"'") for x in next(csv.reader([v[1:-1].strip()], skipinitialspace=True), []) if x.strip().strip("\"'")] if (v.startswith("[") and v.endswith("]") and v[1:-1].strip()) else ([] if v == "[]" else v.strip("\"'"))), "")
+    return meta, norm[ei + 5 :].split("<!-- gewu:auto:start -->", 1)[0].strip(), fm_lines
 
 
 def sha16_bytes(data: Union[bytes, str]) -> str:
@@ -23,14 +91,11 @@ def safe_temp_dir(prefix: str = "gw-tmp-", dir: Optional[Union[str, Path]] = Non
         yield tdir
     finally:
         for cur, _dns, fns in os.walk(tdir, topdown=False, followlinks=False):
-            for fn in fns:
-                fp = os.path.join(cur, fn)
+            for fp in (os.path.join(cur, fn) for fn in fns):
                 if not os.path.islink(fp):
-                    with contextlib.suppress(OSError):
-                        os.chmod(fp, 0o644)
+                    with contextlib.suppress(OSError): os.chmod(fp, 0o644)
             if not os.path.islink(cur):
-                with contextlib.suppress(OSError):
-                    os.chmod(cur, 0o700)
+                with contextlib.suppress(OSError): os.chmod(cur, 0o700)
         shutil.rmtree(tdir, ignore_errors=True)
 
 
@@ -105,38 +170,21 @@ def _read_dom_meta(dom_dir: Path) -> Tuple[str, str, bool, str, str]:
 
 
 def _lookup_volumes_registry(ws_root: Path, dom: str) -> Tuple[Optional[Path], str]:
-    vreg_p = ws_root / "GewuSpace/catalog/volumes-registry.json"
-    vname = f"{dom}-data"
-    if not vreg_p.exists() and not vreg_p.is_symlink():
-        return None, vname
-    if vreg_p.is_symlink() or not vreg_p.is_file():
-        raise ValueError("E_SYMLINK_REFUSED: volumes-registry.json 禁止符号链接或非普通文件")
-    try:
-        obj = json.loads(vreg_p.read_text("utf-8-sig"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise ValueError(f"E_VOLUMES_CONFIG_CORRUPT: volumes-registry.json 损坏：{exc}") from exc
-    if not isinstance(obj, dict):
-        raise ValueError("E_VOLUMES_CONFIG_CORRUPT: volumes-registry.json 顶层须为 JSON 对象")
+    vreg_p, vname = ws_root / "GewuSpace/catalog/volumes-registry.json", f"{dom}-data"
+    if not vreg_p.exists() and not vreg_p.is_symlink(): return None, vname
+    if vreg_p.is_symlink() or not vreg_p.is_file(): raise ValueError("E_SYMLINK_REFUSED: volumes-registry.json 禁止符号链接或非普通文件")
+    try: obj = json.loads(vreg_p.read_text("utf-8-sig"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc: raise ValueError(f"E_VOLUMES_CONFIG_CORRUPT: volumes-registry.json 损坏：{exc}") from exc
+    if not isinstance(obj, dict): raise ValueError("E_VOLUMES_CONFIG_CORRUPT: volumes-registry.json 顶层须为 JSON 对象")
     vbase_s = str(obj.get("volumes_dir") or "").strip() if isinstance(obj.get("volumes_dir"), str) else ""
     vols = obj.get("volumes")
     entries = list(vols.values()) if isinstance(vols, dict) else (vols if isinstance(vols, list) else [])
-    dlo = dom.casefold()
-    for ent in entries:
-        if not isinstance(ent, dict):
-            continue
-        keys = {str(ent.get(k) or "").strip().casefold() for k in ("domain_id", "cli_alias") if ent.get(k)}
-        if dlo not in keys:
-            continue
-        if vn := str(ent.get("volume_name") or "").strip():
-            if "/" not in vn and "\\" not in vn and ".." not in vn and not vn.startswith("."):
-                vname = vn
+    for ent in (e for e in entries if isinstance(e, dict) and dom.casefold() in {str(e.get(k) or "").strip().casefold() for k in ("domain_id", "cli_alias") if e.get(k)}):
+        if (vn := str(ent.get("volume_name") or "").strip()) and "/" not in vn and "\\" not in vn and ".." not in vn and not vn.startswith("."): vname = vn
         for pk in ("volumes_dir", "volume_dir", "path"):
-            pv = str(ent.get(pk) or "").strip()
-            if pv:
+            if pv := str(ent.get(pk) or "").strip():
                 cand = Path(pv) if Path(pv).is_absolute() else (ws_root / pv)
-                if pk in ("volume_dir", "path") and cand.name == vname:
-                    return cand.parent, vname
-                return cand, vname
+                return (cand.parent if (pk in ("volume_dir", "path") and cand.name == vname) else cand), vname
         break
     return ((Path(vbase_s) if Path(vbase_s).is_absolute() else (ws_root / vbase_s)) if vbase_s else None), vname
 
@@ -275,9 +323,9 @@ def resolve_data_file(raw: str, scope: str = "") -> Path:
     return p
 
 
-def query_ro(ws_root: Path, cli_alias: str, scope: str = "", *, ids: Sequence[str] = (), obj_type: str = "", status: str = "", where: str = "", q: str = "", limit: int = 50, actor: str = "") -> List[Dict[str, Any]]:
-    gw, act, is_t3 = str((ws_root / "gewu").resolve()), (actor or os.environ.get("GEWU_ACTOR") or "Agent"), (os.environ.get("GEWU_ISOLATION_TIER", "").strip().lower() == "tier3")
-    base = [sys.executable, "-I", "-X", "utf8", "-B", gw, cli_alias, "query", "--mount-mode", "ro", "--actor", act, *(["--scope", scope] if scope else [])]
+def query_ro(ws_root: Path, cli_alias: str, scope: str = "", *, ids: Sequence[str] = (), obj_type: str = "", status: str = "", where: str = "", q: str = "", limit: int = 50, actor: str = "", badge: str = "") -> List[Dict[str, Any]]:
+    gw, act, bdg, is_t3 = str((ws_root / "gewu").resolve()), (actor or os.environ.get("GEWU_ACTOR") or "Agent"), str(badge or os.environ.get("GEWU_BADGE") or "").strip(), (os.environ.get("GEWU_ISOLATION_TIER", "").strip().lower() == "tier3")
+    base = [sys.executable, "-I", "-X", "utf8", "-B", gw, cli_alias, "query", "--mount-mode", "ro", "--actor", act, *(["--badge", bdg] if bdg else []), *(["--scope", scope] if scope else [])]
     def _call(extra: List[str]) -> Dict[str, Any]:
         pr = subprocess.run([*base, *extra], stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30, check=False)
         return json.loads(pr.stdout) if pr.stdout.strip().startswith("{") else {"ok": False, "error_code": "E_QUERY_FAILED", "message": pr.stderr or pr.stdout}
@@ -330,15 +378,12 @@ def query_ro(ws_root: Path, cli_alias: str, scope: str = "", *, ids: Sequence[st
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     ap = argparse.ArgumentParser(description="Stateless sandbox fence, path redactor & Tier-3 chunked RO query SDK")
-    ap.add_argument("--domain-dir", default="")
-    ap.add_argument("--scope", default="")
-    ap.add_argument("--redact", default="")
+    for fl in ("--domain-dir", "--scope", "--redact"): ap.add_argument(fl, default="")
     args = ap.parse_args(argv)
     if args.redact:
         sys.stdout.write(json.dumps({"ok": True, "redacted": redact_paths(args.redact)}, ensure_ascii=False) + "\n")
         return 0
-    _dd = args.domain_dir or os.environ.get("GEWU_CARTRIDGE_PATH") or ""
-    ddir = Path(_dd).resolve() if _dd else Path(__file__).resolve().parents[1]
+    ddir = Path(args.domain_dir or os.environ.get("GEWU_CARTRIDGE_PATH") or "").resolve() if (args.domain_dir or os.environ.get("GEWU_CARTRIDGE_PATH")) else Path(__file__).resolve().parents[1]
     sr, sc, alias, sdir, edir = resolve_scope_root(ddir, args.scope or "DEMO-0001")
     sys.stdout.write(json.dumps({"ok": True, "scope": sc, "alias": alias, "system_dir": sdir, "exports_dir": edir, "uri": redact_paths(str(sr), scope_root=sr, domain_id=ddir.name, scope_id=sc)}, ensure_ascii=False) + "\n")
     return 0

@@ -1,4 +1,4 @@
-# gewu-compiled-from: blueprint.yaml | bp_sha16=fafc417fbe614259 | content_sha16=0c23ccaefa7d21b2
+# gewu-compiled-from: blueprint.yaml | bp_sha16=7ab4fe237180e3f4 | content_sha16=fa9b386f8dd6e23f
 """GewuResearch starlark_lite 规则集（G01-dropzone..G06-artifacts / G04F 快轨 / M01-decision / M02-workbench / S10-system）。"""
 
 COLD_TUP = ("superseded", "offline", "retired")
@@ -33,18 +33,16 @@ def norm_card_assets(card, op, base_up, wiki_img=False):
     if (not matches(b, "S10-system/assets/")) and (not matches(b, "90-system/assets/")) and (not matches(b, "20-assets/")):
         return b
     up = base_up + ("../" if (card.status in COLD_TUP) else "")
-    doc_d = card.id + "-" + slugify(card.title)
+    doc_d = card.id
     cid_q = re_sub(r"([.^$*+?{}\[\]\\|()])", r"\\\1", card.id)
+    cid_pat = cid_q + r"(?:-[^/\s)\"']+)?"
+    cid_wpat = cid_q + r"(?:-[^/\]|#\n]+)?"
     if wiki_img:
-        cid_pat = (cid_q + r"(?:-[^/\s)\"']+)?") if op.is_new else cid_q
-        cid_wpat = (cid_q + r"(?:-[^/\]|#\n]+)?") if op.is_new else cid_q
         b = re_sub(r"`?!\[[^\]]*\]\(\s*(?:\./)?(?:\.\./)*(?:(?:S10|90)-system/assets/" + cid_pat + r"|20-assets/" + cid_q + r")/([^)\s\"']+\." + IMG_EXT + r")(?:\s+(?:\"[^\"]*\"|'[^']*'))?\s*\)`?", r"![[S10-system/assets/" + doc_d + r"/\1]]", b)
         b = re_sub(r"`?!\[[^\]]*\]\(\s*(?:\./)?(?:\.\./)*(?:S10|90)-system/assets/([^/\s)\"']+)/([^)\s\"']+\." + IMG_EXT + r")(?:\s+(?:\"[^\"]*\"|'[^']*'))?\s*\)`?", r"![[S10-system/assets/\1/\2]]", b)
         b = re_sub(r"!\[\[(?:\./)?(?:\.\./)*(?:(?:S10|90)-system/assets/" + cid_wpat + r"|20-assets/" + cid_q + r")/([^\]|#\n]+\." + IMG_EXT + r")(?:\|[^\]\n]*)?\]\]", r"![[S10-system/assets/" + doc_d + r"/\1]]", b)
         b = re_sub(r"!\[\[(?:\./)?(?:\.\./)*(?:S10|90)-system/assets/([^/\]|#\n]+)/([^\]|#\n]+\." + IMG_EXT + r")(?:\|[^\]\n]*)?\]\]", r"![[S10-system/assets/\1/\2]]", b)
-    if op.is_new:
-        return re_sub(r"(\]\(\s*)(?:\./)?(?:\.\./)*(?:(?:S10|90)-system/assets/" + cid_q + r"(?:-[^/\s)\"']+)?|20-assets/" + cid_q + r")/", r"\g<1>" + up + "S10-system/assets/" + doc_d + "/", b)
-    b = re_sub(r"(\]\(\s*)(?:\./)?(?:\.\./)*(?:(?:S10|90)-system/assets/" + cid_q + r"|20-assets/" + cid_q + r")/", r"\g<1>" + up + "S10-system/assets/" + doc_d + "/", b)
+    b = re_sub(r"(\]\(\s*)(?:\./)?(?:\.\./)*(?:(?:S10|90)-system/assets/" + cid_pat + r"|20-assets/" + cid_q + r")/", r"\g<1>" + up + "S10-system/assets/" + doc_d + "/", b)
     return re_sub(r"(\]\(\s*)(?:\.\./)*(?:S10|90)-system/assets/", r"\g<1>" + up + "S10-system/assets/", b)
 
 def clean_span(tok):
@@ -182,7 +180,7 @@ def before_put_figure(old, card, actor, op, dicts):
     patch = {"body": nb} if nb != card.body else {}
     if ap and (not starts_with(ap, "S10-system/assets/")):
         fn = split(replace(ap, "\\", "/"), "/")[-1]
-        patch = merge(patch, {"set": {"asset_path": "S10-system/assets/" + card.id + "-" + slugify(card.title) + "/" + fn}})
+        patch = merge(patch, {"set": {"asset_path": "S10-system/assets/" + card.id + "/" + fn}})
     return patch
 
 def before_put_artifact(old, card, actor, op, dicts):
@@ -196,10 +194,10 @@ def chk_pure_assets(card, label, wiki_img=False):
     if matches(b, G1_BAD_RE) or (wiki_img and matches(b, MD_SRC_IMG_RE)):
         pr = b if len(b) > 2000000 else xform_src(b, True)
         check(not matches(pr, LEAK_LNK_RE), label + " 正文禁止未脱敏宿主机文件链接：" + card.id)
-        check(not matches(pr, LEG_AST_RE), label + " 禁止引用旧附件目录，请统一归档至 S10-system/assets/{id}-{slug}/：" + card.id)
+        check(not matches(pr, LEG_AST_RE), label + " 禁止引用旧附件目录，请统一归档至 S10-system/assets/{id}/：" + card.id)
         check(not matches(pr, RAW_IMG_RE), label + " 正文存在未归档至 S10-system/assets/ 的本地图片路径：" + card.id)
         if wiki_img:
-            check(not matches(pr, MD_SRC_IMG_RE), label + " 归档图片须使用 ![[S10-system/assets/{id}-{slug}/{file}]] 双链嵌入：" + card.id)
+            check(not matches(pr, MD_SRC_IMG_RE), label + " 归档图片须使用 ![[S10-system/assets/{id}/{file}]] 双链嵌入：" + card.id)
 
 def invariant_project(card, dicts):
     check(has_prj_dv(card.body), "PRJ 课题清单须包含基于 dataviewjs 的 G02-G06 / M01 / M02 按需文档索引：" + card.id)
@@ -210,7 +208,7 @@ def invariant_source(card, dicts):
 def invariant_figure(card, dicts):
     chk_pure_assets(card, "FIG")
     ap = strip(str(card.asset_path or ""))
-    check((not ap) or starts_with(ap, "S10-system/assets/"), "FIG asset_path 须位于 S10-system/assets/{id}-{slug}/：" + card.id)
+    check((not ap) or starts_with(ap, "S10-system/assets/"), "FIG asset_path 须位于 S10-system/assets/{id}/：" + card.id)
 
 def invariant_artifact(card, dicts):
     check(not matches(card.body, dicts.methodology.placeholder_regex) and len(strip(card.body)) >= 20, "ART 交付物正文禁止空壳或待补充占位符")
@@ -254,9 +252,9 @@ def chk_src_body(src):
     if matches(b, G1_BAD_RE) or matches(b, MD_SRC_IMG_RE):
         pr = b if len(b) > 2000000 else xform_src(b, True)
         check(not matches(pr, LEAK_LNK_RE), "G02 来源正文禁止未脱敏宿主机链接：" + src.id, blame=[src.id])
-        check(not matches(pr, LEG_AST_RE), "G02 来源禁止引用旧附件目录，须归入 S10-system/assets/{id}-{slug}/：" + src.id, blame=[src.id])
+        check(not matches(pr, LEG_AST_RE), "G02 来源禁止引用旧附件目录，须归入 S10-system/assets/{id}/：" + src.id, blame=[src.id])
         check(not matches(pr, RAW_IMG_RE), "G02 来源正文存在未入库本地图片：" + src.id, blame=[src.id])
-        check(not matches(pr, MD_SRC_IMG_RE), "G02 来源归档图片须使用 ![[S10-system/assets/{id}-{slug}/{file}]] 双链嵌入：" + src.id, blame=[src.id])
+        check(not matches(pr, MD_SRC_IMG_RE), "G02 来源归档图片须使用 ![[S10-system/assets/{id}/{file}]] 双链嵌入：" + src.id, blame=[src.id])
 
 def chk_src_slices(src):
     if src.status in COLD_TUP:
