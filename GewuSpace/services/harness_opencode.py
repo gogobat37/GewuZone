@@ -555,8 +555,47 @@ class HarnessOpencodeMixin:
             res_out["message"] = extra_msg
         return res_out
 
+    @staticmethod
+    def _extract_oc_session_dir(item: Mapping[str, Any]) -> str:
+        loc = item.get("location")
+        if isinstance(loc, Mapping):
+            d = str(loc.get("directory") or "").strip()
+            if d:
+                return d
+        for k in ("directory", "cwd", "workdir"):
+            d = str(item.get(k) or "").strip()
+            if d:
+                return d
+        return ""
+
+    @staticmethod
+    def _norm_ws_dir_key(path_str: str) -> str:
+        raw = str(path_str or "").strip()
+        if not raw:
+            return ""
+        if os.name != "nt" and (re.match(r"^[A-Za-z]:[\\/]", raw) or raw.startswith("\\\\")):
+            return raw.replace("\\", "/").rstrip("/").casefold()
+        try:
+            norm = str(Path(raw).expanduser().resolve())
+        except OSError:
+            norm = os.path.normpath(raw)
+        norm = norm.rstrip("/\\")
+        return norm.casefold() if os.name == "nt" else norm
+
+    def _oc_session_matches_workspace(self, item: Mapping[str, Any], mode: str = "") -> bool:
+        eff_mode = str(mode or "").strip()
+        if not eff_mode:
+            _, _, _, eff_mode = self._resolve_opencode_target()
+        exp_key = self._norm_ws_dir_key(self._effective_workspace_dir(eff_mode))
+        sess_dir = self._extract_oc_session_dir(item)
+        if not exp_key or not sess_dir:
+            return True
+        return self._norm_ws_dir_key(sess_dir) == exp_key
+
     def _sync_opencode_sessions(self, domain: str = "", scope: str = "") -> bool:
-        """Discover existing OpenCode top-level & child subagent sessions so conversations survive app restarts."""
+        """Discover existing OpenCode top-level & child subagent sessions scoped to this workspace."""
+        _, _, _, oc_mode = self._resolve_opencode_target()
+        exp_ws_key = self._norm_ws_dir_key(self._effective_workspace_dir(oc_mode))
         st, data = self._opencode_json("GET", "/api/session", timeout=2.0)
         if st != 200 or not isinstance(data, Mapping):
             return False
@@ -564,6 +603,7 @@ class HarnessOpencodeMixin:
         changed = False
         dom_s = str(domain or "").strip()
         sc_s = str(scope or "").strip()
+        foreign_oc_ids: set = set()
         with self._lock:
             known_oc = {str(s.get("opencode_session_id") or ""): sid for sid, s in self._sessions.items() if s.get("opencode_session_id")}
             for it in items:
@@ -572,8 +612,27 @@ class HarnessOpencodeMixin:
                 oc_id = str(it.get("id") or "").strip()
                 if not oc_id or oc_id in self._deleted_oc_sessions:
                     continue
+                if not self._oc_session_matches_workspace(it, oc_mode):
+                    foreign_oc_ids.add(oc_id)
+                    if oc_id in known_oc:
+                        bad_sid = known_oc.pop(oc_id)
+                        if bad_sid.startswith("hs-oc-"):
+                            self._sessions.pop(bad_sid, None)
+                            self._turn_events.pop(bad_sid, None)
+                            for tk in [k for k, v in self._active_by_task.items() if v == bad_sid]:
+                                self._active_by_task.pop(tk, None)
+                        else:
+                            bad_s = self._sessions.get(bad_sid)
+                            if bad_s is not None:
+                                bad_s["opencode_session_id"] = ""
+                                bad_s.pop("opencode_verified_ws_dir", None)
+                                bad_s.pop("last_oc_model", None)
+                                bad_s.pop("last_oc_thinking", None)
+                                bad_s.pop("last_oc_perm", None)
+                        changed = True
+                    continue
                 parent_id = str(it.get("parentID") or "").strip()
-                if parent_id and parent_id in self._deleted_oc_sessions:
+                if parent_id and (parent_id in self._deleted_oc_sessions or parent_id in foreign_oc_ids):
                     continue
                 ttl = str(it.get("title") or "").strip()
                 t_obj = it.get("time") if isinstance(it.get("time"), Mapping) else {}
@@ -597,8 +656,11 @@ class HarnessOpencodeMixin:
                 # Top-level OpenCode session: match "Gewu WebOS · <Domain>/<Scope>" or exact scope token
                 if oc_id in known_oc:
                     s_existing = self._sessions.get(known_oc[oc_id])
-                    if s_existing is not None and u_iso > str(s_existing.get("updated_at") or ""):
-                        s_existing["updated_at"] = u_iso
+                    if s_existing is not None:
+                        if exp_ws_key and self._extract_oc_session_dir(it):
+                            s_existing["opencode_verified_ws_dir"] = exp_ws_key
+                        if u_iso > str(s_existing.get("updated_at") or ""):
+                            s_existing["updated_at"] = u_iso
                     continue
                 m_gw = re.match(r"^Gewu WebOS\s*·\s*([A-Za-z0-9_-]+)/([^\s·]+)", ttl)
                 s_dom = ""
@@ -615,6 +677,7 @@ class HarnessOpencodeMixin:
                 self._sessions[new_sid] = {
                     "session_id": new_sid,
                     "opencode_session_id": oc_id,
+                    "opencode_verified_ws_dir": exp_ws_key if self._extract_oc_session_dir(it) else "",
                     "engine": "opencode",
                     "domain": s_dom,
                     "scope": s_sc,
@@ -632,6 +695,13 @@ class HarnessOpencodeMixin:
                 if not cur_sess or (not cur_sess.get("opencode_session_id") and not cur_sess.get("turns")) or u_iso > str(cur_sess.get("updated_at") or ""):
                     self._active_by_task[tkey] = new_sid
                 changed = True
+            if foreign_oc_ids:
+                for cid in [
+                    k for k, v in self._child_subagents.items()
+                    if k in foreign_oc_ids or str(v.get("parent_oc_sid") or "") in foreign_oc_ids
+                ]:
+                    self._child_subagents.pop(cid, None)
+                    changed = True
         if changed:
             self._save_persisted_sessions()
         return True
@@ -1323,13 +1393,36 @@ class HarnessOpencodeMixin:
         if eff_sc not in ("default", "0000-default"):
             sess["project"] = eff_sc
 
+        eff_ws_dir = self._effective_workspace_dir(_mode)
+        exp_ws_key = self._norm_ws_dir_key(eff_ws_dir)
         oc_sid = str(sess.get("opencode_session_id") or "")
+        if oc_sid and exp_ws_key and str(sess.get("opencode_verified_ws_dir") or "") != exp_ws_key:
+            st_chk, d_chk = self._opencode_json("GET", f"/api/session/{oc_sid}", timeout=3.0)
+            if st_chk == 200 and isinstance(d_chk, Mapping):
+                inner_chk = d_chk.get("data") if isinstance(d_chk.get("data"), Mapping) else d_chk
+                if isinstance(inner_chk, Mapping) and not self._oc_session_matches_workspace(inner_chk, _mode):
+                    oc_sid = ""
+                    sess["opencode_session_id"] = ""
+                    sess.pop("opencode_verified_ws_dir", None)
+                    sess.pop("last_oc_model", None)
+                    sess.pop("last_oc_thinking", None)
+                    sess.pop("last_oc_perm", None)
+                    self._save_persisted_sessions()
+                else:
+                    sess["opencode_verified_ws_dir"] = exp_ws_key
+            elif st_chk == 404:
+                oc_sid = ""
+                sess["opencode_session_id"] = ""
+                sess.pop("opencode_verified_ws_dir", None)
+                sess.pop("last_oc_model", None)
+                sess.pop("last_oc_thinking", None)
+                sess.pop("last_oc_perm", None)
+                self._save_persisted_sessions()
         is_first = not oc_sid
         if not oc_sid:
             conn = http.client.HTTPConnection(host, port, timeout=15)
             title = f"Gewu WebOS · {cur_dom}/{eff_sc}"
             create_body: Dict[str, Any] = {"title": title}
-            eff_ws_dir = self._effective_workspace_dir(_mode)
             if eff_ws_dir:
                 create_body["location"] = {"directory": eff_ws_dir}
             try:
@@ -1350,6 +1443,7 @@ class HarnessOpencodeMixin:
             if not oc_sid:
                 return None, None
             sess["opencode_session_id"] = oc_sid
+            sess["opencode_verified_ws_dir"] = exp_ws_key
             sess["updated_at"] = _utc_now()
             self._save_persisted_sessions()
 

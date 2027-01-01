@@ -18022,6 +18022,204 @@ def test_forge_opt01_02_03_05_sys_d9d1ac10() -> None:
     mod.run_forge_opt01_02_03_05_suite(WORKSPACE_ROOT, FORGE_ROOT, _stage_mini_workspace)
 
 
+def test_opencode_workspace_session_isolation_sys_dafec545() -> None:
+    """SYS-dafec545: OpenCode session sync & turn reuse must filter by workspace directory and prune cross-workspace sessions."""
+    import http.server as _hs
+    import importlib.util as _ilu
+    import threading as _th
+
+    hb_p = WORKSPACE_ROOT / "GewuSpace/services/harness_bridge.py"
+    sp = _ilu.spec_from_file_location("test_hb_oc_ws_iso", str(hb_p))
+    assert sp and sp.loader
+    hb_m = _ilu.module_from_spec(sp)
+    sp.loader.exec_module(hb_m)
+
+    with tempfile.TemporaryDirectory(prefix="gw-oc-ws-iso-") as td:
+        tmp = Path(td)
+        ws_a = (tmp / "ws-a").resolve()
+        ws_b = (tmp / "ws-b").resolve()
+        vol_a = ws_a / "volumes"
+        rt_a = ws_a / ".runtime"
+        ws_a.mkdir(parents=True)
+        ws_b.mkdir(parents=True)
+        vol_a.mkdir(parents=True)
+        rt_a.mkdir(parents=True)
+
+        created_bodies: List[Dict[str, Any]] = []
+        remote_sessions: List[Dict[str, Any]] = [
+            {
+                "id": "ses_foreign_001",
+                "title": "Gewu WebOS · GewuResearch/default",
+                "location": {"directory": str(ws_b)},
+                "time": {"created": 1798611169000, "updated": 1798810565000},
+            },
+            {
+                "id": "ses_foreign_child_001",
+                "parentID": "ses_foreign_001",
+                "title": "foreign subagent",
+                "location": {"directory": str(ws_b)},
+                "time": {"created": 1798611170000, "updated": 1798810566000},
+            },
+            {
+                "id": "ses_foreign_bound_002",
+                "title": "Gewu WebOS · GewuResearch/scope-x",
+                "location": {"directory": str(ws_b)},
+                "time": {"created": 1798611169000, "updated": 1798810560000},
+            },
+            {
+                "id": "ses_local_001",
+                "title": "Gewu WebOS · GewuResearch/default",
+                "location": {"directory": str(ws_a)},
+                "time": {"created": 1798611169000, "updated": 1798810500000},
+            },
+        ]
+        by_id = {s["id"]: s for s in remote_sessions}
+
+        class _StubOC(_hs.BaseHTTPRequestHandler):
+            def log_message(self, fmt: str, *args: Any) -> None:
+                return
+
+            def do_GET(self) -> None:
+                if self.path == "/api/session":
+                    body = json.dumps({"data": remote_sessions}).encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
+                if self.path.startswith("/api/session/"):
+                    oid = self.path.split("/api/session/", 1)[1].split("/", 1)[0]
+                    hit = by_id.get(oid)
+                    if hit is None:
+                        self.send_response(404)
+                        self.end_headers()
+                        return
+                    body = json.dumps({"data": hit}).encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
+                self.send_response(404)
+                self.end_headers()
+
+            def do_POST(self) -> None:
+                ln = int(self.headers.get("Content-Length") or "0")
+                raw = self.rfile.read(ln) if ln > 0 else b"{}"
+                payload = json.loads(raw.decode("utf-8") or "{}")
+                if self.path == "/api/session":
+                    created_bodies.append(payload)
+                    new_obj = {
+                        "id": "ses_fresh_ws_a_001",
+                        "title": payload.get("title") or "",
+                        "location": payload.get("location") or {},
+                    }
+                    by_id[new_obj["id"]] = new_obj
+                    body = json.dumps({"data": new_obj}).encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
+                self.send_response(204)
+                self.end_headers()
+
+        srv = _hs.ThreadingHTTPServer(("127.0.0.1", 0), _StubOC)
+        port = int(srv.server_address[1])
+        th = _th.Thread(target=srv.serve_forever, daemon=True)
+        th.start()
+        try:
+            # Seed stale cross-workspace bindings in harness-sessions.json before loading HarnessBridge
+            (rt_a / "opencode-bridge.json").write_text(
+                json.dumps({"host": "127.0.0.1", "port": port, "password": ""}),
+                encoding="utf-8",
+            )
+            (rt_a / "harness-sessions.json").write_text(
+                json.dumps({
+                    "schema": "gewu.harness-sessions/v1",
+                    "sessions": {
+                        "hs-oc-stale001": {
+                            "session_id": "hs-oc-stale001",
+                            "opencode_session_id": "ses_foreign_001",
+                            "engine": "opencode",
+                            "domain": "GewuResearch",
+                            "scope": "default",
+                            "title": "Gewu WebOS · GewuResearch/default",
+                            "created_at": "2026-12-30T00:00:00Z",
+                            "updated_at": "2027-01-01T00:00:00Z",
+                            "turns": [],
+                        },
+                        "hs-local-bound": {
+                            "session_id": "hs-local-bound",
+                            "opencode_session_id": "ses_foreign_bound_002",
+                            "engine": "opencode",
+                            "domain": "GewuResearch",
+                            "scope": "scope-x",
+                            "title": "Gewu WebOS · GewuResearch/scope-x",
+                            "created_at": "2026-12-30T00:00:00Z",
+                            "updated_at": "2027-01-01T00:00:00Z",
+                            "turns": [],
+                        },
+                    },
+                    "active_by_task": {"GewuResearch:default": "hs-oc-stale001"},
+                    "deleted_oc_sessions": [],
+                    "child_subagents": {
+                        "ses_foreign_child_001": {
+                            "child_session_id": "ses_foreign_child_001",
+                            "parent_oc_sid": "ses_foreign_001",
+                            "title": "foreign subagent",
+                            "status": "completed",
+                        }
+                    },
+                }),
+                encoding="utf-8",
+            )
+
+            hb = hb_m.HarnessBridge(
+                vol_a,
+                hb_m.DesktopEventHub(),
+                lambda *a, **k: (0, {}),
+                runtime_root=rt_a,
+                ws_root=ws_a,
+                enable_bg_watcher=False,
+            )
+            # 1) Sync must prune foreign hs-oc-stale001 + foreign child, unbind hs-local-bound, and import ses_local_001
+            assert hb._sync_opencode_sessions("GewuResearch", "default") is True
+            assert "hs-oc-stale001" not in hb._sessions, hb._sessions
+            assert "ses_foreign_child_001" not in hb._child_subagents, hb._child_subagents
+            assert hb._sessions["hs-local-bound"]["opencode_session_id"] == ""
+            oc_ids = {str(s.get("opencode_session_id") or "") for s in hb._sessions.values()}
+            assert "ses_local_001" in oc_ids and "ses_foreign_001" not in oc_ids, oc_ids
+            act_default = hb._active_by_task.get("GewuResearch:default")
+            assert act_default and hb._sessions[act_default]["opencode_session_id"] == "ses_local_001"
+
+            # 2) Direct _prepare_opencode_turn with a foreign oc_sid not in top-50 list must detach & recreate in ws_a
+            by_id["ses_old_foreign_999"] = {
+                "id": "ses_old_foreign_999",
+                "title": "Gewu WebOS · GewuResearch/scope-y",
+                "location": {"directory": str(ws_b)},
+            }
+            sess_y: Dict[str, Any] = {
+                "session_id": "hs-scope-y",
+                "opencode_session_id": "ses_old_foreign_999",
+                "engine": "opencode",
+                "domain": "GewuResearch",
+                "scope": "scope-y",
+                "turns": [],
+            }
+            hb._sessions["hs-scope-y"] = sess_y
+            ctx, err = hb._prepare_opencode_turn(sess_y, "hello")
+            assert err is None and ctx is not None, (ctx, err)
+            assert sess_y["opencode_session_id"] == "ses_fresh_ws_a_001", sess_y
+            assert len(created_bodies) == 1 and Path(created_bodies[0]["location"]["directory"]).resolve() == ws_a
+
+            # 3) Foreign Windows drive path normalization under POSIX host_bridge must not prefix POSIX cwd
+            assert hb._norm_ws_dir_key(r"C:\Users\Alice\Gewu\\") == "c:/users/alice/gewu"
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+
 SCENARIOS: Dict[str, List[Tuple[str, Callable[[], None]]]] = {
     "space": [
         ("gateway_agent_identity_modes_and_concurrency", test_gateway_agent_identity_modes_and_concurrency),
@@ -18055,6 +18253,7 @@ SCENARIOS: Dict[str, List[Tuple[str, Callable[[], None]]]] = {
         ("webos_gewud_control_plane_hardening_sys_d7abaa95", test_webos_gewud_control_plane_hardening_sys_d7abaa95),
         ("deepseek_harness_multi_provider_qwen_token_plan_sys_d7991e6d", test_deepseek_harness_multi_provider_qwen_token_plan_sys_d7991e6d),
         ("forge_opt01_02_03_05_sys_d9d1ac10", test_forge_opt01_02_03_05_sys_d9d1ac10),
+        ("opencode_workspace_session_isolation_sys_dafec545", test_opencode_workspace_session_isolation_sys_dafec545),
     ],
     "smoke": [
         ("forge_v2_cartridge_firmware_and_ported_skills", test_forge_v2_cartridge_firmware_and_ported_skills),
@@ -18286,6 +18485,7 @@ SCENARIOS: Dict[str, List[Tuple[str, Callable[[], None]]]] = {
         ("phase1_gewuweb_separation_and_gewud_service_manager_sys_d7cfc785", test_phase1_gewuweb_separation_and_gewud_service_manager_sys_d7cfc785),
         ("phase2_modular_split_and_esm_lazy_load_sys_d7094469", test_phase2_modular_split_and_esm_lazy_load_sys_d7094469),
         ("forge_opt01_02_03_05_sys_d9d1ac10", test_forge_opt01_02_03_05_sys_d9d1ac10),
+        ("opencode_workspace_session_isolation_sys_dafec545", test_opencode_workspace_session_isolation_sys_dafec545),
     ],
 }
 
