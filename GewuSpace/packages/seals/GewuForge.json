@@ -1,5 +1,5 @@
 {
-  "assets_files_sha16": "f448545028fe8c1e",
+  "assets_files_sha16": "93c0cf0e16201d06",
   "domain_id": "GewuForge",
   "file_count": 186,
   "files": {
@@ -172,24 +172,24 @@
     "substrate/tool-catalog/workbench.py": "bd0c25a7239c3bc5",
     "workshop/__init__.py": "dc0f68d5410e91db",
     "workshop/atif_export.py": "1e3e5d81c872d9d4",
-    "workshop/blueprint_compiler.py": "e7bf74f5fb3ff2e1",
+    "workshop/blueprint_compiler.py": "5a770bb5d3521798",
     "workshop/companion.py": "5517dede43af2b01",
-    "workshop/domain_migrate.py": "e79ffa76d4085352",
+    "workshop/domain_migrate.py": "6b8a4a83d9f918ac",
     "workshop/efficiency_check.py": "f79012618f79693f",
     "workshop/engine.py": "759eb5b34a303ea4",
-    "workshop/engine_draft_certify.py": "8bc5d6c4a2335361",
-    "workshop/engine_optimize.py": "12f318eff6367769",
-    "workshop/engine_release.py": "534c436f1f57a845",
-    "workshop/fast_check.py": "d869b94dfbbc3cf8",
-    "workshop/forge_objects.py": "d920319bc1a92443",
-    "workshop/gate_dag.py": "9805fdf3653d87b6",
-    "workshop/gdb_benchmark.py": "55bb6cf206748833",
-    "workshop/naming_linter.py": "864c6c8cf10a477b",
+    "workshop/engine_draft_certify.py": "ae58d23a59832c73",
+    "workshop/engine_optimize.py": "ff6982e6efacad59",
+    "workshop/engine_release.py": "769d5d695bc0b7ec",
+    "workshop/fast_check.py": "228173365dad204d",
+    "workshop/forge_objects.py": "e39947b3bb8ef302",
+    "workshop/gate_dag.py": "321ac36210df7fc5",
+    "workshop/gdb_benchmark.py": "d57cce1f1a6a91dd",
+    "workshop/naming_linter.py": "6dca85e96b11559c",
     "workshop/sandbox_trial.py": "c5574292a8077128",
-    "workshop/space_audit.py": "d968d708e99aadeb",
+    "workshop/space_audit.py": "98b2e47ccd678e45",
     "workshop/space_lifecycle.py": "7f48ca8fce7ef984",
     "workshop/tool_linter.py": "73bde4767e4fd6d2"
   },
   "schema": "gewu.domain-assets-seal/v1",
-  "sealed_at": "2026-12-31T16:34:03Z"
+  "sealed_at": "2027-01-01T21:40:54Z"
 }

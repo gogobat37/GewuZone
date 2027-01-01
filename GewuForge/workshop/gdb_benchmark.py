@@ -1751,11 +1751,7 @@ def run_gdb_benchmark(
 
     written_report = ""
     if report_out.strip():
-        out_p = Path(report_out.strip())
-        if not out_p.is_absolute():
-            out_p = (ws_res / out_p).resolve()
-        if out_p.exists() and out_p.is_symlink():
-            raise RuntimeError("E_SYMLINK_REFUSED: --report-out 禁止指向符号链接")
+        out_p = _validate_safe_report_out(ws_res, report_out.strip())
         md_raw = render_markdown_report(clean_report)
         style_p = forge_root / "substrate/tool-catalog/md_style.py"
         if style_p.is_file() and not style_p.is_symlink():
@@ -1799,6 +1795,89 @@ def run_gdb_benchmark(
     }
 
 
+_BENCH_FORBIDDEN_OUT_PREFIXES = (
+    ".git/", "GewuSpace/", "GewuWeb/", "packs/", "packages/", "wstools/",
+    ".agents/", ".venv/", ".local/", ".runtime/identity/",
+    "GewuForge/runtime/", "GewuForge/substrate/kernel/",
+)
+_BENCH_FORBIDDEN_WS_TOP_DIRS = frozenset({
+    ".git", ".agents", ".venv", ".local", "GewuSpace", "GewuWeb",
+    "packs", "packages", "wstools", "vendor",
+})
+_BENCH_OS_SYMLINK_ROOTS = frozenset({"/var", "/tmp", "/etc", "/private", "/Volumes", "/home", "/data"})
+
+
+def _is_bench_link(p: Path) -> bool:
+    try:
+        if p.is_symlink():
+            return True
+        if os.name == "nt":
+            return bool(getattr(p.lstat(), "st_file_attributes", 0) & 0x400)
+    except OSError:
+        return False
+    return False
+
+
+def _validate_safe_report_out(ws_res: Path, raw_out: str) -> Path:
+    """Enforce workspace/volumes fence, no symlinks, and protected asset deny-list for --report-out."""
+    raw_p = Path(raw_out)
+    cand = raw_p if raw_p.is_absolute() else (ws_res / raw_p)
+    abs_p = Path(os.path.abspath(str(cand)))
+    if abs_p.exists() and _is_bench_link(abs_p):
+        raise RuntimeError("E_SYMLINK_REFUSED: --report-out 禁止指向符号链接")
+    for anc in abs_p.parents:
+        if str(anc) in _BENCH_OS_SYMLINK_ROOTS:
+            continue
+        if anc.exists() and _is_bench_link(anc):
+            raise RuntimeError(f"E_SYMLINK_REFUSED: --report-out 父路径禁止符号链接：{anc.name}")
+    dst = cand.resolve()
+    if dst == ws_res or dst in ws_res.parents:
+        raise RuntimeError("E_FORBIDDEN_OUTPUT_PATH: --report-out 禁止覆盖工作区根目录或祖先目录")
+    if dst.suffix.lower() not in (".md", ".markdown", ".json"):
+        raise RuntimeError("E_FORBIDDEN_OUTPUT_PATH: --report-out 仅允许导出 .md / .markdown / .json 报告文件")
+
+    # Resolve configured external volumes root if any
+    vbase_ext: Optional[Path] = None
+    cm_p = ws_res / "GewuSpace/tools/_common.py"
+    if cm_p.is_file() and not _is_bench_link(cm_p):
+        try:
+            cm_mod = _load_py_module("gdb_out_common", cm_p)
+            if hasattr(cm_mod, "resolve_volumes_root"):
+                vbase_ext = Path(cm_mod.resolve_volumes_root(ws_res, os.environ, "GewuForge")).resolve()
+        except Exception:  # noqa: BLE001
+            vbase_ext = None
+
+    in_ws = ws_res in dst.parents
+    in_vol = bool(vbase_ext is not None and vbase_ext in dst.parents)
+    tmp_root = Path(tempfile.gettempdir()).resolve()
+    in_tmp_sub = bool(tmp_root in dst.parents and dst.parent != tmp_root)
+    if not in_ws and not in_vol and not in_tmp_sub:
+        raise RuntimeError("E_FORBIDDEN_OUTPUT_PATH: --report-out 禁止越出当前工作区、受管数据卷或独立临时子目录围栏")
+    if in_ws:
+        rel_obj = dst.relative_to(ws_res)
+        norm_rel = rel_obj.as_posix()
+        if len(rel_obj.parts) <= 1:
+            raise RuntimeError(f"E_FORBIDDEN_OUTPUT_PATH: --report-out 禁止直接覆写工作区根目录文件：{norm_rel}")
+        top_seg = rel_obj.parts[0]
+        top_dir = ws_res / top_seg
+        is_online_dom = (
+            top_dir.is_dir()
+            and not _is_bench_link(top_dir)
+            and any((top_dir / mk).exists() for mk in ("DOMAIN.md", "domain.yaml", "blueprint.yaml", "runtime"))
+        )
+        if (
+            top_seg in _BENCH_FORBIDDEN_WS_TOP_DIRS
+            or is_online_dom
+            or norm_rel.startswith(".runtime/identity")
+            or any(norm_rel.startswith(px) or f"/{px}" in f"/{norm_rel}" for px in _BENCH_FORBIDDEN_OUT_PREFIXES)
+            or "/runtime/" in f"/{norm_rel}"
+        ):
+            raise RuntimeError(f"E_FORBIDDEN_OUTPUT_PATH: --report-out 禁止写入受控空间目录或在线业务域：{norm_rel}")
+    if dst.exists() and _is_bench_link(dst):
+        raise RuntimeError("E_SYMLINK_REFUSED: --report-out 禁止指向符号链接")
+    return dst
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     ap = argparse.ArgumentParser(
         prog="gewu forge benchmark",
@@ -1824,14 +1903,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     ws_env = os.environ.get("GEWU_WORKSPACE_ROOT", "").strip()
     ws_root = Path(ws_env).resolve() if ws_env else Path(__file__).resolve().parents[2]
     mm = (args.mount_mode or os.environ.get("GEWU_MOUNT_MODE") or "rw").strip().lower()
-    if mm == "ro" and args.report_out.strip():
+    if (mm == "ro" or str(os.environ.get("GEWU_AUDIT_READONLY") or "").strip() == "1") and args.report_out.strip():
         err_pl = {
             "ok": False,
             "guard": "GUARD: HALTED",
             "status": "GUARD: HALTED",
             "terminal": True,
             "error_code": "E_READONLY_MOUNT",
-            "message": "只读挂载模式（ro）下禁止通过 --report-out 落盘基准报告",
+            "message": "只读挂载模式（ro）或审计只读态下禁止通过 --report-out 落盘基准报告",
         }
         sys.stdout.write(json.dumps(err_pl, ensure_ascii=False) + "\n")
         return 2

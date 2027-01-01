@@ -41,15 +41,19 @@ def _resolve_vbase(ws_root: Path, domain_id: str) -> Path:
                 p = Path(raw) if Path(raw).is_absolute() else (ws_root / raw)
                 return p.resolve()
     cf = ws_root / ".runtime/volumes-config.json"
-    if cf.is_file() and not _is_link(cf):
+    if cf.exists() or _is_link(cf):
+        if _is_link(cf) or not cf.is_file():
+            raise KernelError("E_VOLUMES_CONFIG_CORRUPT", ".runtime/volumes-config.json 禁止符号链接或非常规文件", halt=True)
         try:
             obj = json.loads(cf.read_text("utf-8"))
-            vd = str((obj or {}).get("volumes_dir") or "").strip()
-            if vd:
-                p = Path(vd) if Path(vd).is_absolute() else (ws_root / vd)
-                return p.resolve()
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-            pass
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise KernelError("E_VOLUMES_CONFIG_CORRUPT", f".runtime/volumes-config.json 损坏或无法解析：{exc}", halt=True) from exc
+        if not isinstance(obj, dict):
+            raise KernelError("E_VOLUMES_CONFIG_CORRUPT", ".runtime/volumes-config.json 顶层须为 JSON 对象", halt=True)
+        vd = str(obj.get("volumes_dir") or "").strip()
+        if vd:
+            p = Path(vd) if Path(vd).is_absolute() else (ws_root / vd)
+            return p.resolve()
     return (ws_root / "volumes").resolve()
 
 

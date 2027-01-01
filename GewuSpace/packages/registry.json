@@ -40,8 +40,8 @@
     },
     "GewuForge": {
       "archived_zip": "GewuSpace/packages/archive/GewuForge-v63.zip",
-      "assets_files_sha16": "f448545028fe8c1e",
-      "assets_sealed_at": "2026-12-31T16:34:03Z",
+      "assets_files_sha16": "93c0cf0e16201d06",
+      "assets_sealed_at": "2027-01-01T21:40:54Z",
       "backup_zip": "GewuSpace/packages/archive/GewuForge-backup-20261231T163402Z-aff574.zip",
       "cli_alias": "forge",
       "conflict_preserved_usecases": [],

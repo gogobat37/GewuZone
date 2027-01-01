@@ -134,67 +134,59 @@ def _read_skill_name(skill_md: Path) -> str:
     return m.group(1).strip() if m else ""
 
 
+def _parse_yaml_safe(raw_txt: str) -> Dict[str, Any]:
+    """Parse YAML via sealed kernel.schema.parse_yaml_text (handles compact single-line dicts/lists)."""
+    import sys as _sys
+    rt_dir = str(Path(__file__).resolve().parents[1] / "runtime")
+    if rt_dir not in _sys.path:
+        _sys.path.insert(0, rt_dir)
+    from kernel.schema import parse_yaml_text
+    try:
+        doc = parse_yaml_text(raw_txt)
+        return doc if isinstance(doc, dict) else {}
+    except Exception:
+        return {}
+
+
 def _read_domain_cfg_minimal(dom_dir: Path) -> Dict[str, Any]:
-    """Read domain metadata, gates, objects, statuses & enums without importing sealed runtime."""
+    """Read domain metadata, gates, objects, statuses & enums via kernel YAML parser."""
     dmd = dom_dir / "DOMAIN.md"
     raw_dmd = dmd.read_text("utf-8", errors="ignore").replace("\r\n", "\n") if dmd.is_file() and not dmd.is_symlink() else ""
     hdr = raw_dmd[4 : raw_dmd.find("\n---\n", 4)] if (raw_dmd.startswith("---\n") and "\n---\n" in raw_dmd[4:]) else ""
     body_dmd = raw_dmd[raw_dmd.find("\n---\n", 4) + 5 :] if hdr else raw_dmd
-    pk = lambda k, d="": (m.group(1).strip() if (m := re.search(rf'^\s*{k}\s*:\s*["\']?([A-Za-z0-9_-]+)["\']?\s*$', hdr, re.M)) else d)
-    domain_id = pk("domain_id", dom_dir.name)
-    cli_alias = pk("cli_alias", dom_dir.name.lower())
+    hdr_doc = _parse_yaml_safe(hdr) if hdr else {}
+    domain_id = str(hdr_doc.get("domain_id") or dom_dir.name).strip() or dom_dir.name
+    cli_alias = str(hdr_doc.get("cli_alias") or dom_dir.name.lower()).strip() or dom_dir.name.lower()
 
     gates: List[Dict[str, str]] = []
     gfile = dom_dir / "schema/gates.yaml"
     if gfile.is_file() and not gfile.is_symlink():
-        cur_g: Optional[Dict[str, str]] = None
-        for ln in gfile.read_text("utf-8", errors="ignore").splitlines():
-            if m_id := re.match(r'^\s*-\s*id\s*:\s*["\']?([A-Za-z0-9_-]+)["\']?', ln):
-                cur_g = {"id": m_id.group(1), "name": ""}
-                gates.append(cur_g)
-            elif cur_g is not None and (m_nm := re.match(r'^\s*name\s*:\s*["\']?([^"\'#\r\n]+)["\']?', ln)):
-                if not cur_g["name"]:
-                    cur_g["name"] = m_nm.group(1).strip()
+        gdoc = _parse_yaml_safe(gfile.read_text("utf-8", errors="ignore"))
+        for g_ent in (gdoc.get("gates") or []):
+            if isinstance(g_ent, dict) and g_ent.get("id"):
+                gates.append({"id": str(g_ent["id"]).strip(), "name": str(g_ent.get("name") or "").strip()})
 
     objects: Dict[str, Dict[str, Any]] = {}
     for sf_name in ("meta.yaml", "lifecycle.yaml"):
         sf = dom_dir / "schema" / sf_name
         if not sf.is_file() or sf.is_symlink():
             continue
-        in_objs = False
-        cur_obj = ""
-        in_enums = False
-        for ln in sf.read_text("utf-8", errors="ignore").splitlines():
-            if not ln.strip() or ln.lstrip().startswith("#"):
+        sdoc = _parse_yaml_safe(sf.read_text("utf-8", errors="ignore"))
+        objs_map = sdoc.get("objects")
+        if not isinstance(objs_map, dict):
+            continue
+        for cur_obj, osp in objs_map.items():
+            if not isinstance(osp, dict):
                 continue
-            ind = len(ln) - len(ln.lstrip(" "))
-            if ind == 0:
-                in_objs = ln.strip().startswith("objects:")
-                cur_obj = ""
-                in_enums = False
-                continue
-            if not in_objs:
-                continue
-            if ind == 2 and re.match(r"^\s{2}([a-z][a-z0-9_]*)\s*:\s*$", ln):
-                cur_obj = ln.strip().rstrip(":")
-                objects.setdefault(cur_obj, {"prefix": "", "statuses": [], "enums": {}})
-                in_enums = False
-                continue
-            if not cur_obj:
-                continue
-            if ind == 4:
-                in_enums = ln.strip().startswith("enums:")
-                if m_p := re.match(r'^\s{4}prefix\s*:\s*["\']?([A-Za-z0-9_-]+)["\']?', ln):
-                    objects[cur_obj]["prefix"] = m_p.group(1).strip()
-                elif m_st := re.match(r"^\s{4}statuses\s*:\s*\[([^\]]*)\]", ln):
-                    vals = [x.strip().strip("\"'") for x in m_st.group(1).split(",") if x.strip().strip("\"'")]
-                    if vals:
-                        objects[cur_obj]["statuses"] = vals
-            elif ind == 6 and in_enums:
-                if m_en := re.match(r"^\s{6}([a-z][a-z0-9_]*)\s*:\s*\[([^\]]*)\]", ln):
-                    vals = [x.strip().strip("\"'") for x in m_en.group(2).split(",") if x.strip().strip("\"'")]
-                    if vals:
-                        objects[cur_obj]["enums"][m_en.group(1)] = vals
+            ent = objects.setdefault(str(cur_obj), {"prefix": "", "statuses": [], "enums": {}})
+            if osp.get("prefix"):
+                ent["prefix"] = str(osp["prefix"]).strip()
+            if isinstance(osp.get("statuses"), list) and osp["statuses"]:
+                ent["statuses"] = [str(x).strip() for x in osp["statuses"] if str(x).strip()]
+            if isinstance(osp.get("enums"), dict):
+                for ek, ev in osp["enums"].items():
+                    if isinstance(ev, list) and ev:
+                        ent["enums"][str(ek)] = [str(x).strip() for x in ev if str(x).strip()]
 
     stages: List[Tuple[str, str]] = []
     for m_st in _STAGE_HEADING_RE.finditer(body_dmd):

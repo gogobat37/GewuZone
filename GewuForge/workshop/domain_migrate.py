@@ -30,6 +30,7 @@ for _p in (str(_FG_ROOT / "runtime"), str(_FG_ROOT)):
     if _p not in _sys.path:
         _sys.path.insert(0, _p)
 
+from kernel.cli import verify_kernel_admin_if_initialized
 from kernel.codec import COMMON_TRACE_ORDER, KERNEL_MANAGED_ORDER, parse_card_markdown, serialize_card_markdown, sha256_16
 from kernel.schema import load_and_lint_domain
 from kernel.store import (
@@ -38,6 +39,7 @@ from kernel.store import (
     _recal_assets,
     append_devlog_record,
     assert_within_fence,
+    atomic_write_bytes,
     atomic_write_text,
     is_link_or_junction,
     scope_write_lock,
@@ -598,10 +600,10 @@ def run_domain_migration(
                     for orel, obytes in originals.items():
                         ofp = sc_root / orel
                         ofp.parent.mkdir(parents=True, exist_ok=True)
-                        atomic_write_text(ofp, obytes.decode("utf-8"))
+                        atomic_write_bytes(ofp, obytes)
                     if orig_stems_bytes is not None:
                         try:
-                            atomic_write_text(stems_p, orig_stems_bytes.decode("utf-8"))
+                            atomic_write_bytes(stems_p, orig_stems_bytes)
                         except OSError:
                             pass
                     raise KernelError(
@@ -752,8 +754,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             }
             _sys.stdout.write(json.dumps(pl, ensure_ascii=False, indent=None if opts["compact"] else 2) + "\n")
             return 0
-        if not opts["dry_run"] and str(os.environ.get("GEWU_MOUNT_MODE") or "rw").strip().lower() == "ro":
-            raise KernelError("E_READONLY_MOUNT", "当前为只读（ro）挂载，拒绝执行数据卷迁移写入；请添加 --dry-run 执行只读预演", halt=True)
+        if not opts["dry_run"] and (
+            str(os.environ.get("GEWU_MOUNT_MODE") or "rw").strip().lower() == "ro"
+            or str(os.environ.get("GEWU_AUDIT_READONLY") or "").strip() == "1"
+        ):
+            raise KernelError("E_READONLY_MOUNT", "当前为只读（ro）挂载或审计只读态，拒绝执行数据卷迁移写入；请添加 --dry-run 执行只读预演", halt=True)
+        if not opts["dry_run"]:
+            verify_kernel_admin_if_initialized(ws_root, domain_root=_FG_ROOT)
         res = run_domain_migration(
             ws_root,
             target_domain=opts["target"],

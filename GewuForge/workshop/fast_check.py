@@ -18,7 +18,8 @@ for _p in (str(_FG_ROOT / 'runtime'), str(_FG_ROOT)):
 import time
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
-from kernel.codec import COMMON_TRACE_ORDER, KERNEL_MANAGED_ORDER
+from kernel.codec import AttrDict, COMMON_TRACE_ORDER, KERNEL_MANAGED_ORDER
+from kernel.expr import ExprError, compile_and_check_expr, eval_expr
 from kernel.schema import load_and_lint_domain
 from kernel.store import IDStore, KernelError, assert_within_fence
 
@@ -65,8 +66,9 @@ def _resolve_volumes_base(ws_root: Path) -> Path:
     return ws_root / "volumes"
 
 
-def _check_markdown_and_mermaid(dom_dir: Path, style_mod: Any, mm_mod: Any) -> List[str]:
+def _check_markdown_and_mermaid(dom_dir: Path, style_mod: Any, mm_mod: Any) -> Tuple[List[str], List[str]]:
     errs: List[str] = []
+    warns: List[str] = []
     md_targets: List[Path] = []
     for top_md in ("DOMAIN.md", "AGENTS.md"):
         p = dom_dir / top_md
@@ -84,18 +86,27 @@ def _check_markdown_and_mermaid(dom_dir: Path, style_mod: Any, mm_mod: Any) -> L
         rel = mp.relative_to(dom_dir).as_posix()
         raw = mp.read_text("utf-8", errors="replace")
         if style_mod is not None:
-            _fn = getattr(style_mod, "check_markdown_text", None) or getattr(style_mod, "lint_markdown_text", None) or getattr(style_mod, "lint_text", None)
-            rep = _fn(raw, tier=1) if _fn is not None else {}
-            for issue in (rep.get("errors") or [])[:3]:
-                msg = issue.get("message") if isinstance(issue, dict) else str(issue)
-                errs.append(f"{rel}: E_MD_STYLE: {msg}")
+            if hasattr(style_mod, "check_text"):
+                raw_issues = style_mod.check_text(raw, tier=1) or []
+                for issue in list(raw_issues)[:5]:
+                    msg = issue.get("message") if isinstance(issue, dict) else str(issue)
+                    if "加粗跨度内含超过 2 个全角标点" in msg:
+                        warns.append(f"{rel}: W_MD_STYLE: {msg}")
+                    else:
+                        errs.append(f"{rel}: E_MD_STYLE: {msg}")
+            else:
+                _fn = getattr(style_mod, "check_markdown_text", None) or getattr(style_mod, "lint_markdown_text", None) or getattr(style_mod, "lint_text", None)
+                rep = _fn(raw, tier=1) if _fn is not None else {}
+                for issue in (rep.get("errors") or [])[:3]:
+                    msg = issue.get("message") if isinstance(issue, dict) else str(issue)
+                    errs.append(f"{rel}: E_MD_STYLE: {msg}")
         if mm_mod is not None and "```mermaid" in raw and hasattr(mm_mod, "lint_markdown_text"):
             mrep = mm_mod.lint_markdown_text(raw, source=rel)
             if isinstance(mrep, dict) and not mrep.get("ok", True):
                 for me in (mrep.get("errors") or [])[:3]:
                     msg = me.get("message") if isinstance(me, dict) else str(me)
                     errs.append(f"{rel}: E_MERMAID_SYNTAX: {msg}")
-    return errs
+    return errs, warns
 
 
 def _check_ro_volume_compat(ws_root: Path, domain_id: str, cfg: Mapping[str, Any]) -> Tuple[List[str], List[str], int]:
@@ -164,23 +175,111 @@ def _check_ro_volume_compat(ws_root: Path, domain_id: str, cfg: Mapping[str, Any
 _FSM_TERMINAL_HINTS = frozenset({"retired", "archived", "cancelled", "superseded", "done", "closed"})
 
 
-def _fsm_guard_sat(exprs: Sequence[str]) -> List[Dict[str, Any]]:
-    vs = sorted({v for e in exprs for v in re.findall(r"\bcard\.([A-Za-z_][A-Za-z0-9_]*)\b", e)})[:5]
+def _extract_guard_literals(exprs: Sequence[str]) -> Tuple[List[str], Dict[str, List[Any]]]:
+    """Parse expressions via AST to extract card.<field> names & comparison literal hints safely."""
+    fields: List[str] = []
+    seen_f: set[str] = set()
+    hints: Dict[str, List[Any]] = {}
+
+    def _add_field(fn: str) -> None:
+        if fn and fn not in seen_f:
+            seen_f.add(fn)
+            fields.append(fn)
+
+    def _add_hint(fn: str, val: Any) -> None:
+        lst = hints.setdefault(fn, [])
+        if not any(type(x) is type(val) and x == val for x in lst):
+            lst.append(val)
+
+    def _card_attr(node: ast.AST) -> Optional[str]:
+        if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "card":
+            return node.attr
+        return None
+
+    def _const_vals(node: ast.AST) -> List[Any]:
+        if isinstance(node, ast.Constant) and isinstance(node.value, (str, int, float, bool, type(None))):
+            return [node.value]
+        if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub) and isinstance(node.operand, ast.Constant) and isinstance(node.operand.value, (int, float)):
+            return [-node.operand.value]
+        if isinstance(node, (ast.List, ast.Tuple, ast.Set)):
+            out: List[Any] = []
+            for elt in node.elts:
+                out.extend(_const_vals(elt))
+            return out
+        return []
+
+    for e in exprs:
+        tree = compile_and_check_expr(e)
+        for node in ast.walk(tree):
+            fn = _card_attr(node)
+            if fn:
+                _add_field(fn)
+            if isinstance(node, ast.Compare):
+                lhs = node.left
+                for op, rhs in zip(node.ops, node.comparators):
+                    lf, rf = _card_attr(lhs), _card_attr(rhs)
+                    if lf and not rf:
+                        for cv in _const_vals(rhs):
+                            _add_hint(lf, cv)
+                            if isinstance(cv, int) and not isinstance(cv, bool) and isinstance(op, (ast.Lt, ast.LtE, ast.Gt, ast.GtE)):
+                                _add_hint(lf, cv - 1)
+                                _add_hint(lf, cv + 1)
+                    elif rf and not lf:
+                        for cv in _const_vals(lhs):
+                            _add_hint(rf, cv)
+                            if isinstance(cv, int) and not isinstance(cv, bool) and isinstance(op, (ast.Lt, ast.LtE, ast.Gt, ast.GtE)):
+                                _add_hint(rf, cv - 1)
+                                _add_hint(rf, cv + 1)
+                    lhs = rhs
+    return sorted(fields), hints
+
+
+def _fsm_guard_sat(exprs: Sequence[str], enums_map: Optional[Mapping[str, Sequence[Any]]] = None) -> List[Dict[str, Any]]:
+    # Strictly validate AST whitelist for every guard expression first (blocks arbitrary code execution)
+    vs_all, hints = _extract_guard_literals(exprs)
     if any(any(fn in e for fn in ("matches(", "len(", "in dicts.")) for e in exprs):
         return [{}]
-    if not vs:
-        try: return [{}] if all(bool(eval(e, {"__builtins__": {}}, {})) for e in exprs) else []
-        except Exception: return [{}]
-    doms = [[0, 1] if any(t in v for t in ("count", "num", "retry", "age")) else [False, True] for v in vs]
-    class _C:
-        def __init__(self, d: Dict[str, Any]) -> None: self._d = d
-        def __getattr__(self, k: str) -> Any: return self._d.get(k, 0)
+    if len(vs_all) > 5:
+        return [{}]
+    if not vs_all:
+        try:
+            return [{}] if all(eval_expr(e, {}, auto_blame=False).passed for e in exprs) else []
+        except ExprError:
+            return [{}]
+    doms: List[List[Any]] = []
+    for v in vs_all:
+        cands: List[Any] = []
+        if isinstance(enums_map, Mapping) and isinstance(enums_map.get(v), (list, tuple)):
+            for ev in enums_map[v]:
+                if not any(type(x) is type(ev) and x == ev for x in cands):
+                    cands.append(ev)
+        for hv in hints.get(v) or []:
+            if not any(type(x) is type(hv) and x == hv for x in cands):
+                cands.append(hv)
+        if not cands:
+            cands = [0, 1] if any(t in v for t in ("count", "num", "retry", "age")) else [False, True]
+        elif all(isinstance(x, str) for x in cands):
+            if "" not in cands:
+                cands.append("")
+            if "__other__" not in cands:
+                cands.append("__other__")
+        elif all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in cands):
+            for dv in (0, 1):
+                if not any(type(x) is int and x == dv for x in cands):
+                    cands.append(dv)
+        doms.append(cands[:8])
+    total_combos = 1
+    for d in doms:
+        total_combos *= max(1, len(d))
+    if total_combos > 512:
+        return [{}]
     sat: List[Dict[str, Any]] = []
     for vals in product(*doms):
-        env = dict(zip(vs, vals))
+        env = dict(zip(vs_all, vals))
         try:
-            if all(bool(eval(e, {"__builtins__": {}}, {"card": _C(env)})) for e in exprs): sat.append(env)
-        except Exception:
+            if all(eval_expr(e, {"card": AttrDict(env)}, auto_blame=False).passed for e in exprs):
+                sat.append(env)
+        except ExprError:
             sat.append(env)
     return sat
 
@@ -214,7 +313,11 @@ def _check_blueprint_fsm(did: str, cfg: Mapping[str, Any]) -> List[str]:
             for dst in (dsts or []):
                 glist = [str(g.get("expr") or "") for g in (tguards.get(f"{src}->{dst}") or []) if isinstance(g, dict) and g.get("expr")]
                 if glist:
-                    sat = _fsm_guard_sat(glist)
+                    try:
+                        sat = _fsm_guard_sat(glist, enums_map=sp.get("enums") if isinstance(sp.get("enums"), Mapping) else None)
+                    except ExprError as exc:
+                        errs.append(f"{did}/{oname}: E_FSM_INVALID_GUARD: 边 {src}->{dst} 守卫表达式非法（{exc.code}: {exc.message}）")
+                        continue
                     edge_sat[(str(src), str(dst))], edge_exprs[(str(src), str(dst))] = sat, glist
                     if not sat:
                         errs.append(f"{did}/{oname}: E_FSM_UNSATISFIABLE_GUARD: 边 {src}->{dst} 守卫永假")
@@ -436,7 +539,9 @@ def check_single_domain(
         errs.extend(str(e) for e in (nlint.get("errors") or []))
 
     # 4. Markdown Tier-1 & Mermaid syntax
-    errs.extend(_check_markdown_and_mermaid(dom_dir, style_mod, mm_mod))
+    md_errs, md_warns = _check_markdown_and_mermaid(dom_dir, style_mod, mm_mod)
+    errs.extend(md_errs)
+    warnings.extend(md_warns)
 
     # 4.5 Bounded FSM model check (E9-a) & Gate DAG Split-Join static safety check (OPT-02)
     if cfg:

@@ -236,7 +236,7 @@ _SECURITY_SENSITIVE_FLAGS = frozenset({
 def extract_cli_flags(rest: Sequence[str], bool_flags: frozenset[str] = KNOWN_BOOL_FLAGS) -> Tuple[Dict[str, Any], List[str]]:
     out: Dict[str, Any] = {
         "actor": None, "by": None, "badge": "", "admin_token": "", "admin_override": False,
-        "scope": None, "package": None, "project_id": None, "target": None, "space": False,
+        "scope": None, "package": None, "project_id": None, "target": None, "sandbox": None, "space": False,
         "title": None, "trace": None, "mount_mode": None, "mode": "", "first_pos": "", "second_pos": "",
         "list_only": False, "check_only": False, "has_tool_write_flag": False, "help": False,
         "template": False, "domain_wide": False, "clear": False, "no_report": False,
@@ -252,7 +252,7 @@ def extract_cli_flags(rest: Sequence[str], bool_flags: frozenset[str] = KNOWN_BO
     }
     val_direct = {
         "--actor": "actor", "--by": "by", "--scope": "scope", "--package": "package",
-        "--target": "target", "--title": "title", "--trace": "trace", "--mount-mode": "mount_mode",
+        "--target": "target", "--sandbox": "sandbox", "--title": "title", "--trace": "trace", "--mount-mode": "mount_mode",
     }
     cleaned_rest: List[str] = []
     i = 0

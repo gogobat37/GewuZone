@@ -363,6 +363,8 @@ def cmd_draft(*, runtime: Any, argv: Sequence[str], stdin_text: str = "") -> Dic
         _rtn = _rt if _rt.endswith(".py") else f"{_rt}.py"
         if not (substrate_dir / "tool-catalog" / _rtn).is_file() and not (runtime.workspace_root / "GewuSpace/tools/std-ops" / _rtn).is_file():
             raise KernelError("E_TOOL_CATALOG_MISSING", f"tool-catalog 中不存在工具脚本 '{_rtn}'")
+        if _rtn not in sel_tools:
+            sel_tools.append(_rtn)
     sel_hooks = [x.strip() for x in str(opts["hooks"]).split(",") if x.strip()] if opts.get("hooks") else list(tpl_meta.get("default_hooks") or [])
     for hf in sel_hooks:
         if not _SCRIPT_STEM_RE.fullmatch(hf):
@@ -511,6 +513,9 @@ def _draft_in_lock(
         sel_tool_names: List[str] = []
         for tf in sel_tools:
             tname = tf if tf.endswith(".py") else f"{tf}.py"
+            if tname in linter_mod.STD_OPS_TOOLS:
+                sel_tool_names.append(tname)
+                continue
             tsrc = assert_within_fence(tool_cat, tool_cat / tname)
             if not tsrc.is_file() or tsrc.is_symlink():
                 raise KernelError("E_TOOL_CATALOG_MISSING", f"tool-catalog 中不存在工具脚本 '{tname}'")
@@ -534,7 +539,7 @@ def _draft_in_lock(
             _write_stage_text(pkg_dir / "blueprint.yaml", bp_txt)
             rendered_files.append("blueprint.yaml")
         bp_comp = _bp_draft_mod.compile_domain_blueprint(pkg_dir, check_only=False)
-        for _cf in bp_comp.get("written_files") or []:
+        for _cf in (bp_comp.get("written") or bp_comp.get("written_files") or []):
             if _cf not in rendered_files:
                 rendered_files.append(_cf)
 
@@ -1362,17 +1367,101 @@ def _assert_no_shadow_storage_write(
     before: Tuple[Dict[str, str], int],
     after: Tuple[Dict[str, str], int],
     script_label: str,
+    *,
+    scope_dir: Optional[Path] = None,
+    sys_dir_name: str = "90-system",
 ) -> None:
     b_map, b_dl = before
     a_map, a_dl = after
-    if b_map == a_map or a_dl > b_dl:
+    if b_map == a_map:
         return
     changed = sorted({k for k in (set(b_map) | set(a_map)) if b_map.get(k) != a_map.get(k)})
-    raise KernelError(
-        "E_SHADOW_STORAGE_WRITE",
-        f"盒外脚本 '{script_label}' 运行期间发生未在 devlog.jsonl 登记网关事务的正式卷写盘（违规文件：{', '.join(changed[:5])}）",
-        halt=True,
+    if a_dl <= b_dl or scope_dir is None:
+        raise KernelError(
+            "E_SHADOW_STORAGE_WRITE",
+            f"盒外脚本 '{script_label}' 运行期间发生未在 devlog.jsonl 登记网关事务的正式卷写盘（违规文件：{', '.join(changed[:5])}）",
+            halt=True,
+        )
+
+    # Verify EVERY changed formal-volume file is accounted for by new kernel devlog transactions
+    dl_p = scope_dir / sys_dir_name / "logs/devlog.jsonl"
+    new_dl_lines: List[str] = []
+    if dl_p.is_file() and not dl_p.is_symlink():
+        all_dl = [ln for ln in dl_p.read_text("utf-8", errors="ignore").splitlines() if ln.strip()]
+        new_dl_lines = all_dl[b_dl:]
+    logged_ids: Set[str] = set()
+    id_tok_re = re.compile(r"\b[A-Za-z][A-Za-z0-9_]*-[A-Za-z0-9]{4,16}\b")
+    for raw_ln in new_dl_lines:
+        try:
+            ent = json.loads(raw_ln)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(ent, dict):
+            continue
+        for k_id in ("saved_ids", "targets", "ids", "relocated_ids"):
+            vals = ent.get(k_id)
+            if isinstance(vals, list):
+                logged_ids.update(str(x).strip() for x in vals if str(x).strip())
+        for k_s in ("id", "card_id", "target"):
+            if ent.get(k_s):
+                logged_ids.add(str(ent[k_s]).strip())
+        summ = str(ent.get("summary") or "")
+        for m_id in id_tok_re.finditer(summ):
+            logged_ids.add(m_id.group(0))
+
+    stems_p = scope_dir / sys_dir_name / "state/card-stems.json"
+    known_stems: Dict[str, str] = {}
+    if stems_p.is_file() and not stems_p.is_symlink():
+        try:
+            st_obj = json.loads(stems_p.read_text("utf-8"))
+            if isinstance(st_obj, dict):
+                known_stems = {str(k): str(v) for k, v in st_obj.items()}
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            known_stems = {}
+    known_stem_vals = set(known_stems.values())
+
+    allowed_sys_prefixes = (
+        f"{sys_dir_name}/state/",
+        f"{sys_dir_name}/decisions/",
+        f"{sys_dir_name}/history/",
+        "00-index/",
     )
+    from kernel.codec import parse_card_markdown
+    rogue_files: List[str] = []
+    for rel in changed:
+        if rel.startswith(allowed_sys_prefixes):
+            continue
+        fp = scope_dir / rel
+        if not fp.is_file() or fp.is_symlink() or fp.suffix.lower() != ".md":
+            # Any deleted or non-markdown formal file must correspond to a logged card ID
+            stem_del = PurePosixPath(rel).stem
+            if not any(lid and (stem_del == lid or stem_del.startswith(f"{lid}-")) for lid in logged_ids):
+                rogue_files.append(rel)
+            continue
+        try:
+            c_meta, c_body, _ = parse_card_markdown(fp.read_text("utf-8"))
+        except Exception:
+            rogue_files.append(rel)
+            continue
+        cid = str(c_meta.get("id") or "").strip()
+        uid = str(c_meta.get("uid") or cid).strip()
+        bsha = str(c_meta.get("body_sha256") or "").strip()
+        calc_sha = sha256_16(c_body.strip())
+        stem_f = PurePosixPath(rel).stem
+        in_stems = (
+            (cid in known_stems or uid in known_stems)
+            and (rel in known_stem_vals or stem_f in known_stem_vals)
+        )
+        in_devlog = bool(cid and (cid in logged_ids or uid in logged_ids))
+        if not (in_devlog and in_stems and bsha and bsha == calc_sha):
+            rogue_files.append(rel)
+
+    if rogue_files:
+        raise KernelError(
+            "E_SHADOW_STORAGE_WRITE",
+            f"盒外脚本 '{script_label}' 运行期间发生未在 devlog.jsonl 登记或账本失配的正式卷旁路写盘（违规文件：{', '.join(rogue_files[:5])}）",
+            halt=True,
+        )
 
 
 def _execute_sandbox_certification(
@@ -1518,7 +1607,7 @@ def _execute_sandbox_certification(
         snap_before = _snapshot_formal_volume(scope_dir, sys_dir_name, exp_dir_name)
         proc_s = subprocess.run(cmd_argv, capture_output=True, text=True, encoding="utf-8", errors="replace", env=env_s, timeout=timeout_s, check=False)
         snap_after = _snapshot_formal_volume(scope_dir, sys_dir_name, exp_dir_name)
-        _assert_no_shadow_storage_write(snap_before, snap_after, label)
+        _assert_no_shadow_storage_write(snap_before, snap_after, label, scope_dir=scope_dir, sys_dir_name=sys_dir_name)
         return proc_s
 
     # Cold-start + active_workbenches check + dynamic shadow-write sandbox audit
@@ -2205,7 +2294,17 @@ def _execute_sandbox_certification(
     w_fail = sum(1 for w in workloads_log if w.get("status") == "FAIL")
     w_na = sum(1 for w in workloads_log if w.get("status") == "NOT_APPLICABLE")
     w_nrun = sum(1 for w in workloads_log if w.get("status") == "NOT_RUN")
+    fw_sha16 = ""
+    mf_p = pkg_dir / "runtime/substrate-manifest.json"
+    if mf_p.is_file() and not mf_p.is_symlink():
+        try:
+            mf_obj = json.loads(mf_p.read_text("utf-8"))
+            if isinstance(mf_obj, dict) and isinstance(mf_obj.get("files"), dict):
+                fw_sha16 = sha256_16(json.dumps(mf_obj["files"], ensure_ascii=False, sort_keys=True))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            fw_sha16 = ""
     return {
+        "firmware_files_sha16": fw_sha16,
         "total_cli_calls": total_calls,
         "zero_deadlock_rate": zdr,
         "param_fix_rate": round(param_fix_calls * 100.0 / max(1, total_calls), 2),

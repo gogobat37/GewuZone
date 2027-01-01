@@ -1761,9 +1761,9 @@ def _inspect_domain_dispatch_inner(ws_root: Path, env: Mapping[str, str], domain
     is_strict_human_gate_or_pub = (
         bool(flags["admin_override"]) or bool(flags["has_human_pre_review"])
         or (raw_cmd == "gate" and flags["mode"] in ("human-signoff", "freeze", "mandate", "reopen-revision"))
-        or (raw_cmd == "ops" and flags["mode"] == "shadow-apply")
-        or (raw_cmd == "ops" and flags["mode"] == "delete-scope" and bool(flags.get("force")))
+        or (raw_cmd == "ops" and (flags["mode"] == "shadow-apply" or (flags["mode"] == "delete-scope" and bool(flags.get("force")))))
         or (raw_cmd == "publish" and not bool(flags.get("check_drift")))
+        or (raw_cmd == "promote-pack" and not bool(flags.get("sandbox"))) or (raw_cmd == "migrate" and not bool(flags.get("check_only")))
     )
     is_human_action = (
         is_strict_human_gate_or_pub

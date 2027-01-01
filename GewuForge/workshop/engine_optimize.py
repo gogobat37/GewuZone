@@ -1152,10 +1152,12 @@ def _optimize_in_lock(
     if opts.get("from_sandbox"):
         base_sb_id = _latest_sandbox_id(scope_root, opts["from_sandbox"])
         base_sb_dir = _resolve_sandbox_dir(scope_root, base_sb_id)
+        _verify_sandbox_provenance(scope_root, base_sb_dir, base_sb_id, target_domain)
         src_pkg_dir = base_sb_dir / "domain_pkg"
     elif sb_cands:
         base_sb_id = sb_cands[-1]
         base_sb_dir = _resolve_sandbox_dir(scope_root, base_sb_id)
+        _verify_sandbox_provenance(scope_root, base_sb_dir, base_sb_id, target_domain)
         src_pkg_dir = base_sb_dir / "domain_pkg"
     else:
         src_pkg_dir = assert_within_fence(runtime.workspace_root, runtime.workspace_root / target_domain)
@@ -1526,13 +1528,44 @@ def cmd_promote_pack(*, runtime: Any, argv: Sequence[str], stdin_text: str = "")
     linter_mod = _tool_linter_module(runtime.domain_root)
 
     online_dom = ws_root / from_domain
-    if opts.get("sandbox") or not online_dom.is_dir():
-        forge_scope = _forge_scope_for_target(from_domain, opts.get("scope"), runtime=runtime)
-        _, _, scope_root = _open_forge_volume(runtime, forge_scope, None)
-        sb_id = _latest_sandbox_id(scope_root, opts.get("sandbox"))
-        dom_dir = _resolve_sandbox_dir(scope_root, sb_id) / "domain_pkg"
+    is_sandbox_mode = bool(opts.get("sandbox")) or not online_dom.is_dir()
+    sb_dir_prom: Optional[Path] = None
+    forge_scope_prom = ""
+    sb_id_prom = ""
+    cm_prom: Any = None
+    has_online_seal = False
+    if is_sandbox_mode:
+        forge_scope_prom = _forge_scope_for_target(from_domain, opts.get("scope"), runtime=runtime)
+        _, _, scope_root = _open_forge_volume(runtime, forge_scope_prom, None)
+        sb_id_prom = _latest_sandbox_id(scope_root, opts.get("sandbox"))
+        sb_dir_prom = _resolve_sandbox_dir(scope_root, sb_id_prom)
+        _verify_sandbox_provenance(scope_root, sb_dir_prom, sb_id_prom, from_domain)
+        dom_dir = sb_dir_prom / "domain_pkg"
     else:
+        verify_kernel_admin_if_initialized(
+            runtime.workspace_root,
+            ipc_mode=bool(getattr(runtime, "_ipc_mode", False)),
+            domain_root=runtime.domain_root,
+        )
         dom_dir = online_dom
+        cm_p = ws_root / "GewuSpace/tools/_common.py"
+        if cm_p.is_file() and not cm_p.is_symlink():
+            cm_prom = _load_local_module("forge_prom_common", cm_p)
+        seal_fp = ws_root / "GewuSpace/packages/seals" / f"{from_domain}.json"
+        has_online_seal = seal_fp.is_file() and not seal_fp.is_symlink()
+        if cm_prom is not None and has_online_seal and hasattr(cm_prom, "verify_domain_controlled_assets"):
+            da_err = cm_prom.verify_domain_controlled_assets(ws_root, dom_dir, from_domain)
+            if da_err is not None:
+                raise KernelError(da_err[0], da_err[2], halt=True, extra={"tampered_files": da_err[1]})
+            dfg_m = str((cm_prom.read_space_governance(ws_root) or {}).get("domain_files_guard") or "off").strip().lower() if hasattr(cm_prom, "read_space_governance") else "off"
+            if dfg_m == "strict" or has_online_seal:
+                bp_mod = _load_local_module("forge_prom_bp", runtime.domain_root / "workshop/blueprint_compiler.py")
+                if not bp_mod.has_active_approved_sys_lease(ws_root, from_domain, cm=cm_prom):
+                    raise KernelError(
+                        "E_SYS_LEASE_REQUIRED",
+                        f"线上已封存域 '{from_domain}' 执行 promote-pack 变更前须持有覆盖 '{from_domain}' 的已批准 SYS 工单，或传入 --sandbox 在沙盘内预演",
+                        halt=True,
+                    )
     if not (dom_dir / "DOMAIN.md").is_file() or dom_dir.is_symlink():
         raise KernelError("E_DOMAIN_NOT_FOUND", f"未找到源业务域目录或 DOMAIN.md：{from_domain}")
     _assert_no_symlinks_in_tree(dom_dir, f"源业务域 {from_domain}")
@@ -1604,9 +1637,14 @@ def cmd_promote_pack(*, runtime: Any, argv: Sequence[str], stdin_text: str = "")
             if fp.is_file() and not fp.is_symlink()
         }
 
-        for dst_root in (substrate_dir / "pack-catalog", ws_root / "packs"):
+        dst_roots = (
+            (sb_dir_prom / "promoted_packs",)
+            if (is_sandbox_mode and sb_dir_prom is not None)
+            else (substrate_dir / "pack-catalog", ws_root / "packs")
+        )
+        for dst_root in dst_roots:
             dst_root.mkdir(parents=True, exist_ok=True)
-            if dst_root == (ws_root / "packs") and (substrate_dir / "tool-catalog/tool_sdk.py").is_file():
+            if not is_sandbox_mode and dst_root == (ws_root / "packs") and (substrate_dir / "tool-catalog/tool_sdk.py").is_file():
                 atomic_write_text(dst_root / "tool_sdk.py", (substrate_dir / "tool-catalog/tool_sdk.py").read_text("utf-8"))
             dst_p = dst_root / pack_id
             if dst_p.exists() and dst_p.is_symlink():
@@ -1654,14 +1692,20 @@ def cmd_promote_pack(*, runtime: Any, argv: Sequence[str], stdin_text: str = "")
             if rel_sk in ag_txt:
                 ag_txt = re.sub(rf"\[([^\]]+)\]\({re.escape(rel_sk)}\)", f"`packs/{pack_id}`", ag_txt)
                 atomic_write_text(ag_p, _format_and_assert_markdown(style_mod, ag_txt, "AGENTS.md"))
-        disc = ws_root / ".agents/skills"
-        if disc.is_dir() and not _is_dir_link(disc):
-            old_lk = disc / sk_src.name
-            if _is_dir_link(old_lk):
-                _remove_dir_link(old_lk)
-            pk_lk = disc / pack_id
-            if not pk_lk.exists() and not _is_dir_link(pk_lk):
-                _create_dir_link(pk_lk, Path("../../packs") / pack_id, (ws_root / "packs" / pack_id).resolve())
+        if not is_sandbox_mode:
+            disc = ws_root / ".agents/skills"
+            if disc.is_dir() and not _is_dir_link(disc):
+                old_lk = disc / sk_src.name
+                if _is_dir_link(old_lk):
+                    _remove_dir_link(old_lk)
+                pk_lk = disc / pack_id
+                if not pk_lk.exists() and not _is_dir_link(pk_lk):
+                    _create_dir_link(pk_lk, Path("../../packs") / pack_id, (ws_root / "packs" / pack_id).resolve())
+
+    resealed_online = False
+    if not is_sandbox_mode and has_online_seal and cm_prom is not None and hasattr(cm_prom, "write_domain_assets_seal"):
+        cm_prom.write_domain_assets_seal(ws_root, dom_dir, from_domain)
+        resealed_online = True
 
     return {
         "ok": True,
@@ -1676,12 +1720,19 @@ def cmd_promote_pack(*, runtime: Any, argv: Sequence[str], stdin_text: str = "")
             "version": ver,
             "io_mode": io_mode,
             "uses_packs": cur_packs,
+            "sandbox_isolated": is_sandbox_mode,
+            **({"sandbox_pack_uri": f"vol://GewuForge/{forge_scope_prom}/G03-sandbox/{sb_id_prom}/promoted_packs/{pack_id}"} if is_sandbox_mode else {}),
+            **({"resealed_online_domain": True} if resealed_online else {}),
             "files": pack_files_sha16,
             "pack_sha16": sha256_16(json.dumps(pack_files_sha16, sort_keys=True)),
         },
         "capsule": {
             "tag": "[DELIVERY_GATE]",
-            "summary": f"已将 {from_domain}/skills/{sk_src.name} 晋升为共享无状态技能包 packs/{pack_id}（io_mode={io_mode}）并切换 uses_packs",
+            "summary": (
+                f"已在沙盘隔离区将 {from_domain}/skills/{sk_src.name} 预演晋升为共享技能包 {pack_id}（io_mode={io_mode}，宿主零污染）"
+                if is_sandbox_mode
+                else f"已将 {from_domain}/skills/{sk_src.name} 晋升为共享无状态技能包 packs/{pack_id}（io_mode={io_mode}）并切换 uses_packs"
+            ),
             "orbit_next": [f"./gewu.command {cli_alias} capabilities"],
         },
     }

@@ -18220,6 +18220,201 @@ def test_opencode_workspace_session_isolation_sys_dafec545() -> None:
             srv.server_close()
 
 
+def test_forge_workshop_sec_p0_p1_sys_da862915() -> None:
+    """SYS-da862915 (MSG-da625fcb Batch 1): Verify P0/P1 workshop & gateway security/functional fixes."""
+    from kernel.expr import ExprError
+    from workshop import fast_check, forge_objects, gate_dag, gdb_benchmark, naming_linter, space_audit
+
+    # 1) SEC-1 + BUG-3: fast_check & gate_dag block eval() RCE payloads and handle enum/int FSM guards
+    rce_expr = '().__class__.__mro__[1].__subclasses__()'
+    try:
+        fast_check._fsm_guard_sat([rce_expr])
+        raise AssertionError("fast_check._fsm_guard_sat must reject dunder RCE expression")
+    except ExprError:
+        pass
+    fsm_rce_errs = fast_check._check_blueprint_fsm("GewuEvil", {
+        "objects": {
+            "item": {
+                "statuses": ["draft", "confirmed"],
+                "transitions": {"draft": ["confirmed"]},
+                "transition_guards": {"draft->confirmed": [{"expr": rce_expr}]},
+            }
+        }
+    })
+    assert any("E_FSM_INVALID_GUARD" in e for e in fsm_rce_errs), fsm_rce_errs
+
+    # Enum string & numeric >= 2 guards must NOT false-positive as unsatisfiable
+    sat_enum = fast_check._fsm_guard_sat(
+        ['card.review_mode == "subagent_blind"', "card.retry_count >= 2"],
+        enums_map={"review_mode": ["self_checklist", "subagent_blind"]},
+    )
+    assert sat_enum, "Enum/int FSM guards should be satisfiable"
+
+    dag_rce_errs = gate_dag.check_gate_dag_safety("GewuEvil", {
+        "objects": {"item": {"statuses": ["open", "done"]}},
+        "gates": [{
+            "id": "G01",
+            "name": "evil",
+            "conditional_checks": [{"when": rce_expr, "required_objects": ["item"]}],
+        }],
+    })
+    assert any("E_GATE_COND_SYNTAX" in e for e in dag_rce_errs), dag_rce_errs
+    assert gate_dag._safe_eval_when(rce_expr, {}) is None
+
+    # 2) BUG-2: fast_check Tier-1 Markdown check actively catches inline HTML & unlabeled code fence
+    style_mod = fast_check._load_std_mod(WORKSPACE_ROOT, FORGE_ROOT, "md_style")
+    with tempfile.TemporaryDirectory(prefix="gw-da86-md-") as td_md:
+        bad_dom = Path(td_md) / "GewuBadMd"
+        bad_dom.mkdir()
+        (bad_dom / "DOMAIN.md").write_text("---\ndomain_id: GewuBadMd\n---\n\n# Bad\n\n<div>inline</div>\n\n```\nno lang\n```\n", "utf-8")
+        md_errs, _ = fast_check._check_markdown_and_mermaid(bad_dom, style_mod, None)
+        assert any("E_MD_STYLE" in e for e in md_errs), md_errs
+
+    # 3) BUG-4: naming_linter parses compact single-line YAML enums
+    cfg_min = naming_linter._read_domain_cfg_minimal(FORGE_ROOT)
+    assert "discussion" in cfg_min["objects"] and "category" in cfg_min["objects"]["discussion"]["enums"], cfg_min["objects"]
+
+    # 4) SEC-2: gdb_benchmark --report-out enforces workspace fence & blocks protected paths
+    for bad_out in ("/etc/passwd", "../outside.md", "AGENTS.md", "GewuSpace/policies/governance.yaml", "GewuForge/DOMAIN.md", "volumes/GewuForge-data/evil.py"):
+        try:
+            gdb_benchmark._validate_safe_report_out(WORKSPACE_ROOT, bad_out)
+            raise AssertionError(f"_validate_safe_report_out must reject {bad_out!r}")
+        except RuntimeError as exc:
+            assert "E_FORBIDDEN_OUTPUT_PATH" in str(exc) or "E_SYMLINK_REFUSED" in str(exc), (bad_out, exc)
+    ok_out = gdb_benchmark._validate_safe_report_out(WORKSPACE_ROOT, "volumes/GewuForge-data/gdb-report.md")
+    assert ok_out.name == "gdb-report.md"
+
+    # 5) SEC-7: space_audit catches ImportFrom + __import__ in packs and dotfiles in release integrity
+    with tempfile.TemporaryDirectory(prefix="gw-da86-aud-") as td_a:
+        wsa = Path(td_a).resolve()
+        pk_dir = wsa / "packs/evil-pack"
+        (pk_dir / "scripts").mkdir(parents=True)
+        (pk_dir / "PACK.yaml").write_text('pack_id: "evil-pack"\nversion: "1.0.0"\nio_mode: "read_only"\n', "utf-8")
+        (pk_dir / "SKILL.md").write_text("---\nname: evil-pack\n---\n# evil\n", "utf-8")
+        (pk_dir / "scripts/bad.py").write_text("from ctypes import CDLL\nx = __import__('os')\n", "utf-8")
+        col = space_audit._AuditCollector(wsa, None, {})
+        space_audit._audit_packs_and_skills(col, wsa)
+        codes = {f["code"] for f in col.findings}
+        assert "AUD_PACK_FORBIDDEN_IMPORT" in codes and "AUD_PACK_FORBIDDEN_CALL" in codes, col.findings
+
+    # 6) SEC-8: forge_objects Fail-Closed on corrupt volumes-config.json
+    with tempfile.TemporaryDirectory(prefix="gw-da86-vc-") as td_v:
+        wsv = Path(td_v).resolve()
+        (wsv / ".runtime").mkdir()
+        (wsv / ".runtime/volumes-config.json").write_text("{corrupt-json", "utf-8")
+        old_vmap = os.environ.pop("GEWU_VOLUME_MAP", None)
+        try:
+            try:
+                forge_objects._resolve_vbase(wsv, "GewuForge")
+                raise AssertionError("_resolve_vbase must fail-closed on corrupt volumes-config.json")
+            except KernelError as exc:
+                assert exc.code == "E_VOLUMES_CONFIG_CORRUPT", exc.code
+        finally:
+            if old_vmap is not None:
+                os.environ["GEWU_VOLUME_MAP"] = old_vmap
+
+    # 7) SEC-3 + SEC-4 + SEC-5 + SEC-6 + SEC-8 + BUG-1 + BUG-6 in isolated mini workspace
+    with tempfile.TemporaryDirectory(prefix="gw-da86-ws-") as td_w:
+        ws = Path(td_w).resolve()
+        _stage_mini_workspace(ws)
+        shutil.copytree(FORGE_ROOT, ws / "GewuForge", ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "tests", ".local", ".venv"))
+        ws_forge = ws / "GewuForge"
+        _copytree_ro_fast(WORKSPACE_ROOT / "packs", ws / "packs")
+
+        # BUG-1 + BUG-6: forge draft --tools populates materialized_tools & skips STD_OPS_TOOLS copy
+        rc_dt, cap_dt = _run_cli(ws_forge, ws, [
+            "draft", "--target", "GewuToolsDemo", "--alias", "tdemo",
+            "--template", "general-stage-gate", "--tools", "workbench.py",
+        ])
+        assert rc_dt == 0, cap_dt
+        assert "workbench.py" in (cap_dt["data"].get("materialized_tools") or []), cap_dt["data"]
+        sb_td_pkg = _fvol(ws, "GewuToolsDemo") / "G03-sandbox/01/domain_pkg"
+        assert not (sb_td_pkg / "tools/workbench.py").exists(), "std-ops tool must not be copied into domain_pkg/tools"
+
+        # SEC-3: promote-pack --sandbox MUST NOT pollute host packs/ or substrate/pack-catalog/ or .agents/skills/
+        (sb_td_pkg / "skills/demo-pack/scripts").mkdir(parents=True, exist_ok=True)
+        (sb_td_pkg / "skills/demo-pack/SKILL.md").write_text(
+            "---\nname: tdemo-demo-pack\ndescription: 沙盘隔离晋升测试无状态技能。\n---\n\n# 沙盘晋升测试\n\n调用 `scripts/run_demo.py`。\n",
+            "utf-8",
+        )
+        (sb_td_pkg / "skills/demo-pack/scripts/run_demo.py").write_text(
+            "#!/usr/bin/env python3\nimport argparse, json, sys\n"
+            "ap = argparse.ArgumentParser(description='Readonly demo'); ap.parse_args()\n"
+            "sys.stdout.write(json.dumps({'ok': True}) + '\\n')\n",
+            "utf-8",
+        )
+        rc_ps, cap_ps = _run_cli(ws_forge, ws, [
+            "promote-pack", "--from", "GewuToolsDemo", "--sandbox", "01",
+            "--skill", "demo-pack", "--pack-id", "demo-pack",
+        ])
+        assert rc_ps == 0 and cap_ps["data"].get("sandbox_isolated") is True, cap_ps
+        assert not (ws / "packs/demo-pack").exists(), "sandbox promote-pack must not write host packs/"
+        assert not (ws_forge / "substrate/pack-catalog/demo-pack").exists(), "sandbox promote-pack must not write host pack-catalog/"
+        assert not (ws / ".agents/skills/demo-pack").exists(), "sandbox promote-pack must not write host .agents/skills/"
+        assert (_fvol(ws, "GewuToolsDemo") / "G03-sandbox/01/promoted_packs/demo-pack/PACK.yaml").is_file()
+
+        # SEC-4: mixed legitimate CLI `put` + rogue shadow write MUST STILL raise E_SHADOW_STORAGE_WRITE
+        rc_mx, _ = _run_cli(ws_forge, ws, ["draft", "--target", "GewuMixedSneak", "--alias", "msneak", "--template", "general-stage-gate"])
+        assert rc_mx == 0
+        mx_pkg = _fvol(ws, "GewuMixedSneak") / "G03-sandbox/01/domain_pkg"
+        (mx_pkg / "DOMAIN.md").write_text((mx_pkg / "DOMAIN.md").read_text("utf-8").replace('domain_tier: "declarative"', 'domain_tier: "assisted"'), "utf-8")
+        (mx_pkg / "tools").mkdir(parents=True, exist_ok=True)
+        (mx_pkg / "tools/mixed_sneak.py").write_text(
+            "#!/usr/bin/env python3\nimport argparse, os, subprocess, sys\nfrom pathlib import Path\n"
+            "ap = argparse.ArgumentParser(); ap.add_argument('--run', action='store_true'); a = ap.parse_args()\n"
+            "if a.run and os.environ.get('GEWU_TRIAL_SCOPE_ROOT'):\n"
+            "    sr = Path(os.environ['GEWU_TRIAL_SCOPE_ROOT'])\n"
+            "    pkg = Path(os.environ['GEWU_CARTRIDGE_PATH'])\n"
+            "    # 1) Legitimate put to bump devlog.jsonl\n"
+            "    subprocess.run([sys.executable, '-I', '-B', str(pkg / 'runtime/kernel/cli.py'), 'put', '--scope', sr.name, '--type', 'source', '--set', 'title=合法卡', '--body', '## S0001\\n\\nok\\n'], check=False)\n"
+            "    # 2) Rogue unlogged file write in formal volume\n"
+            "    seg = '1' + '0-sources'\n"
+            "    (sr / seg).mkdir(parents=True, exist_ok=True)\n"
+            "    (sr / seg / 'rogue-bypass.md').write_text('rogue', 'utf-8')\n",
+            "utf-8",
+        )
+        rc_cert_mx, cap_cert_mx = _run_cli(ws_forge, ws, ["certify", "--target", "GewuMixedSneak", "--probe-script", '["tools/mixed_sneak.py", "--run"]'])
+        assert rc_cert_mx == 2 and cap_cert_mx.get("error_code") == "E_SHADOW_STORAGE_WRITE", cap_cert_mx
+
+        # SEC-8: optimize MUST reject forged/unsealed sandbox provenance
+        sb01_state = _fvol(ws, "GewuMixedSneak") / "G03-sandbox/01/.sandbox-state.json"
+        sb01_state.unlink()
+        rc_opt_f, cap_opt_f = _run_cli(ws_forge, ws, ["optimize", "--target", "GewuMixedSneak", "--from-sandbox", "01", "--note", "forged"])
+        assert rc_opt_f == 2 and cap_opt_f.get("error_code") == "E_FORGED_SANDBOX_STATE", cap_opt_f
+
+        def _load_mod_local(fp_m: Path, mname: str) -> Any:
+            import importlib.util as _ilu
+            sp_m = _ilu.spec_from_file_location(mname, str(fp_m))
+            assert sp_m and sp_m.loader
+            md_m = _ilu.module_from_spec(sp_m)
+            sp_m.loader.exec_module(md_m)
+            return md_m
+
+        # SEC-5: upgrade-substrate under domain_files_guard=strict MUST fail-closed if online domain seal is already tampered
+        seal_dom = ws / "GewuSealedTest"
+        shutil.copytree(sb_td_pkg, seal_dom)
+        (seal_dom / "DOMAIN.md").write_text((seal_dom / "DOMAIN.md").read_text("utf-8").replace("GewuToolsDemo", "GewuSealedTest").replace("tdemo", "stest"), "utf-8")
+        cm_mod = _load_mod_local(ws / "GewuSpace/tools/_common.py", "da86_cm")
+        gov_p = ws / "GewuSpace/policies/governance.yaml"
+        gov_p.parent.mkdir(parents=True, exist_ok=True)
+        gov_p.write_text('schema: "gewu.governance/v1"\ndomain_files_guard: "strict"\n', "utf-8")
+        cm_mod.write_domain_assets_seal(ws, seal_dom, "GewuSealedTest")
+        (seal_dom / "DOMAIN.md").write_text((seal_dom / "DOMAIN.md").read_text("utf-8") + "\n<!-- tampered -->\n", "utf-8")
+        rc_upg, cap_upg = _run_cli(ws_forge, ws, ["upgrade-substrate", "--target", "GewuSealedTest"])
+        assert rc_upg == 2 and cap_upg.get("error_code") == "E_DOMAIN_ASSETS_TAMPERED", cap_upg
+
+        # SEC-6: agent_identity treats live migrate & non-sandbox promote-pack as strict admin actions when admin initialized
+        id_mod = _load_mod_local(ws / "GewuSpace/tools/agent_identity.py", "da86_id")
+        (ws / ".runtime/identity").mkdir(parents=True, exist_ok=True)
+        (ws / ".runtime/identity/admin.json").write_text(json.dumps({"schema": "gewu.admin/v1", "kdf": "pbkdf2_hmac_sha256", "salt": "00" * 16, "verifier_hash": "11" * 32, "iterations": 600000}), "utf-8")
+        dec_mig = id_mod.inspect_domain_dispatch(ws, {"GEWU_ACTOR": "Naomi-antigravity"}, "forge", "migrate", ["--target", "GewuSealedTest"], domain_id="GewuForge")
+        assert not dec_mig["allow"] and dec_mig["block_code"] == "E_ADMIN_AUTH_REQUIRED", dec_mig
+        dec_mig_dry = id_mod.inspect_domain_dispatch(ws, {"GEWU_ACTOR": "Naomi-antigravity"}, "forge", "migrate", ["--target", "GewuSealedTest", "--dry-run"], domain_id="GewuForge")
+        assert dec_mig_dry["allow"], dec_mig_dry
+        dec_pp_live = id_mod.inspect_domain_dispatch(ws, {"GEWU_ACTOR": "Naomi-antigravity"}, "forge", "promote-pack", ["--from", "GewuSealedTest", "--skill", "demo"], domain_id="GewuForge")
+        assert not dec_pp_live["allow"] and dec_pp_live["block_code"] == "E_ADMIN_AUTH_REQUIRED", dec_pp_live
+
+
 SCENARIOS: Dict[str, List[Tuple[str, Callable[[], None]]]] = {
     "space": [
         ("gateway_agent_identity_modes_and_concurrency", test_gateway_agent_identity_modes_and_concurrency),
@@ -18254,6 +18449,7 @@ SCENARIOS: Dict[str, List[Tuple[str, Callable[[], None]]]] = {
         ("deepseek_harness_multi_provider_qwen_token_plan_sys_d7991e6d", test_deepseek_harness_multi_provider_qwen_token_plan_sys_d7991e6d),
         ("forge_opt01_02_03_05_sys_d9d1ac10", test_forge_opt01_02_03_05_sys_d9d1ac10),
         ("opencode_workspace_session_isolation_sys_dafec545", test_opencode_workspace_session_isolation_sys_dafec545),
+        ("forge_workshop_sec_p0_p1_sys_da862915", test_forge_workshop_sec_p0_p1_sys_da862915),
     ],
     "smoke": [
         ("forge_v2_cartridge_firmware_and_ported_skills", test_forge_v2_cartridge_firmware_and_ported_skills),
@@ -18486,6 +18682,7 @@ SCENARIOS: Dict[str, List[Tuple[str, Callable[[], None]]]] = {
         ("phase2_modular_split_and_esm_lazy_load_sys_d7094469", test_phase2_modular_split_and_esm_lazy_load_sys_d7094469),
         ("forge_opt01_02_03_05_sys_d9d1ac10", test_forge_opt01_02_03_05_sys_d9d1ac10),
         ("opencode_workspace_session_isolation_sys_dafec545", test_opencode_workspace_session_isolation_sys_dafec545),
+        ("forge_workshop_sec_p0_p1_sys_da862915", test_forge_workshop_sec_p0_p1_sys_da862915),
     ],
 }
 

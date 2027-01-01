@@ -1575,8 +1575,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     is_sync_sub = bool(args.sync_substrate or args.subcmd == "sync-substrate")
 
     ws_root = Path(os.environ.get("GEWU_WORKSPACE_ROOT") or Path(__file__).resolve().parents[2]).resolve()
-    if not args.check_only and (args.mount_mode.strip().lower() == "ro" or os.environ.get("GEWU_MOUNT_MODE", "").strip().lower() == "ro"):
-        pl_ro = {"ok": False, "status": "GUARD: HALTED", "error_code": "E_READONLY_MOUNT", "message": "只读挂载模式下禁止执行工坊写入，请改用 --check 校验漂移"}
+    if not args.check_only and (
+        args.mount_mode.strip().lower() == "ro"
+        or os.environ.get("GEWU_MOUNT_MODE", "").strip().lower() == "ro"
+        or os.environ.get("GEWU_AUDIT_READONLY", "").strip() == "1"
+    ):
+        pl_ro = {"ok": False, "status": "GUARD: HALTED", "error_code": "E_READONLY_MOUNT", "message": "只读挂载模式或审计只读态下禁止执行工坊写入，请改用 --check 校验漂移"}
         sys.stdout.write(json.dumps(pl_ro, ensure_ascii=False) + "\n")
         return 2
 

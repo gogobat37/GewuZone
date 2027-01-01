@@ -377,13 +377,14 @@ def _audit_domain_release_integrity(
     extra_scripts: List[str] = []
     extra_other: List[str] = []
     bad_usecases: List[str] = []
+    _EXEMPT_DOT_DIRS = frozenset({".local", ".venv", ".git"})
     for fp in sorted(dom_dir.rglob("*")):
         rel = fp.relative_to(dom_dir)
         if "__pycache__" in rel.parts or fp.name == ".DS_Store" or fp.name.endswith((".pyc", ".pyo")):
             continue
         if _is_link(fp) or fp.is_dir():
             continue
-        if any(pt.startswith(".") for pt in rel.parts):
+        if rel.parts and rel.parts[0] in _EXEMPT_DOT_DIRS:
             continue
         rp = rel.as_posix()
         if rel.parts and rel.parts[0] == "usecases":
@@ -849,11 +850,12 @@ def _audit_packs_and_skills(col: _AuditCollector, ws_root: Path) -> None:
                                 remediation="修复脚本语法错误并经母机验证。",
                             )
                             continue
+                        _PACK_FORBIDDEN_MODS = frozenset({"ctypes", "_ctypes", "cffi", "pickle", "_pickle", "marshal", "pty"})
                         for node in ast.walk(tree):
                             if isinstance(node, ast.Import):
                                 for al in node.names:
                                     top = al.name.split(".", 1)[0]
-                                    if top in ("ctypes", "_ctypes", "cffi", "pickle", "_pickle", "marshal", "pty"):
+                                    if top in _PACK_FORBIDDEN_MODS:
                                         col.add(
                                             severity="P0", category="packs_and_skills", code="AUD_PACK_FORBIDDEN_IMPORT",
                                             target=t_lbl, path=f"{t_lbl}/{rel.as_posix()}",
@@ -861,7 +863,17 @@ def _audit_packs_and_skills(col: _AuditCollector, ws_root: Path) -> None:
                                             detail=f"{t_lbl}/{rel.as_posix()} 导入了禁用高危模块 '{top}'。",
                                             remediation="移除危险模块导入，改用安全标准库实现。",
                                         )
-                            elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in ("eval", "exec"):
+                            elif isinstance(node, ast.ImportFrom):
+                                top = str(node.module or "").split(".", 1)[0]
+                                if top in _PACK_FORBIDDEN_MODS:
+                                    col.add(
+                                        severity="P0", category="packs_and_skills", code="AUD_PACK_FORBIDDEN_IMPORT",
+                                        target=t_lbl, path=f"{t_lbl}/{rel.as_posix()}",
+                                        title=f"共享技能包引入高危模块 {top}",
+                                        detail=f"{t_lbl}/{rel.as_posix()} 通过 from-import 导入了禁用高危模块 '{top}'。",
+                                        remediation="移除危险模块导入，改用安全标准库实现。",
+                                    )
+                            elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in ("eval", "exec", "__import__"):
                                 col.add(
                                     severity="P0", category="packs_and_skills", code="AUD_PACK_FORBIDDEN_CALL",
                                     target=t_lbl, path=f"{t_lbl}/{rel.as_posix()}",

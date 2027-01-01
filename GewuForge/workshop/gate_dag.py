@@ -9,8 +9,25 @@ from __future__ import annotations
 
 import ast
 from collections import deque
+from pathlib import Path
 import re
+import sys as _sys
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Set, Tuple
+
+_KERNEL_EXPR_CACHE: Optional[Tuple[Any, Any, Any, Any]] = None
+
+
+def _get_kernel_expr() -> Tuple[Any, Any, Any, Any]:
+    global _KERNEL_EXPR_CACHE
+    if _KERNEL_EXPR_CACHE is not None:
+        return _KERNEL_EXPR_CACHE
+    rt_dir = str(Path(__file__).resolve().parents[1] / "runtime")
+    if rt_dir not in _sys.path:
+        _sys.path.insert(0, rt_dir)
+    from kernel.codec import AttrDict
+    from kernel.expr import ExprError, compile_and_check_expr, eval_expr
+    _KERNEL_EXPR_CACHE = (AttrDict, ExprError, compile_and_check_expr, eval_expr)
+    return _KERNEL_EXPR_CACHE
 
 _SAFE_GATE_ID_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,31}$")
 _SAFE_RUBRIC_RE = re.compile(r"^rubrics/[A-Za-z0-9][A-Za-z0-9._-]{0,79}\.md$")
@@ -254,21 +271,16 @@ class _EvalCards:
 
 
 def _safe_eval_when(expr: str, cards_map: Mapping[str, List[_EvalObj]], pkg_obj: Optional[_EvalObj] = None) -> Optional[bool]:
-    """Safely evaluate a gate conditional_checks `when` expression over synthetic cards."""
-    env: Dict[str, Any] = {
-        "cards": _EvalCards(cards_map),
-        "pkg": pkg_obj if pkg_obj is not None else _EvalObj({}),
-        "len": len,
-        "any": any,
-        "all": all,
-        "bool": bool,
-        "set": set,
-        "str": str,
-        "int": int,
-    }
+    """Safely evaluate a gate conditional_checks `when` expression over synthetic cards via kernel AST whitelist."""
+    AttrDict, ExprError, _, eval_expr = _get_kernel_expr()
+    cards_attr = AttrDict({
+        str(k): [AttrDict(item._d) for item in (v or ())]
+        for k, v in cards_map.items()
+    })
+    pkg_attr = AttrDict(pkg_obj._d) if pkg_obj is not None else AttrDict()
     try:
-        return bool(eval(expr, {"__builtins__": {}}, env))  # noqa: S307
-    except Exception:
+        return bool(eval_expr(expr, {"cards": cards_attr, "pkg": pkg_attr}, auto_blame=False).passed)
+    except (ExprError, Exception):
         return None
 
 
@@ -299,7 +311,8 @@ def check_gate_dag_safety(domain_id: str, cfg: Mapping[str, Any]) -> List[str]:
     by_id: Dict[str, Mapping[str, Any]] = {str(g.get("id") or ""): g for g in gates_raw if isinstance(g, Mapping) and str(g.get("id") or "")}
     parents: Dict[str, List[str]] = {gid: [str(d) for d in (g.get("depends_on") or []) if str(d) in by_id] for gid, g in by_id.items()}
 
-    # 1. Syntax check on all conditional_checks `when` expressions
+    # 1. AST whitelist & syntax check on all conditional_checks `when` expressions
+    _, ExprError, compile_and_check_expr, _ = _get_kernel_expr()
     for gid, g in by_id.items():
         for idx, cc in enumerate(g.get("conditional_checks") or []):
             if not isinstance(cc, Mapping):
@@ -309,9 +322,9 @@ def check_gate_dag_safety(domain_id: str, cfg: Mapping[str, Any]) -> List[str]:
                 errs.append(f"{domain_id}/gates/{gid}: E_GATE_COND_EMPTY: conditional_checks[{idx}] 缺少 when 条件表达式")
                 continue
             try:
-                ast.parse(wexpr, mode="eval")
-            except SyntaxError as exc:
-                errs.append(f"{domain_id}/gates/{gid}: E_GATE_COND_SYNTAX: conditional_checks[{idx}] when 表达式语法错误：{exc.msg}")
+                compile_and_check_expr(wexpr)
+            except ExprError as exc:
+                errs.append(f"{domain_id}/gates/{gid}: E_GATE_COND_SYNTAX: conditional_checks[{idx}] when 表达式非法（{exc.code}）：{exc.message}")
 
     if errs:
         return errs

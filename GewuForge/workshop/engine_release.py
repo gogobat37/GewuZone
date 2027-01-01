@@ -773,6 +773,21 @@ def _deploy_published_self_all(
         if ch.is_dir() and not ch.is_symlink() and ch.name not in ("GewuForge", "GewuSpace", *other_doms) and (ch / "DOMAIN.md").is_file() and (ch / "runtime/substrate-manifest.json").is_file():
             other_doms.append(ch.name)
 
+    # SEC-5: Pre-verify existing controlled-asset seals BEFORE upgrading or resealing any online domain
+    if cm_mod is not None and hasattr(cm_mod, "verify_domain_controlled_assets"):
+        for did in other_doms:
+            ddir = ws_root / did
+            seal_f = ws_root / "GewuSpace/packages/seals" / f"{did}.json"
+            if ddir.is_dir() and not ddir.is_symlink() and seal_f.is_file() and not seal_f.is_symlink():
+                da_err = cm_mod.verify_domain_controlled_assets(ws_root, ddir, did)
+                if da_err is not None:
+                    raise KernelError(
+                        da_err[0],
+                        f"全域升级前检测到线上域 '{did}' 既有受控资产封条已漂移，已熔断阻断升级以防重签洗白：{da_err[2]}",
+                        halt=True,
+                        extra={"domain": did, "tampered_files": da_err[1]},
+                    )
+
     upgraded_doms: List[str] = []
     for did in other_doms:
         cmd_upgrade_substrate(runtime=runtime, argv=["--target", did, "--sync-catalog-tools"])
@@ -2055,6 +2070,22 @@ def cmd_upgrade_substrate(*, runtime: Any, argv: Sequence[str], stdin_text: str 
         raise KernelError("E_SYMLINK_REFUSED", f"目标业务域 '{target_domain}' 禁止为符号链接", halt=True)
     if not (target_dir / "DOMAIN.md").is_file() and not (target_dir / "domain.yaml").is_file():
         raise KernelError("E_TARGET_DOMAIN_NOT_FOUND", f"未找到受管格物域 '{target_domain}'")
+
+    # SEC-5: When domain_files_guard=strict, verify existing controlled-asset seal before replacing runtime/
+    seal_fp_u = parent_dir / "GewuSpace/packages/seals" / f"{target_domain}.json"
+    cm_p_u = parent_dir / "GewuSpace/tools/_common.py"
+    if seal_fp_u.is_file() and not seal_fp_u.is_symlink() and cm_p_u.is_file() and not cm_p_u.is_symlink():
+        cm_u = _load_local_module("forge_upg_common", cm_p_u)
+        dfg_u = str((cm_u.read_space_governance(parent_dir) or {}).get("domain_files_guard") or "off").strip().lower() if hasattr(cm_u, "read_space_governance") else "off"
+        if dfg_u == "strict" and hasattr(cm_u, "verify_domain_controlled_assets"):
+            da_err_u = cm_u.verify_domain_controlled_assets(parent_dir, target_dir, target_domain)
+            if da_err_u is not None:
+                raise KernelError(
+                    da_err_u[0],
+                    f"微内核升级前检测到 '{target_domain}' 既有受控资产封条已漂移，已熔断阻断升级：{da_err_u[2]}",
+                    halt=True,
+                    extra={"domain": target_domain, "tampered_files": da_err_u[1]},
+                )
 
     substrate_dir = runtime.domain_root / "substrate"
     target_cfg, lint_report = load_and_lint_domain(target_dir, require_full_cartridge=True)
