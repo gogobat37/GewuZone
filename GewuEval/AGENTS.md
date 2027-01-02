@@ -15,7 +15,7 @@
 | 状态与契约自省 | `./gewu.command eval status [--scope <Scope>]` · `./gewu.command eval describe [--object score_card] [--tools]` |
 | 题库校验、装载与无真值投放 | `./gewu.command eval tool eval_corpus list \| verify \| seed-suite --scope <Scope> \| stage --scope <Scope> --fixture <FIX-ID>` |
 | 快照归档与 L1 硬判 | `./gewu.command eval tool eval_corpus snapshot-run ...` · `./gewu.command eval tool eval_score score-run --fixture <FIX-ID> --run-dir <dir>` |
-| 原文脱敏盲审与报告汇总 | `./gewu.command eval tool eval_blind --scope <Scope>` · `./gewu.command eval tool eval_report summarize --scope <Scope>` |
+| 原文脱敏盲审、报告汇总与过程归档 | `./gewu.command eval tool eval_blind --scope <Scope>` · `./gewu.command eval tool eval_report summarize \| archive-runs --scope <Scope> --cleanup` |
 | 制卡、检索与门禁 | `./gewu.command eval put --scope <Scope> --type <type> --template` · `query` · `gate --id G01..G05 --mode check` |
 
 ## 3. 领域技能路由

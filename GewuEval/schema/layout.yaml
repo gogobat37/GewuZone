@@ -1,7 +1,7 @@
-# gewu-compiled-from: blueprint.yaml | bp_sha16=e1ff1e4ef10ce3ba | content_sha16=834511b61542d394
+# gewu-compiled-from: blueprint.yaml | bp_sha16=054d58a94768f54f | content_sha16=082a9234a709f050
 system_dir: "S10-system"
 cold_dir: "_inactive"
-system_subdirs: ["assets", "decisions", "history/retired", "logs", "state", "tmp"]
+system_subdirs: ["archives", "assets", "decisions", "history/retired", "logs", "state", "tmp"]
 snapshot_ignore_dirs: ["archives", "tmp"]
 decision_archive: {subdir: "decisions", prefix: "DEC", doc_type: "decision"}
 id_mode: "compact_hash"

@@ -162,7 +162,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     for k, req, dflt in (("--scope", True, None), ("--suite", False, "all"), ("--fixtures", False, ""), ("--mount-mode", False, ""), ("--shadow-dir", False, "")):
         p_sd.add_argument(k, required=req, default=dflt)
     p_st = sub.add_parser("stage")
-    for k, req, dflt in (("--scope", True, None), ("--fixture", True, None), ("--wb", False, "wb-eval0001"), ("--dest", False, "")):
+    for k, req, dflt in (("--scope", True, None), ("--fixture", True, None), ("--wb", False, "wb-e0a10001"), ("--dest", False, "")):
         p_st.add_argument(k, required=req, default=dflt)
     p_st.add_argument("--turn", type=int, default=1)
     p_sn = sub.add_parser("snapshot-run")

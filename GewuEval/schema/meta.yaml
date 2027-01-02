@@ -1,4 +1,4 @@
-# gewu-compiled-from: blueprint.yaml | bp_sha16=e1ff1e4ef10ce3ba | content_sha16=d92324282ccb530d
+# gewu-compiled-from: blueprint.yaml | bp_sha16=054d58a94768f54f | content_sha16=7aba3f6893f4feec
 strict_fields: true
 objects:
   fixture:
@@ -157,6 +157,17 @@ objects:
     partition: "eval_note"
     statuses: ["captured", "offline", "retired"]
     required: ["title", "category"]
-    optional: ["related_id", "tags", "prior_active_status", "offline_note"]
-    enums: {category: ["failure_pattern", "rubric_note", "fixture_idea", "cost_observation"]}
+    optional: ["related_id", "request_key", "archive_sha256", "archive_relpath", "archived_run_count", "tags", "prior_active_status", "offline_note"]
+    types: {archived_run_count: "int"}
+    enums: {category: ["failure_pattern", "rubric_note", "fixture_idea", "cost_observation", "process_archive"]}
     defaults: {category: "failure_pattern"}
+    attachments:
+      process_archive:
+        path: "S10-system/archives/history/{id}-process-runs.zip"
+        kind: "file"
+        format: "raw"
+        allowed_exts: [".zip"]
+        max_file_bytes: 104857600
+        sha_field: "archive_sha256"
+        path_field: "archive_relpath"
+        consume_source: true

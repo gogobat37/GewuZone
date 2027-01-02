@@ -2,7 +2,7 @@ schema: "gewu.blueprint/v1"
 layout:
   system_dir: "S10-system"
   cold_dir: "_inactive"
-  system_subdirs: ["assets", "decisions", "history/retired", "logs", "state", "tmp"]
+  system_subdirs: ["archives", "assets", "decisions", "history/retired", "logs", "state", "tmp"]
   snapshot_ignore_dirs: ["archives", "tmp"]
   decision_archive: {subdir: "decisions", prefix: "DEC", doc_type: "decision"}
   id_mode: "compact_hash"
@@ -246,9 +246,20 @@ objects:
     partition: "eval_note"
     statuses: ["captured", "offline", "retired"]
     required: ["title", "category"]
-    optional: ["related_id", "tags", "prior_active_status", "offline_note"]
-    enums: {category: ["failure_pattern", "rubric_note", "fixture_idea", "cost_observation"]}
+    optional: ["related_id", "request_key", "archive_sha256", "archive_relpath", "archived_run_count", "tags", "prior_active_status", "offline_note"]
+    types: {archived_run_count: "int"}
+    enums: {category: ["failure_pattern", "rubric_note", "fixture_idea", "cost_observation", "process_archive"]}
     defaults: {category: "failure_pattern"}
+    attachments:
+      process_archive:
+        path: "S10-system/archives/history/{id}-process-runs.zip"
+        kind: "file"
+        format: "raw"
+        allowed_exts: [".zip"]
+        max_file_bytes: 104857600
+        sha_field: "archive_sha256"
+        path_field: "archive_relpath"
+        consume_source: true
 review_policy:
   default_authority: "interactive"
   enable_carried_pass: true
