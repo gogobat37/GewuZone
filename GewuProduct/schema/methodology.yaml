@@ -1,4 +1,4 @@
-# gewu-compiled-from: blueprint.yaml | bp_sha16=f5f0d3577883a249 | content_sha16=f931255d79b4a38d
+# gewu-compiled-from: blueprint.yaml | bp_sha16=73fe7fe806e07147 | content_sha16=f931255d79b4a38d
 delivery_modes: ["prototype", "direct"]
 archetypes: ["web_app", "mobile_app", "desktop_app", "api_service", "cli_sdk", "data_pipeline", "ai_agent"]
 style_families:

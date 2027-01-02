@@ -44,8 +44,8 @@
     },
     "GewuForge": {
       "archived_zip": "GewuSpace/packages/archive/GewuForge-v64.zip",
-      "assets_files_sha16": "3cd23b4d974d250f",
-      "assets_sealed_at": "2027-01-02T01:19:19Z",
+      "assets_files_sha16": "b1a76af070d3935b",
+      "assets_sealed_at": "2027-01-02T08:36:05Z",
       "backup_zip": "GewuSpace/packages/archive/GewuForge-backup-20270101T231420Z-4ee39c.zip",
       "cli_alias": "forge",
       "conflict_preserved_usecases": [],
@@ -63,8 +63,8 @@
     },
     "GewuProduct": {
       "archived_zip": "GewuSpace/packages/archive/GewuProduct-v1.zip",
-      "assets_files_sha16": "81257e6f708313d9",
-      "assets_sealed_at": "2027-01-02T01:19:19Z",
+      "assets_files_sha16": "a8073645012d858b",
+      "assets_sealed_at": "2027-01-02T08:34:27Z",
       "backup_zip": "GewuSpace/packages/archive/GewuProduct-backup-20261231T163358Z-4f76e7.zip",
       "base_release_firmware_sha16": "a9c55eca8ee7704d",
       "cli_alias": "product",
@@ -84,8 +84,8 @@
     },
     "GewuResearch": {
       "archived_zip": "GewuSpace/packages/archive/GewuResearch-v3.zip",
-      "assets_files_sha16": "323cb76f8e7db012",
-      "assets_sealed_at": "2027-01-02T08:18:49Z",
+      "assets_files_sha16": "ab0181dcba9cf368",
+      "assets_sealed_at": "2027-01-02T08:34:27Z",
       "backup_zip": "GewuSpace/packages/archive/GewuResearch-backup-20261231T163403Z-af29a3.zip",
       "base_release_firmware_sha16": "a9c55eca8ee7704d",
       "cli_alias": "research",

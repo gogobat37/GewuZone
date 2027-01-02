@@ -981,3 +981,22 @@ starlark: |-
               check(m.status in ("confirmed", "frozen"), "G13 冻结前包内规格/原型卡（" + m.id + "）须置为 status=confirmed 定案（当前为 " + m.status + "）", blame=[m.id])
           if m.object_type not in RAW_INTAKE_TYPES:
               check(not matches(m.body, EPISTEMIC_NOISE_RE), "G13 冻结前认识论去噪拦截：包内卡片 " + m.id + " 正文仍残留未清零的 [推断]/[待定]/[待确认] 标签", blame=[m.id])
+rule_proofs:
+  - id: "g05-route-map-locked-forbids-open-batch"
+    expr: 'all(s.route_status != "locked" or not matches(s.body, dicts.methodology.route_open_regex) for s in cards.strategy)'
+    baseline:
+      cards:
+        strategy: [{id: "STG-0001", route_status: "locked", body: "| Batch 1 | done |"}]
+    mutant:
+      cards:
+        strategy: [{id: "STG-0001", route_status: "locked", body: "| Batch 1 | pending |"}]
+  - id: "g13-acceptance-receipt-hook-blocks-missing"
+    hook: "hooks/check_acceptance_receipt.py"
+    args: ["--package", "SPEC-0001"]
+    baseline_files:
+      "G13-spec/SPEC-0001.md": "---\nid: SPEC-0001\nobject_type: spec\nstatus: confirmed\nrequirement_ids:\n  - REQ-0001\n---\n# 01-基线规格包\n"
+      "G07-requirement/REQ-0001.md": "---\nid: REQ-0001\nobject_type: requirement\nstatus: confirmed\n---\n# 01-基线需求\n"
+    mutant_files:
+      "G13-spec/SPEC-0001.md": "---\nid: SPEC-0001\nobject_type: spec\nstatus: confirmed\nrequirement_ids:\n  - REQ-0001\n---\n# 01-基线规格包\n"
+      "G07-requirement/REQ-0001.md": "---\nid: REQ-0001\nobject_type: requirement\nstatus: completed\nacceptance_sha256: deadbeef12345678\n---\n# 01-伪造结单需求\n"
+    expect_error_contains: "未匹配有效、通过且未漂移的验收回执"

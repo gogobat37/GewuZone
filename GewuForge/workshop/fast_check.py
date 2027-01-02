@@ -23,7 +23,7 @@ from kernel.expr import ExprError, compile_and_check_expr, eval_expr
 from kernel.schema import load_and_lint_domain
 from kernel.store import IDStore, KernelError, assert_within_fence
 
-from workshop import blueprint_compiler, efficiency_check, gate_dag, naming_linter, tool_linter
+from workshop import blueprint_compiler, efficiency_check, gate_dag, naming_linter, planted_bug_proof, tool_linter
 
 _SKIP_TOP = frozenset({
     "GewuSpace", "GewuTrack", "wstools", "ObPack", "volumes", "packages", "packs",
@@ -508,6 +508,7 @@ def check_single_domain(
     check_efficiency: bool = False,
     strict_efficiency: bool = False,
     strict_release: bool = False,
+    strict_proofs: bool = False,
 ) -> Dict[str, Any]:
     t0 = time.perf_counter()
     errs: List[str] = []
@@ -544,9 +545,14 @@ def check_single_domain(
     warnings.extend(md_warns)
 
     # 4.5 Bounded FSM model check (E9-a) & Gate DAG Split-Join static safety check (OPT-02)
+    proof_rep: Dict[str, Any] = {"ok": True, "universal_passed": 0, "custom_passed": 0, "custom_total": 0, "errors": [], "warnings": []}
     if cfg:
         errs.extend(_check_blueprint_fsm(did, cfg))
         errs.extend(gate_dag.check_gate_dag_safety(did, cfg))
+        # 4.55 Deterministic hard-gate Planted-Bug Proof (universal mutators + custom rule_proofs)
+        proof_rep = planted_bug_proof.run_domain_rule_proofs(dom_dir, did, cfg, strict_proofs=strict_proofs)
+        errs.extend(proof_rep.get("errors") or [])
+        warnings.extend(proof_rep.get("warnings") or [])
 
     # 4.6 Release / Seal / Preset 16-hex consistency check (OPT-01, online domains only)
     release_findings: List[str] = []
@@ -597,6 +603,11 @@ def check_single_domain(
         "gates": gate_order,
         "live_cards_checked": scanned_cards,
         "budget": tlint.get("budget") or {},
+        "rule_proofs": {
+            "universal_passed": int(proof_rep.get("universal_passed") or 0),
+            "custom_passed": int(proof_rep.get("custom_passed") or 0),
+            "custom_total": int(proof_rep.get("custom_total") or 0),
+        },
         "release_drift_count": len(release_findings),
         "errors": dedup_errs,
         "warnings": warnings,
@@ -619,6 +630,7 @@ def cmd_check(*, runtime: Any, argv: Sequence[str], stdin_text: str = "") -> Dic
     check_efficiency = False
     strict_efficiency = False
     strict_release = False
+    strict_proofs = False
     i = 0
     args = list(argv)
     while i < len(args):
@@ -627,7 +639,7 @@ def cmd_check(*, runtime: Any, argv: Sequence[str], stdin_text: str = "") -> Dic
             return {
                 "ok": True,
                 "command": "check",
-                "usage": "./gewu.command forge check [--target <Domain|all>] [--scope <ForgeScope> [--sandbox <NN>]] [--probe-help] [--efficiency] [--strict-efficiency] [--strict-release]",
+                "usage": "./gewu.command forge check [--target <Domain|all>] [--scope <ForgeScope> [--sandbox <NN>]] [--probe-help] [--efficiency] [--strict-efficiency] [--strict-release] [--strict-proofs]",
             }
         if tok == "--probe-help":
             probe_help = True
@@ -641,6 +653,9 @@ def cmd_check(*, runtime: Any, argv: Sequence[str], stdin_text: str = "") -> Dic
             i += 1
         elif tok == "--strict-release":
             strict_release = True
+            i += 1
+        elif tok == "--strict-proofs":
+            strict_proofs = True
             i += 1
         elif tok in ("--target", "--scope", "--sandbox") and i + 1 < len(args):
             val = args[i + 1].strip()
@@ -720,6 +735,7 @@ def cmd_check(*, runtime: Any, argv: Sequence[str], stdin_text: str = "") -> Dic
             check_efficiency=check_efficiency,
             strict_efficiency=strict_efficiency,
             strict_release=strict_release,
+            strict_proofs=strict_proofs,
         )
         results.append(res)
         if not res["ok"]:
@@ -768,6 +784,9 @@ def cmd_check(*, runtime: Any, argv: Sequence[str], stdin_text: str = "") -> Dic
         if check_efficiency
         else ""
     )
+    proof_u_total = sum(int((r.get("rule_proofs") or {}).get("universal_passed") or 0) for r in results)
+    proof_c_total = sum(int((r.get("rule_proofs") or {}).get("custom_passed") or 0) for r in results)
+    proof_hint = f"，硬门禁植毒必红校验通过 {proof_u_total + proof_c_total} 项（通用 {proof_u_total} + 自定义 {proof_c_total}）" if (proof_u_total + proof_c_total) else ""
     rel_drifts_total = sum(int(r.get("release_drift_count") or 0) for r in results)
     rel_hint = f"，发行/预置包漂移提醒 {rel_drifts_total} 项（加 --strict-release 可强拦截）" if rel_drifts_total else ""
     return {
@@ -778,7 +797,7 @@ def cmd_check(*, runtime: Any, argv: Sequence[str], stdin_text: str = "") -> Dic
         "data": data_out,
         "capsule": {
             "tag": "[FAST_CHECK]",
-            "summary": f"亚秒级契约+蓝图+防膨胀+存量卷兼容热检全通（{len(results)}/{len(results)} 域，总耗时 {total_ms} ms{eff_hint}{rel_hint}）",
+            "summary": f"亚秒级契约+蓝图+防膨胀+存量卷兼容热检全通（{len(results)}/{len(results)} 域，总耗时 {total_ms} ms{proof_hint}{eff_hint}{rel_hint}）",
             "orbit_next": ["./gewu.command audit run --profile all --target all --no-report"],
         },
     }

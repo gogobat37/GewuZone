@@ -1,4 +1,4 @@
-# gewu-compiled-from: blueprint.yaml | bp_sha16=8554178d32a8c06a | content_sha16=77ab11af0f65cd8f
+# gewu-compiled-from: blueprint.yaml | bp_sha16=7b0a8fcd4d840d27 | content_sha16=77ab11af0f65cd8f
 research_modes: ["interactive_focus", "autonomous_deliberation"]
 inquiry_methods: ["storm_perspectives", "ach_hypotheses", "mece_issue_tree", "prisma_systematic"]
 authority_tiers: ["S_standard_primary", "A_authoritative_practice", "B_empirical_benchmark", "C_secondary_signal"]

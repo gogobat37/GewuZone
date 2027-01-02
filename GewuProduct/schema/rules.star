@@ -1,4 +1,4 @@
-# gewu-compiled-from: blueprint.yaml | bp_sha16=f5f0d3577883a249 | content_sha16=6cb25567d8ae1a54
+# gewu-compiled-from: blueprint.yaml | bp_sha16=73fe7fe806e07147 | content_sha16=6cb25567d8ae1a54
 """GewuProduct starlark_lite 业务规则集（零副作用、微内核进程内 AST 纯函数求值）。"""
 
 SKIP_REF_RE = r"^REF-(?:[0-9]{4,}|[0-9a-f]{6,12})\s*[:：]\s*\S.{2,}"

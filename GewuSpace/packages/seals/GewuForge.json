@@ -1,7 +1,7 @@
 {
-  "assets_files_sha16": "3cd23b4d974d250f",
+  "assets_files_sha16": "b1a76af070d3935b",
   "domain_id": "GewuForge",
-  "file_count": 186,
+  "file_count": 187,
   "files": {
     "AGENTS.md": "df5978365f9c34e1",
     "DOMAIN.md": "5bdbe1d506abed99",
@@ -180,16 +180,17 @@
     "workshop/engine_draft_certify.py": "ae58d23a59832c73",
     "workshop/engine_optimize.py": "ff6982e6efacad59",
     "workshop/engine_release.py": "769d5d695bc0b7ec",
-    "workshop/fast_check.py": "228173365dad204d",
+    "workshop/fast_check.py": "7bd21624ef83fe21",
     "workshop/forge_objects.py": "e39947b3bb8ef302",
     "workshop/gate_dag.py": "321ac36210df7fc5",
     "workshop/gdb_benchmark.py": "d57cce1f1a6a91dd",
     "workshop/naming_linter.py": "6dca85e96b11559c",
+    "workshop/planted_bug_proof.py": "f06c2654b0e92825",
     "workshop/sandbox_trial.py": "c5574292a8077128",
     "workshop/space_audit.py": "98b2e47ccd678e45",
     "workshop/space_lifecycle.py": "7f48ca8fce7ef984",
     "workshop/tool_linter.py": "73bde4767e4fd6d2"
   },
   "schema": "gewu.domain-assets-seal/v1",
-  "sealed_at": "2027-01-02T01:19:19Z"
+  "sealed_at": "2027-01-02T08:36:05Z"
 }

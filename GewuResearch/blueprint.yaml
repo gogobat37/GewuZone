@@ -547,3 +547,18 @@ starlark: |-
 
   def require_pkg_evidence_table(pkg):
       check(len(pkg.tables) >= 1, "交付包须包含至少 1 张证据对比或核查表：" + pkg.id, blame=[pkg.id])
+rule_proofs:
+  - id: "fig-must-embed-asset"
+    rule: "invariant_figure"
+    baseline:
+      card: {id: "FIG-0001", object_type: "figure", title: "架构图", status: "active", asset_path: "S10-system/assets/FIG-0001/arch.svg", body: "# 架构图\n\n![[S10-system/assets/FIG-0001/arch.svg|架构图]]\n"}
+    mutant:
+      card: {body: "# 架构图\n\n漏写正文图片嵌入。\n"}
+    expect_error_contains: "FIG 图解卡正文须嵌入"
+  - id: "pkg-evidence-table-required"
+    rule: "require_pkg_evidence_table"
+    baseline:
+      pkg: {id: "ART-0001", tables: [["维度", "方案A", "方案B"]]}
+    mutant:
+      pkg: {tables: []}
+    expect_error_contains: "证据对比或核查表"

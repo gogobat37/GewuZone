@@ -1,4 +1,4 @@
-# gewu-compiled-from: blueprint.yaml | bp_sha16=f5f0d3577883a249 | content_sha16=b12121593f8512f8
+# gewu-compiled-from: blueprint.yaml | bp_sha16=73fe7fe806e07147 | content_sha16=b12121593f8512f8
 objects:
   prd:
     transitions: {active: ["superseded", "offline"], superseded: ["active", "offline"], offline: ["active", "superseded", "retired"]}
