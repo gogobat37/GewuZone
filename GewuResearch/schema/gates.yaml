@@ -1,4 +1,4 @@
-# gewu-compiled-from: blueprint.yaml | bp_sha16=7ab4fe237180e3f4 | content_sha16=91c02f963976f85f
+# gewu-compiled-from: blueprint.yaml | bp_sha16=4ddbda95b6add5f6 | content_sha16=91c02f963976f85f
 enable_carried_pass: true
 max_rounds_before_escalate: 3
 forbid_self_review: false

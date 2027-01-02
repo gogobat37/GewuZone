@@ -95,7 +95,7 @@ objects:
     path_template: "MANIFEST-{project_id}.md"
     when_path_templates:
       - {when: "card.manifest_stem", path: "MANIFEST-{manifest_stem}.md"}
-    cold_path_template: "S10-system/archives/MANIFEST-{project_id}.md"
+    cold_path_template: "G02-source/_inactive/MANIFEST-{project_id}.md"
     init_subdirs: ["G01-dropzone", "G02-source", "G03-slices", "G04-atoms", "G05-moc", "G06-artifacts", "M01-decision", "M02-workbench", "S10-system/assets", "S10-system/templates", "S10-system/archives", "S10-system/logs", "S10-system/history", "S10-system/state", "S10-system/tmp"]
     defaults: {current_round: "01", research_mode: "interactive_focus"}
     required: ["title", "project_id", "research_mode"]

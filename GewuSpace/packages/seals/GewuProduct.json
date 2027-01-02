@@ -1,5 +1,5 @@
 {
-  "assets_files_sha16": "8b57fe01f04a175a",
+  "assets_files_sha16": "81257e6f708313d9",
   "domain_id": "GewuProduct",
   "file_count": 51,
   "files": {
@@ -51,10 +51,10 @@
     "templates/design-md/enterprise-light.md": "4174027c51b54b49",
     "templates/design-md/wireframe-standard.md": "dda430d856d5b01a",
     "templates/trial-seed.json": "43250b36f0dd7968",
-    "tools/fixture_check.py": "046d7d09c421e038",
+    "tools/fixture_check.py": "7ecf1d7d9348dd91",
     "tools/intake_dropzone.py": "39fd888cf8f3abb8",
     "tools/proto_replay.py": "8e7d9cfdbb1b7589"
   },
   "schema": "gewu.domain-assets-seal/v1",
-  "sealed_at": "2027-01-01T23:14:23Z"
+  "sealed_at": "2027-01-02T01:19:19Z"
 }

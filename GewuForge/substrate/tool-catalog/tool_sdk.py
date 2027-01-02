@@ -55,11 +55,21 @@ def audit_svg_bytes(raw: bytes) -> ET.Element:
     if root.tag.split("}", 1)[-1].lower() != "svg": raise ValueError("E_SVG_UNSAFE: SVG 根节点必须为 <svg>")
     for el in root.iter():
         if (lt := el.tag.split("}", 1)[-1].lower()) in _SVG_BAD_TAGS: raise ValueError(f"E_SVG_UNSAFE: SVG 禁止包含高危节点 <{lt}>")
+        if lt == "style" and re.search(r"javascript:|expression\s*\(|@import\b|url\s*\(\s*['\"]?\s*(?:https?:)?//", "".join(el.itertext()), re.I): raise ValueError("E_SVG_UNSAFE: SVG <style> 禁止外链或脚本表达式")
         for ak, av in el.attrib.items():
             an, nv = ak.split("}", 1)[-1].lower(), re.sub(r"[\x00-\x20]+", "", str(av or "")).lower()
             if an.startswith("on") or any(s in nv for s in ("javascript:", "vbscript:", "data:text/html")): raise ValueError(f"E_SVG_UNSAFE: SVG 禁止脚本事件或危险 URI 属性 {an}")
             if an in ("href", "src") and nv and not nv.startswith("#"): raise ValueError(f"E_SVG_UNSAFE: SVG 禁止外链或内联数据引用 {an}={av!r}")
     return root
+
+
+def validate_safe_regex(pat: str, max_len: int = 256) -> re.Pattern[str]:
+    if len(pat) > max_len: raise ValueError(f"E_UNSAFE_REGEX: 正则超过 {max_len} 字符上限")
+    s, prev = re.sub(r"[^\s()|+*?{}]\s*(?:[+*]|\{\d*,\d*\})\??", "q", re.sub(r"\[(?:\\.|[^\]\\])*\]", "x", re.sub(r"\\.", "x", pat))), None
+    while "(" in s and prev != s:
+        prev, s = s, re.sub(r"\((?:\?:)?([^()]*)\)(\s*(?:[+*]|\{\d*,\d*\})\??)?", lambda m: "!" if ("!" in m.group(1) or (bool(m.group(2)) and ("q" in m.group(1) or (len(alts := [a.strip() for a in m.group(1).split("|")]) > 1 and len(set(alts)) < len(alts))))) else ("q" if (m.group(2) or "q" in m.group(1)) else ("x" if m.group(1) else "")), s)
+    if "!" in s or re.search(r"q\s*(?:[+*]|\{\d*,\d*\})", s): raise ValueError(f"E_UNSAFE_REGEX: 拒绝含嵌套量词或重叠分支的高危正则 {pat[:48]!r}")
+    return re.compile(pat)
 
 
 def parse_card_frontmatter(raw: str) -> Tuple[Dict[str, Any], str, List[str]]:

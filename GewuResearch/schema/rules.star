@@ -1,4 +1,4 @@
-# gewu-compiled-from: blueprint.yaml | bp_sha16=7ab4fe237180e3f4 | content_sha16=fa9b386f8dd6e23f
+# gewu-compiled-from: blueprint.yaml | bp_sha16=4ddbda95b6add5f6 | content_sha16=fa9b386f8dd6e23f
 """GewuResearch starlark_lite 规则集（G01-dropzone..G06-artifacts / G04F 快轨 / M01-decision / M02-workbench / S10-system）。"""
 
 COLD_TUP = ("superseded", "offline", "retired")

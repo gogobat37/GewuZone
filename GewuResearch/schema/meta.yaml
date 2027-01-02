@@ -1,4 +1,4 @@
-# gewu-compiled-from: blueprint.yaml | bp_sha16=7ab4fe237180e3f4 | content_sha16=20292958fc1ef359
+# gewu-compiled-from: blueprint.yaml | bp_sha16=4ddbda95b6add5f6 | content_sha16=6375dc99de3929a4
 strict_fields: true
 objects:
   source:
@@ -178,7 +178,7 @@ objects:
     partition: "project"
     path_template: "MANIFEST-{project_id}.md"
     when_path_templates: [{when: "card.manifest_stem", path: "MANIFEST-{manifest_stem}.md"}]
-    cold_path_template: "S10-system/archives/MANIFEST-{project_id}.md"
+    cold_path_template: "G02-source/_inactive/MANIFEST-{project_id}.md"
     init_subdirs:
       - "G01-dropzone"
       - "G02-source"

@@ -18694,9 +18694,12 @@ def test_product_and_packs_sec_p0_p1_sys_dafe83ca() -> None:
         fx_in.mkdir(parents=True, exist_ok=True)
         (fx_in / "dev.json").write_text(json.dumps({"cases": [{"id": "D-1", "kind": "positive", "input": {"stock": 5}, "expected": {"ok": True}}]}), "utf-8")
         (fx_in / "acc.json").write_text(json.dumps({"cases": [{"id": "A-1", "kind": "positive", "input": {"stock": 5}, "expected": {"ok": True}}, {"id": "A-2", "kind": "negative", "input": {"stock": 0}, "expected": {"ok": False, "secret_marker": "BLIND_ONLY"}}]}), "utf-8")
-        (fx_in / "redos_schema.json").write_text(json.dumps({"input": {"type": "object", "properties": {"s": {"type": "string", "pattern": "(a+)+$"}}}}), "utf-8")
+        (fx_in / "redos_schema.json").write_text(json.dumps({"input": {"type": "object", "properties": {"s": {"type": "string", "pattern": "((a)+)+$"}}}}), "utf-8")
         p_redos = subprocess.run([sys.executable, "-I", "-B", str(dom / "tools/fixture_check.py"), "validate", "--scope", scope, "--workbench", wb_id, "--id", dat_id, "--schema", str(fx_in / "redos_schema.json"), "--development", str(fx_in / "dev.json"), "--acceptance", str(fx_in / "acc.json")], capture_output=True, text=True, env=env_p, check=False)
         assert p_redos.returncode == 2 and "E_UNSAFE_REGEX" in p_redos.stdout, p_redos.stdout
+        (fx_in / "redos_alt.json").write_text(json.dumps({"input": {"type": "object", "properties": {"s": {"type": "string", "pattern": "(a|a)+$"}}}}), "utf-8")
+        p_redos2 = subprocess.run([sys.executable, "-I", "-B", str(dom / "tools/fixture_check.py"), "validate", "--scope", scope, "--workbench", wb_id, "--id", dat_id, "--schema", str(fx_in / "redos_alt.json"), "--development", str(fx_in / "dev.json"), "--acceptance", str(fx_in / "acc.json")], capture_output=True, text=True, env=env_p, check=False)
+        assert p_redos2.returncode == 2 and "E_UNSAFE_REGEX" in p_redos2.stdout, p_redos2.stdout
         p_fx_esc = subprocess.run([sys.executable, "-I", "-B", str(dom / "tools/fixture_check.py"), "validate", "--scope", scope, "--workbench", wb_id, "--id", dat_id, "--development", str(outside_p), "--acceptance", str(fx_in / "acc.json")], capture_output=True, text=True, env=env_p, check=False)
         assert p_fx_esc.returncode == 2 and "E_BOUNDARY_ESCAPE" in p_fx_esc.stdout, p_fx_esc.stdout
 
@@ -18717,6 +18720,8 @@ def test_product_and_packs_sec_p0_p1_sys_dafe83ca() -> None:
         (id_dir / "sessions.json").write_text(json.dumps({"sessions": {"s1": {"actor": "SneakyWorker", "role": "worker", "lineage_has_writer": True}}}), "utf-8")
         p_wk = subprocess.run([sys.executable, "-I", "-B", str(dom / "tools/fixture_check.py"), "acceptance-verify", "--scope", scope, "--workbench", wb_id, "--spec", "SPEC-0000", "--observed", "{}", "--actor", "SneakyWorker"], capture_output=True, text=True, env=env_p, check=False)
         assert p_wk.returncode == 2 and "E_HIDDEN_SLOT_READ_FORBIDDEN" in p_wk.stdout, p_wk.stdout
+        p_wk_chk = subprocess.run([sys.executable, "-I", "-B", str(dom / "tools/fixture_check.py"), "check", "--scope", scope, "--id", dat_id, "--role", "acceptance", "--observed", f"S10-system/tmp/{wb_id}/fx_in/dev.json", "--actor", "SneakyWorker"], capture_output=True, text=True, env=env_p, check=False)
+        assert p_wk_chk.returncode == 2 and "E_HIDDEN_SLOT_READ_FORBIDDEN" in p_wk_chk.stdout, p_wk_chk.stdout
 
         # SEC-4: check_proto_dom blocks <meta http-equiv="refresh">, <base href>, xlink:href, ping, sendBeacon
         dom_mod = _load_py(dom / "hooks/check_proto_dom.py", "dafe_dom")
@@ -18878,6 +18883,24 @@ def test_kernel_cond_rubric_root_manifest_svg_audit_sys_da3a0ecc() -> None:
         assert rc_s_bad2 == 2 and cap_s_bad2.get("error_code") == "E_INVALID_ASSET_CONTENT", cap_s_bad2
         rc_s_ok, cap_s_ok = _run_cli(rdom, ws, ["put", "--scope", sc_r, "--actor", "ResearcherA", "--type", "source", "--set", "title=合法SVG目录", "--set", "source_kind=file", "--attach", "assets_dir=S10-system/tmp/wb-svg-test/good_dir", "--body", "# 合法SVG目录\n\n测试通过。\n"])
         assert rc_s_ok == 0, cap_s_ok
+
+        # REV-3: Offlining PRJ moves MANIFEST to G02-source/_inactive/ where scan_cards still finds it and can restore it!
+        assert _run_cli(rdom, ws, ["trash", "--scope", sc_r, "--actor", "ResearcherA", "--mode", "offline", "--id", prj_id, "--note", "阶段归档"])[0] == 0
+        rc_q_cold, cap_q_cold = _run_cli(rdom, ws, ["query", "--scope", sc_r, "--id", prj_id])
+        assert rc_q_cold == 0 and cap_q_cold["data"]["items"][0]["status"] == "offline", cap_q_cold
+        assert _run_cli(rdom, ws, ["put", "--scope", sc_r, "--actor", "ResearcherA", "--id", prj_id, "--set", "status=active"])[0] == 0
+
+        # REV-5(b): tool_sdk.audit_svg_bytes blocks <style> @import / external URL
+        import importlib.util as _ilu_sdk
+        sdk_sp = _ilu_sdk.spec_from_file_location("tsdk_rev5", str(WORKSPACE_ROOT / "packs/tool_sdk.py"))
+        assert sdk_sp and sdk_sp.loader
+        sdk_m = _ilu_sdk.module_from_spec(sdk_sp)
+        sdk_sp.loader.exec_module(sdk_m)
+        try:
+            sdk_m.audit_svg_bytes(b'<svg xmlns="http://www.w3.org/2000/svg"><style>@import url("https://evil.example/x.css");</style></svg>')
+            raise AssertionError("expected E_SVG_UNSAFE on <style> external @import")
+        except ValueError as exc_svg:
+            assert "E_SVG_UNSAFE" in str(exc_svg), exc_svg
 
 
 SCENARIOS: Dict[str, List[Tuple[str, Callable[[], None]]]] = {

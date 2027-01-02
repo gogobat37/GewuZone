@@ -26,8 +26,7 @@ def _guard_hidden_acceptance(ws: Path | None = None, actor: str = "") -> None:
 
 
 def _safe_pattern_ok(pat: str, val: str = "") -> bool:
-    if len(pat) > 256 or re.search(r"\([^)]*[+*][^)]*\)[+*?{]", pat): raise ValueError(f"E_UNSAFE_REGEX: 拒绝过长或含嵌套量词的高危正则 {pat[:48]!r}")
-    return bool(re.search(pat, val))
+    return bool(tool_sdk.validate_safe_regex(pat).search(val))
 
 
 def _audit_schema_patterns(obj: object) -> None:
@@ -223,7 +222,7 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Stateless DAT dual-set fixture & JSON Schema validator, masked inputs exporter & blind acceptance receipt drafter")
     sub = ap.add_subparsers(dest="cmd", required=True)
     _, pv, pc, pe, pa = sub.add_parser("template"), sub.add_parser("validate"), sub.add_parser("check"), sub.add_parser("export-inputs"), sub.add_parser("acceptance-verify")
-    _ = ([pv.add_argument(k, required=(k != "--schema"), default="") for k in ("--scope", "--workbench", "--id", "--development", "--acceptance", "--schema")], [pc.add_argument(k, required=True) for k in ("--scope", "--id", "--observed")], pc.add_argument("--role", choices=["development", "acceptance"], default="acceptance"), pe.add_argument("--scope", required=True), [pe.add_argument(k, default="") for k in ("--workbench", "--spec", "--id")], [pa.add_argument(k, required=True) for k in ("--scope", "--workbench", "--spec", "--observed")], pa.add_argument("--actor", default="Verifier"), pa.add_argument("--verify-note", default=""))
+    _ = ([pv.add_argument(k, required=(k != "--schema"), default="") for k in ("--scope", "--workbench", "--id", "--development", "--acceptance", "--schema")], [pc.add_argument(k, required=True) for k in ("--scope", "--id", "--observed")], pc.add_argument("--role", choices=["development", "acceptance"], default="acceptance"), pc.add_argument("--actor", default=""), pe.add_argument("--scope", required=True), [pe.add_argument(k, default="") for k in ("--workbench", "--spec", "--id")], [pa.add_argument(k, required=True) for k in ("--scope", "--workbench", "--spec", "--observed")], pa.add_argument("--actor", default="Verifier"), pa.add_argument("--verify-note", default=""))
     a, dom_dir = ap.parse_args(argv), Path(__file__).resolve().parents[1]
     ws_r = Path(os.environ.get("GEWU_WORKSPACE_ROOT") or dom_dir.parent).resolve()
     try:

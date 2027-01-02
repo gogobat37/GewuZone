@@ -1,5 +1,5 @@
 {
-  "assets_files_sha16": "4aff153c683b5694",
+  "assets_files_sha16": "3cd23b4d974d250f",
   "domain_id": "GewuForge",
   "file_count": 186,
   "files": {
@@ -165,7 +165,7 @@
     "substrate/tool-catalog/obsidian_sync.py": "6ee11de0ad589695",
     "substrate/tool-catalog/sys_git_verify.py": "2d6c2c60e67c91b3",
     "substrate/tool-catalog/system_layout.py": "00a67d00b87a3c78",
-    "substrate/tool-catalog/tool_sdk.py": "a475ce46342f3d27",
+    "substrate/tool-catalog/tool_sdk.py": "38a783370289fd6f",
     "substrate/tool-catalog/trial_drive.py": "49830afee70dd9b5",
     "substrate/tool-catalog/usecase_store.py": "66c16f2f972c814d",
     "substrate/tool-catalog/volume_git.py": "ecebfc6327647819",
@@ -191,5 +191,5 @@
     "workshop/tool_linter.py": "73bde4767e4fd6d2"
   },
   "schema": "gewu.domain-assets-seal/v1",
-  "sealed_at": "2027-01-01T23:14:23Z"
+  "sealed_at": "2027-01-02T01:19:19Z"
 }
