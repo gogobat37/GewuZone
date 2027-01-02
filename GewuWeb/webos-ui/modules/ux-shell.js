@@ -745,7 +745,7 @@ function renderDomainsOverview(container) {
   const inner = document.createElement("div");
   inner.className = "stage-inner";
 
-  const vm = ["grid", "compact", "expanded", "all"].includes(state.domViewMode) ? state.domViewMode : "grid";
+  const vm = ["grid", "compact", "expanded", "all"].includes(state.domViewMode) ? state.domViewMode : "expanded";
   const isAllView = vm === "all";
   const allDoms = state.domOverview || [];
   const visibleDoms = allDoms.filter((d) => isWorkPodVisibleInPrimary(d.domain_id));
