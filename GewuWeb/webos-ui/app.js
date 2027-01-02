@@ -1755,7 +1755,7 @@ function applySpaceNameBadge() {
       el.classList.add("hidden");
     }
   }
-  document.title = sn ? `${sn} · 格物 WebOS` : "格物 WebOS";
+  document.title = sn ? `格物域·${sn}` : "格物域";
 }
 
 function applyVisualSettings() {
