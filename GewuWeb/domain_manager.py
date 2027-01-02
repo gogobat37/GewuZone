@@ -4936,6 +4936,53 @@ def run_overlay_kernel_cmd(
             "capsule": {"tag": "[QA_GATE]", "summary": hit_g["reason"] or f"门禁 {hit_g['id']} 校验通过"},
         }
 
+    if sub == "query":
+        sc = _parse_flag(rest, "--scope", "default" if scope_mode == "singleton" else "")
+        sc_dir, sc_err = _resolve_overlay_scope_dir(sc)
+        if sc_dir is None:
+            return 2, {"ok": False, "error_code": "E_INVALID_SCOPE_ID", "message": sc_err}
+        q_id = _parse_flag(rest, "--id", "").strip()
+        q_type = _parse_flag(rest, "--type", "").strip()
+        q_status = _parse_flag(rest, "--status", "").strip()
+        q_kw = _parse_flag(rest, "--q", "").strip().casefold()
+        is_brief = "--brief" in rest
+        raw_lim = _parse_flag(rest, "--limit", "15")
+        lim = max(1, min(50, int(raw_lim))) if raw_lim.isdigit() else 15
+        cards_q, _ = _scan_scope_cards(sc_dir, sch)
+        id_set = {x.strip() for x in q_id.split(",") if x.strip()} if q_id else set()
+        st_set = {x.strip() for x in q_status.split(",") if x.strip()} if q_status else set()
+        tp_set = {x.strip() for x in q_type.split(",") if x.strip()} if q_type else set()
+        items_q: List[Dict[str, Any]] = []
+        for c in cards_q:
+            if id_set and c["id"] not in id_set:
+                continue
+            if tp_set and c["object_type"] not in tp_set:
+                continue
+            if st_set and c["status"] not in st_set:
+                continue
+            fp = sc_dir / c["rel_path"]
+            fm_c, body_c = _read_frontmatter(fp)
+            if q_kw and q_kw not in c["title"].casefold() and q_kw not in body_c.casefold() and q_kw not in c["id"].casefold():
+                continue
+            ent_q: Dict[str, Any] = {
+                "id": c["id"],
+                "object_type": c["object_type"],
+                "status": c["status"],
+                "title": c["title"],
+                "uri": f"vol://{did}/{sc or 'default'}/{c['rel_path']}",
+            }
+            if not is_brief:
+                ent_q["meta"] = fm_c
+                ent_q["body"] = body_c
+            items_q.append(ent_q)
+            if len(items_q) >= lim:
+                break
+        return 0, {
+            "ok": True, "domain": did, "scope": sc or "default", "action": "query",
+            "data": {"items": items_q, "count": len(items_q)},
+            "capsule": {"tag": "[QA_GATE]", "summary": f"查询命中 {len(items_q)} 张卡片"},
+        }
+
     return 2, {"ok": False, "error_code": "E_UNSUPPORTED_CMD", "message": f"自定义域命令 '{sub}' 暂不支持"}
 
 

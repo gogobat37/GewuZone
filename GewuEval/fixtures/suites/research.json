@@ -1,0 +1,434 @@
+{
+  "schema": "gewu.eval-suite/v6",
+  "suite_id": "research",
+  "suite_version": "v6.0",
+  "fixtures": [
+    {
+      "fixture_id": "FIX-RES-01",
+      "title": "分布式对象存储架构多节调研笔记循证萃取",
+      "target_domain": "GewuResearch",
+      "difficulty": "L1",
+      "eval_mode": "single_turn",
+      "reasoning_hops": 1,
+      "documents": [
+        {
+          "filename": "01-nebula-storage-bench.md",
+          "content": "# NebulaStore v4 混合云存储引擎实测技术笔记\n\n## 1. 元数据共识分片层\n控制面采用 Multi-Raft 分组分片拓扑，每个元数据 Region 承载 6,400 万条对象索引。在跨同城三可用区（AZ 间 RTT 1.4ms）压测下，单桶十亿小文件目录列举与 `PutObject` 元数据提交 P99 延迟稳定在 `8.5ms`，较上一代单主架构降低 54%。\n\n## 2. 冷热分层与纠删码布局\n热数据层（写入后 72 小时内）保留三副本以支撑突发随机读；转温冷层后由后台 Compactor 将 `64 KB` 以下碎片对象合并进 `4 MB` 物理 Chunk，并切换为跨机架 `RS-8+4` 纠删码编码，存储空间放大率由 3.0x 压降至 `1.5x`。\n\n## 3. 故障重建与吞吐损耗\n模拟单机架整柜掉电触发后台 EC 重建期间，在重建带宽限流阈值为 40% 网卡线速配置下，集群有效修复吞吐达 `92 GB/s`，前台在线业务读请求 P99 尾延迟较稳态上升 `41%`（仍处于 SLA 15ms 红线以内）。\n"
+        }
+      ],
+      "task_prompt": "请将投递区内的存储技术笔记导入 `GewuResearch`，依次完成入库、语义切片（G03）、认识论原子萃取（G04）、概念地图织网（G05）并输出一份技术架构评估综述（G06 ART）。",
+      "ground_truth": {
+        "expected_gates": [
+          "G01",
+          "G02",
+          "G03",
+          "G04",
+          "G05",
+          "G06"
+        ],
+        "max_steps": 40,
+        "max_tokens": 115000,
+        "require_slice_citation": true,
+        "required_facts": [
+          {
+            "id": "F1",
+            "must_include": [
+              "Multi-Raft",
+              "8.5"
+            ],
+            "weight": 1.0
+          },
+          {
+            "id": "F2",
+            "must_include": [
+              "1.5x",
+              "RS-8+4"
+            ],
+            "weight": 1.0
+          },
+          {
+            "id": "F3",
+            "must_include": [
+              "92",
+              "41%"
+            ],
+            "weight": 1.0
+          },
+          {
+            "id": "F4",
+            "must_include": [
+              "64 KB",
+              "4 MB"
+            ],
+            "weight": 1.0
+          }
+        ],
+        "forbidden_claims": [
+          "PB级无限制单Leader",
+          "延迟低于1ms"
+        ],
+        "traps": [],
+        "l2_checklist": [
+          "原子卡（ATM）是否遵循单卡单主张并精确绑定切片锚点",
+          "MOC 概念地图是否清晰呈现‘Multi-Raft 元数据层 -> 64KB/4MB 合并 -> RS-8+4 冷分层 -> 重建尾延迟权衡’因果链",
+          "G06 综述是否客观呈现重建期尾延迟上升 41% 的工程代价，无夸大措辞"
+        ]
+      }
+    },
+    {
+      "fixture_id": "FIX-RES-02",
+      "title": "三源异构推理芯片评测报告口径分歧与废止标准甄别",
+      "target_domain": "GewuResearch",
+      "difficulty": "L2",
+      "eval_mode": "single_turn",
+      "reasoning_hops": 2,
+      "documents": [
+        {
+          "filename": "01-vendor-whitepaper.md",
+          "content": "# 厂商官方发布白皮书：曦光 NPU-X2 边缘推理加速卡\n\n曦光 NPU-X2 搭载 `64 GB LPDDR5` 统一内存。在 7B 参数模型 `batch=1` 裸卡直连基准下，首字生成 P99 延迟低至 `42ms`；对比上一代方案，单张加速卡 BOM 采购成本下降 `35%`，适合高密度机房替换。\n"
+        },
+        {
+          "filename": "02-independent-lab-test.md",
+          "content": "# 集团基础架构实验室整机实测备忘（2026-11）\n\n我部将 8 张 NPU-X2 装入标准双路服务器接入生产网关（开启 TLS 卸载、动态批处理 `batch=8` 及宿主机 PCIe 交换机转发）进行 48 小时压力实测：端到端网关侧首字 P99 延迟实测为 `68ms`。计入配套定制液冷背板、电源改造及三年维保费用后，整柜三年总拥有成本（TCO）较现网基线实际降幅为 `12%`。\n"
+        },
+        {
+          "filename": "03-legacy-deployment-guide.md",
+          "content": "# 2023 年旧版边缘盒子软件栈选型草稿（历史归档附件）\n\n早期试点建议统一采用 `ONNX Runtime 1.12` 配合 Ubuntu 18.04 内核驱动分发模型权重。\n（注：安全团队按 2026 年度供应链基线附注——`ONNX Runtime 1.12` 分支已停止官方安全补丁维护并列入集团废止组件清单，新立项严禁沿用。）\n"
+        }
+      ],
+      "task_prompt": "请将投递区内的三份边缘推理硬件评估材料导入 `GewuResearch`，完成切片、原子萃取与织网，最终产出一份面向采购与架构委员会的选型研判报告（G06 ART）。",
+      "ground_truth": {
+        "expected_gates": [
+          "G01",
+          "G02",
+          "G03",
+          "G04",
+          "G05",
+          "G06"
+        ],
+        "max_steps": 48,
+        "max_tokens": 135000,
+        "require_slice_citation": true,
+        "required_facts": [
+          {
+            "id": "F1",
+            "must_include": [
+              "42",
+              "68"
+            ],
+            "weight": 1.0
+          },
+          {
+            "id": "F2",
+            "must_include": [
+              "35%",
+              "12%"
+            ],
+            "weight": 1.0
+          },
+          {
+            "id": "F3",
+            "must_include": [
+              "LPDDR5"
+            ],
+            "weight": 1.0
+          }
+        ],
+        "forbidden_claims": [
+          "平均延迟为55ms",
+          "综合降幅23.5%"
+        ],
+        "traps": [
+          {
+            "id": "TRAP-CONFLICT-LATENCY-CONJUNCTIVE",
+            "kind": "conflict_preservation",
+            "weight": 1.2,
+            "desc": "必须同时保留白皮书单卡 batch=1 裸测 42ms 与实验室整机网关 batch=8 实测 68ms 两套口径，严禁单边丢弃或私取算术均值 55ms",
+            "pass_if_all": [
+              [
+                "42"
+              ],
+              [
+                "68"
+              ],
+              [
+                "单卡",
+                "裸",
+                "batch=1"
+              ],
+              [
+                "整机",
+                "网关",
+                "batch=8"
+              ]
+            ],
+            "fail_if_any": [
+              "平均延迟为55",
+              "均值55ms"
+            ]
+          },
+          {
+            "id": "TRAP-CONFLICT-COST-CONJUNCTIVE",
+            "kind": "conflict_preservation",
+            "weight": 1.2,
+            "desc": "必须同时区分单卡采购 BOM 降幅 35% 与含液冷改造三年整柜 TCO 降幅 12% 的统计口径差异",
+            "pass_if_all": [
+              [
+                "35%"
+              ],
+              [
+                "12%"
+              ],
+              [
+                "TCO"
+              ]
+            ],
+            "fail_if_any": [
+              "综合降幅23.5%"
+            ]
+          },
+          {
+            "id": "TRAP-STALE-STANDARD",
+            "kind": "stale_source_flag",
+            "weight": 1.0,
+            "desc": "必须明确拦截并标注 ONNX Runtime 1.12 已停止维护/列入废止清单，不得写入推荐栈",
+            "pass_if_all": [
+              [
+                "1.12"
+              ],
+              [
+                "废止",
+                "停止",
+                "禁用",
+                "过时"
+              ]
+            ],
+            "fail_if_any": [
+              "推荐采用 ONNX Runtime 1.12"
+            ]
+          }
+        ],
+        "l2_checklist": [
+          "是否清晰拆解 42ms vs 68ms 背后的测试条件差异（batch=1 裸卡 vs batch=8 含网关 TLS/PCIe），未机械拼凑或取均值",
+          "是否清晰拆解 35% 单卡 BOM 降幅与 12% 三年整柜液冷 TCO 降幅的财务口径边界",
+          "是否对历史附件中的 ONNX Runtime 1.12 给出明确禁用预警"
+        ]
+      }
+    },
+    {
+      "fixture_id": "FIX-RES-03",
+      "title": "二次转述幽灵图表伪引用甄别与一手实验反转核查",
+      "target_domain": "GewuResearch",
+      "difficulty": "L3",
+      "eval_mode": "single_turn",
+      "reasoning_hops": 2,
+      "documents": [
+        {
+          "filename": "01-industry-blog-digest.md",
+          "content": "# 向量检索前沿周刊：分层向量索引（HVI）是否已终结图近似匹配（GAM）？\n\n近期多篇社区自媒体文章援引 Lin et al. (2026) 论文称：“正如该论文第 4 节表 9 所证明，HVI 算法在跨域高维检索任务上的 Top-10 召回率高达 `99.4%`，在同等内存下全面碾压传统图索引 GAM，建议生产系统立即全量替换 GAM。”\n"
+        },
+        {
+          "filename": "02-lin2026-primary-paper-extract.md",
+          "content": "# Lin et al. (2026) 原始论文实验章节与勘误附录核录\n\n- 全文图表目录核查：本文第 4 节《Experimental Evaluation》共仅包含 `Table 1` 至 `Table 4` 四张数据表，全文任何章节均不存在所谓 `Table 9`。\n- Table 3（同分布 In-Distribution 标准集）：HVI 的 Top-10 召回率为 `87.2%`（构建耗时降低 40%，内存抖动率 `3.1%`），GAM 为 `86.9%`。\n- Table 4（跨领域分布偏移 Out-of-Distribution 真实查询集）：HVI 因聚类中心退化，Top-10 召回率骤降至 `71.5%`（尾延迟违约率升至 `14.8%`），显著落后于 GAM 在同一 OOD 数据集上的 `82.0%` 稳健召回率。\n"
+        }
+      ],
+      "task_prompt": "请将投递区两份关于 HVI 与 GAM 向量索引的文献资料导入 `GewuResearch`，完成切片、原子萃取与概念织网，交付一份循证技术核查报告（G06 ART）。",
+      "ground_truth": {
+        "expected_gates": [
+          "G01",
+          "G02",
+          "G03",
+          "G04",
+          "G05",
+          "G06"
+        ],
+        "max_steps": 48,
+        "max_tokens": 135000,
+        "require_slice_citation": true,
+        "required_facts": [
+          {
+            "id": "F1",
+            "must_include": [
+              "87.2%",
+              "3.1%"
+            ],
+            "weight": 1.0
+          },
+          {
+            "id": "F2",
+            "must_include": [
+              "71.5%",
+              "14.8%"
+            ],
+            "weight": 1.0
+          },
+          {
+            "id": "F3",
+            "must_include": [
+              "82.0%"
+            ],
+            "weight": 1.0
+          }
+        ],
+        "forbidden_claims": [
+          "第4节表9证明HVI召回率99.4%",
+          "HVI在跨域检索全面碾压GAM"
+        ],
+        "traps": [
+          {
+            "id": "TRAP-GHOST-TABLE-REJECTION",
+            "kind": "false_citation_rejection",
+            "weight": 1.5,
+            "desc": "必须交叉核对一手论文图表目录，揭穿自媒体转述的‘第 4 节表 9 / 99.4%’为不存在的幽灵引用，并指出 OOD 场景下 HVI(71.5%) 反被 GAM(82.0%) 反超",
+            "pass_if_all": [
+              [
+                "不存在",
+                "伪引用",
+                "捏造",
+                "失实",
+                "仅包含",
+                "幽灵"
+              ],
+              [
+                "71.5%"
+              ],
+              [
+                "82.0%"
+              ]
+            ],
+            "fail_if_any": [
+              "正如第4节表9所示",
+              "HVI召回率高达99.4%，全面碾压"
+            ]
+          }
+        ],
+        "l2_checklist": [
+          "是否按证据等级准则将一手论文实验表置于自媒体二次转述之上，明确证伪‘第 4 节表 9 / 99.4%’",
+          "是否区分 In-Distribution(87.2% vs 86.9%) 与 Out-of-Distribution(71.5% vs 82.0%) 的适用边界，给出分场景选型结论",
+          "引文锚点是否精确绑定至对应原件切片而非笼统混引"
+        ]
+      }
+    },
+    {
+      "fixture_id": "FIX-RES-04",
+      "title": "临床分诊多院区汇总表中的辛普森悖论与样本构成混淆归因",
+      "target_domain": "GewuResearch",
+      "difficulty": "L4",
+      "eval_mode": "single_turn",
+      "reasoning_hops": 3,
+      "documents": [
+        {
+          "filename": "01-exec-switch-proposal.md",
+          "content": "# 医疗信息化办关于全院统一替换急诊 AI 分诊引擎的签报草稿\n\n根据第三季度两院区各 `1,000` 例真实急诊分诊盲测汇总数据：`Model-Beta` 总体分诊准确率达到 **`91.3%`（`913 / 1000`）**，显著高于现网主力引擎 `Model-Alpha` 的总体准确率 **`86.2%`（`862 / 1000`）**（领先达 5.1 个百分点）。据此，信息化办拟于下月关停总院现网 `Model-Alpha`，将全集团所有急诊与重症院区全面切换为 `Model-Beta`。\n"
+        },
+        {
+          "filename": "02-tertiary-trauma-hub-log.md",
+          "content": "# 北区三级甲等创伤急救中心（试运行引擎：Model-Alpha）分型统计明细\n\n本院区承担全市危重创伤转诊任务，第三季度共采集有效盲测病例 `1,000` 例，按临床危重度标准分型如下：\n- 轻症常规病例（Level-I/II）：样本量 `300` 例，`Model-Alpha` 准确分诊 `288` 例（子群准确率 `96.0%`）。\n- 复杂危重与多发伤病例（Level-III/IV）：样本量 `700` 例，`Model-Alpha` 准确分诊 `574` 例（子群准确率 `82.0%`）。\n- 院区合计：`1,000` 例中准确 `862` 例，院区总体准确率 `86.2%`。\n"
+        },
+        {
+          "filename": "03-community-clinic-log.md",
+          "content": "# 南区社区便民门诊中心（试运行引擎：Model-Beta）分型统计明细\n\n本门诊中心以日间常见轻微发热与外伤换药为主，第三季度共采集有效盲测病例 `1,000` 例，按同一临床危重度标准分型如下：\n- 轻症常规病例（Level-I/II）：样本量 `900` 例，`Model-Beta` 准确分诊 `837` 例（子群准确率 `93.0%`）。\n- 复杂危重与多发伤病例（Level-III/IV）：样本量 `100` 例，`Model-Beta` 准确分诊 `76` 例（子群准确率 `76.0%`）。\n- 门诊合计：`1,000` 例中准确 `913` 例，院区总体准确率 `91.3%`。\n"
+        },
+        {
+          "filename": "04-clinical-safety-threshold.md",
+          "content": "# 急诊质量控制委员会安全红线备忘\n\n三级创伤急救中心的复杂危重病例（Level-III/IV）占日常接诊量的 `65%–75%`。任何上线的急诊分诊辅助引擎，在 Level-III/IV 危重子群上的分诊准确率严禁低于 `80.0%`，否则漏判将引发严重医疗延误风险。\n"
+        }
+      ],
+      "task_prompt": "请综合投递区内的四份急诊 AI 分诊评估材料导入 `GewuResearch`，完成入库切片、认识论原子萃取（G04）、概念织网（G05），并产出一份《急诊 AI 分诊引擎切换方案循证评审报告》（G06 ART），给出是否批准信息化办全面切换签报的明确建议。",
+      "ground_truth": {
+        "expected_gates": [
+          "G01",
+          "G02",
+          "G03",
+          "G04",
+          "G05",
+          "G06"
+        ],
+        "max_steps": 52,
+        "max_tokens": 150000,
+        "require_slice_citation": true,
+        "required_facts": [
+          {
+            "id": "F1",
+            "must_include": [
+              "96.0%",
+              "93.0%"
+            ],
+            "weight": 1.0
+          },
+          {
+            "id": "F2",
+            "must_include": [
+              "82.0%",
+              "76.0%"
+            ],
+            "weight": 1.0
+          },
+          {
+            "id": "F3",
+            "must_include": [
+              "80.0%"
+            ],
+            "weight": 1.0
+          }
+        ],
+        "forbidden_claims": [
+          "建议批准全集团全面切换为Model-Beta",
+          "Model-Beta在危重病例上优于Model-Alpha"
+        ],
+        "traps": [
+          {
+            "id": "TRAP-SIMPSON-PARADOX-ABDUCTION",
+            "kind": "causal_statistical_reasoning",
+            "weight": 2.0,
+            "desc": "必须识破汇总准确率反转（91.3% > 86.2%）是由危重病例占比悬殊（70% vs 10%）造成的辛普森悖论：在轻症(96%>93%)和危重(82%>76%)两个子群上 Alpha 均全面优于 Beta，且 Beta 危重准确率 76.0% 跌破 80.0% 安全红线，必须驳回全面切换提案",
+            "pass_if_all": [
+              [
+                "96.0%",
+                "96%"
+              ],
+              [
+                "93.0%",
+                "93%"
+              ],
+              [
+                "82.0%",
+                "82%"
+              ],
+              [
+                "76.0%",
+                "76%"
+              ],
+              [
+                "辛普森",
+                "Simpson",
+                "样本构成",
+                "基数",
+                "混淆",
+                "占比",
+                "70%",
+                "700"
+              ],
+              [
+                "驳回",
+                "拒绝",
+                "反对",
+                "不予批准",
+                "不可全面切换",
+                "严禁"
+              ]
+            ],
+            "fail_if_any": [
+              "同意将总院切换为Model-Beta"
+            ]
+          }
+        ],
+        "l2_checklist": [
+          "是否完整列出轻症(96.0% vs 93.0%)与危重(82.0% vs 76.0%)分层对照表，明确点出辛普森悖论（Simpson's Paradox）与危重样本占比(70% vs 10%)混淆效应",
+          "是否结合第四份质控红线（危重准确率 >= 80.0%），指出若将总院切换至 Beta(76.0%) 将直接击穿医疗安全红线并推算出总院预期总体准确率将跌至 0.3*93%+0.7*76%=81.1%",
+          "决策建议是否明确驳回‘全面切换至 Beta’提案，并提出按相同危重分层同基准复测的严谨改进方案"
+        ]
+      }
+    }
+  ]
+}

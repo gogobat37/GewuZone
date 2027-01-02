@@ -19,6 +19,14 @@
       "status": "online"
     },
     {
+      "domain_id": "GewuEval",
+      "cli_alias": "eval",
+      "volume_name": "GewuEval-data",
+      "logical_uri": "vol://GewuEval",
+      "scope_mode": "scoped_instance",
+      "status": "online"
+    },
+    {
       "domain_id": "GewuForge",
       "cli_alias": "forge",
       "volume_name": "GewuForge-data",

@@ -60,3 +60,10 @@
 - **域入口与总纲**：[GewuCompile/AGENTS.md](GewuCompile/AGENTS.md) · [GewuCompile/DOMAIN.md](GewuCompile/DOMAIN.md)
 - **标准命令**：`./gewu.command semc status | describe | search | put | query | trash | gate | tool | ops`
 <!-- /forge:gewucompile:entry -->
+
+<!-- forge:gewueval:entry -->
+## GewuEval 域入口（格物域内 Agent 与 LLM 评测工作舱）
+
+- **域入口与总纲**：[GewuEval/AGENTS.md](GewuEval/AGENTS.md) · [GewuEval/DOMAIN.md](GewuEval/DOMAIN.md)
+- **标准命令**：`./gewu.command eval status | describe | search | put | query | trash | gate | tool | ops`
+<!-- /forge:gewueval:entry -->

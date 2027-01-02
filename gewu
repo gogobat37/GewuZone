@@ -792,27 +792,19 @@ def _discover_domains(workspace_root: Path) -> List[Dict[str, Any]]:
                 ov_routes = {
                     cmd: {"script": "runtime/kernel/cli.py", "isolation": "overlay-declarative", "description": desc, "pass_cmd": True}
                     for cmd, desc in (
-                        ("status", "Gate, devlog & active_workbenches compass"),
-                        ("put", "Atomic primary-key card create/update & $alias batch"),
-                        ("query", "Zero-write FTS5 search, --brief triage & --usecase match"),
-                        ("search", "Slice, figure & settled-card BM25+graph search"),
-                        ("trash", "Offline fold (_inactive/) & retired soft-delete/restore"),
-                        ("gate", "Hard rules, bounded RO hooks, IoC blind review & freeze"),
+                        ("status", "Gate, devlog & active_workbenches compass"), ("put", "Atomic primary-key card create/update & $alias batch"),
+                        ("query", "Zero-write FTS5 search, --brief triage & --usecase match"), ("search", "Slice, figure & settled-card BM25+graph search"),
+                        ("trash", "Offline fold (_inactive/) & retired soft-delete/restore"), ("gate", "Hard rules, bounded RO hooks, IoC blind review & freeze"),
                         ("ops", "Firmware check, move-subdir, cockpit & shadow overlay ops"),
                     )
                 }
                 ov_routes["describe"] = {"script": "@space-introspect", "isolation": "space-introspect", "description": "On-demand compact schema introspection", "pass_cmd": False}
                 ov_routes["tool"] = {"script": "@std-ops-router", "isolation": "domain-tool", "description": "Run shared std-ops/<name>.py", "pass_cmd": False}
                 domains.append({
-                    "path": ov_dir, "workspace_root": ws_res,
-                    "directory": ov_d["directory"], "domain_id": ov_d["domain_id"],
-                    "app_id": ov_d["app_id"].lower(), "cli_alias": ov_d["cli_alias"],
-                    "security_tier": "overlay-declarative", "backup_supported": False,
-                    "facade_delegate": "runtime/kernel/cli.py", "entry_skills": [],
-                    "facade_timeout_seconds": None, "peer_domains": [],
-                    "routes": ov_routes, "subflows": {},
-                    "is_kernel_domain": True, "is_overlay": True,
-                    "overlay_runtime_path": Path(str(ov_d["runtime_path"])),
+                    "path": ov_dir, "workspace_root": ws_res, "directory": ov_d["directory"], "domain_id": ov_d["domain_id"],
+                    "app_id": ov_d["app_id"].lower(), "cli_alias": ov_d["cli_alias"], "security_tier": "overlay-declarative", "backup_supported": False,
+                    "facade_delegate": "runtime/kernel/cli.py", "entry_skills": [], "facade_timeout_seconds": None, "peer_domains": [],
+                    "routes": ov_routes, "subflows": {}, "is_kernel_domain": True, "is_overlay": True, "overlay_runtime_path": Path(str(ov_d["runtime_path"])),
                 })
     return domains
 
@@ -1243,7 +1235,7 @@ def _dispatch_domain_command(domain: Dict[str, Any], args: List[str], domains: O
 
     id_decision: Dict[str, Any] = {"allow": True, "cleaned_rest": list(rest), "inject_env": {}, "inject_argv": [], "need_notice": False, "notice": None, "skip_capture": False}
     eff_script_root = Path(domain["overlay_runtime_path"]).parent if (domain.get("is_overlay") and domain.get("overlay_runtime_path")) else domain["path"]
-    if raw_cmd == "capabilities" and domain.get("is_kernel_domain") and domain.get("facade_delegate"):
+    if raw_cmd == "capabilities" and domain.get("is_kernel_domain") and not domain.get("is_overlay") and domain.get("facade_delegate"):
         if id_mod is not None:
             id_decision = id_mod.inspect_domain_dispatch(ws_root, env, domain["cli_alias"], "capabilities", [], domain_id=dom_id)
             env.update(id_decision.get("inject_env") or {})
@@ -1302,12 +1294,18 @@ def _dispatch_domain_command(domain: Dict[str, Any], args: List[str], domains: O
         return rc_d
     if raw_cmd == "tool":
         return _dispatch_domain_tool(ws_root, domain, eff_rest, env, id_decision=id_decision, orig_args=args)
-    if use_delegate and domain.get("facade_delegate"):
-        target, forwarded = _safe_domain_script(eff_script_root, str(domain["facade_delegate"])), eff_rest
-    else:
-        route = domain["routes"][raw_cmd]
-        target = _safe_domain_script(eff_script_root, route["script"])
-        forwarded = [raw_cmd, *eff_rest] if route.get("pass_cmd") else eff_rest
+    if domain.get("is_overlay"):
+        dm_mod = _load_space_tool(ws_root, "domain_mgr", "domain_manager.py")
+        if dm_mod is None or not hasattr(dm_mod, "run_overlay_kernel_cmd"):
+            return _guard_error("E_OVERLAY_ENGINE_MISSING", "缺少 domain_manager.py Overlay 控制面模块", trace_ctx=(domain, args))
+        ov_root = Path(domain["path"]).resolve().parent.parent
+        d_root = cm.resolve_volumes_root(ws_root, os.environ, dom_id) if (cm is not None and hasattr(cm, "resolve_volumes_root")) else (ws_root / "volumes").resolve()
+        rc_ov, pl_ov = dm_mod.run_overlay_kernel_cmd(ws_root, ov_root, d_root, domain["cli_alias"], [raw_cmd, *eff_rest], env={**env, "GEWU_OVERLAY_ROOT": str(ov_root)})
+        pl_ov = _prepend_identity_notice(pl_ov, id_decision["notice"]) if (id_decision.get("need_notice") and id_decision.get("notice") and isinstance(pl_ov, dict)) else pl_ov
+        sys.stdout.write(_format_json_line(pl_ov, compact=_has_compact_flag(eff_rest)))
+        return int(rc_ov)
+    target = _safe_domain_script(eff_script_root, str(domain["facade_delegate"]) if (use_delegate and domain.get("facade_delegate")) else domain["routes"][raw_cmd]["script"])
+    forwarded = eff_rest if (use_delegate and domain.get("facade_delegate")) else ([raw_cmd, *eff_rest] if domain["routes"][raw_cmd].get("pass_cmd") else eff_rest)
 
     raw_mf = os.environ.get("GEWU_MOUNTS_FILE", "").strip()
     mounts_file = (Path(raw_mf) if Path(raw_mf).is_absolute() else (ws_root / raw_mf)) if raw_mf else (ws_root / "gewu-mounts.json")

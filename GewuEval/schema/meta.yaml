@@ -1,0 +1,162 @@
+# gewu-compiled-from: blueprint.yaml | bp_sha16=e1ff1e4ef10ce3ba | content_sha16=d92324282ccb530d
+strict_fields: true
+objects:
+  fixture:
+    prefix: "FIX"
+    partition: "fixture"
+    statuses: ["active", "offline", "retired"]
+    required: ["title", "target_domain", "difficulty", "fixture_sha256"]
+    optional: ["suite_id", "trap_count", "source_relpath", "eval_mode", "doc_count", "reasoning_hops", "tags", "prior_active_status", "offline_note"]
+    enums:
+      target_domain: ["GewuResearch", "GewuProduct", "GewuCompile", "GewuAudit", "GewuTicket", "CrossDomain"]
+      difficulty: ["L1", "L2", "L3", "L4"]
+      eval_mode: ["single_turn", "two_phase_g07", "multi_turn_revision"]
+    types: {trap_count: "int", doc_count: "int", reasoning_hops: "int"}
+    defaults: {target_domain: "GewuResearch", difficulty: "L1", fixture_sha256: "pending", trap_count: 0, eval_mode: "single_turn", doc_count: 1, reasoning_hops: 1}
+  rubric_spec:
+    prefix: "RUB"
+    role: "constraint"
+    partition: "rubric_spec"
+    statuses: ["active", "offline", "retired"]
+    required: ["title", "target_domain", "dimensions"]
+    optional: ["judge_mode", "weights_summary", "tags", "prior_active_status", "offline_note"]
+    enums:
+      target_domain: ["GewuResearch", "GewuProduct", "GewuCompile", "GewuAudit", "GewuTicket", "CrossDomain"]
+      judge_mode: ["hybrid_l1_l2", "l1_only", "l2_blind"]
+    defaults: {target_domain: "CrossDomain", dimensions: "D1,D2,D3,D4,D5,D6", judge_mode: "hybrid_l1_l2"}
+  bench_case:
+    prefix: "CASE"
+    partition: "bench_case"
+    statuses: ["draft", "confirmed", "declined", "offline", "retired"]
+    upstream_types: ["fixture", "rubric_spec"]
+    required: ["title", "target_domain", "difficulty", "upstream_ids"]
+    optional: ["constraint_ids", "expected_gates", "max_steps", "max_tokens", "eval_mode", "mock_signoff_gate", "tags", "prior_active_status", "offline_note"]
+    enums:
+      target_domain: ["GewuResearch", "GewuProduct", "GewuCompile", "GewuAudit", "GewuTicket", "CrossDomain"]
+      difficulty: ["L1", "L2", "L3", "L4"]
+      eval_mode: ["single_turn", "two_phase_g07", "multi_turn_revision"]
+    types: {max_steps: "int", max_tokens: "int"}
+    defaults: {target_domain: "GewuResearch", difficulty: "L1", max_steps: 40, max_tokens: 120000, eval_mode: "single_turn"}
+  eval_run:
+    prefix: "RUN"
+    partition: "eval_run"
+    statuses: ["queued", "completed", "failed", "aborted", "offline", "retired"]
+    upstream_types: ["bench_case"]
+    required: ["title", "agent_name", "model_id", "upstream_ids"]
+    optional:
+      - "target_scope"
+      - "total_tokens"
+      - "input_tokens"
+      - "output_tokens"
+      - "reasoning_tokens"
+      - "cache_read_tokens"
+      - "token_source"
+      - "tool_steps"
+      - "param_fix_count"
+      - "review_bounce_count"
+      - "first_pass_gates"
+      - "duration_sec"
+      - "gate_passed"
+      - "trace_relpath"
+      - "snapshot_relpath"
+      - "session_id"
+      - "tags"
+      - "prior_active_status"
+      - "offline_note"
+    enums: {token_source: ["ledger_verified", "trace_exact", "estimated", "unverified_missing"]}
+    types:
+      total_tokens: "int"
+      input_tokens: "int"
+      output_tokens: "int"
+      reasoning_tokens: "int"
+      cache_read_tokens: "int"
+      tool_steps: "int"
+      param_fix_count: "int"
+      review_bounce_count: "int"
+      first_pass_gates: "int"
+      duration_sec: "int"
+    defaults: {agent_name: "opencode", model_id: "unspecified", total_tokens: 0, tool_steps: 0, duration_sec: 0, gate_passed: "false"}
+  score_card:
+    prefix: "SCR"
+    partition: "score_card"
+    statuses: ["draft", "in_review", "confirmed", "declined", "offline", "retired"]
+    upstream_types: ["eval_run", "rubric_spec"]
+    required: ["title", "judge_mode", "upstream_ids"]
+    optional:
+      - "d1_protocol"
+      - "d2_grounding"
+      - "d3_quality"
+      - "d4_efficiency"
+      - "d5_robustness"
+      - "d6_stability"
+      - "overall_score"
+      - "first_pass_yield"
+      - "checklist_passed"
+      - "checklist_total"
+      - "belief_recall"
+      - "belief_zero_collateral"
+      - "repeat_k"
+      - "blind_alias"
+      - "l2_judge_model"
+      - "traps_passed"
+      - "traps_total"
+      - "failure_tags"
+      - "tags"
+      - "prior_active_status"
+      - "offline_note"
+    enums: {judge_mode: ["hybrid_l1_l2", "l1_only", "l2_blind"]}
+    types:
+      d1_protocol: "int"
+      d2_grounding: "int"
+      d3_quality: "int"
+      d4_efficiency: "int"
+      d5_robustness: "int"
+      d6_stability: "int"
+      overall_score: "int"
+      first_pass_yield: "int"
+      checklist_passed: "int"
+      checklist_total: "int"
+      belief_recall: "int"
+      belief_zero_collateral: "int"
+      repeat_k: "int"
+      traps_passed: "int"
+      traps_total: "int"
+    defaults:
+      judge_mode: "hybrid_l1_l2"
+      blind_alias: "CAND-01"
+      d1_protocol: 0
+      d2_grounding: 0
+      d3_quality: 0
+      d4_efficiency: 0
+      d5_robustness: 0
+      d6_stability: 0
+      overall_score: 0
+      traps_passed: 0
+      traps_total: 0
+  eval_report:
+    prefix: "RPT"
+    role: "package"
+    partition: "eval_report"
+    statuses: ["draft", "approved", "frozen", "offline", "retired"]
+    upstream_types: ["score_card", "baseline"]
+    package_policy: {member_fields: ["member_ids"], freeze_rules: [{types: ["score_card", "eval_run", "bench_case"], lock: true}]}
+    required: ["title", "member_ids"]
+    optional: ["suite_version", "baseline_ref", "gap_notes", "summary", "tags", "prior_active_status", "offline_note"]
+    defaults: {suite_version: "v6.0", gap_notes: "无未披露覆盖盲区"}
+  baseline:
+    prefix: "BSL"
+    partition: "baseline"
+    statuses: ["draft", "sealed", "superseded", "offline", "retired"]
+    upstream_types: ["eval_report"]
+    required: ["title", "suite_version", "upstream_ids"]
+    optional: ["baseline_score", "model_matrix", "fixture_manifest_sha16", "tags", "prior_active_status", "offline_note"]
+    types: {baseline_score: "int"}
+    defaults: {suite_version: "v6.0", baseline_score: 0}
+  eval_note:
+    prefix: "SLP"
+    partition: "eval_note"
+    statuses: ["captured", "offline", "retired"]
+    required: ["title", "category"]
+    optional: ["related_id", "tags", "prior_active_status", "offline_note"]
+    enums: {category: ["failure_pattern", "rubric_note", "fixture_idea", "cost_observation"]}
+    defaults: {category: "failure_pattern"}

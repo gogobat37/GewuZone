@@ -1,0 +1,57 @@
+# gewu-compiled-from: blueprint.yaml | bp_sha16=e1ff1e4ef10ce3ba | content_sha16=743f005f6df22216
+default_authority: "interactive"
+enable_carried_pass: true
+max_rounds_before_escalate: 3
+forbid_self_review: true
+allow_degraded_self_review: false
+gates:
+  - id: "G01"
+    name: "标准语料夹具入库与指纹校验"
+    required_objects: ["fixture"]
+    status_in: {fixture: ["active", "offline", "retired"]}
+    question_policy: "D->G02"
+    rubric: "rubrics/g01-fixtures.md"
+  - id: "G02"
+    name: "基准用例与评分细则对齐确认"
+    depends_on: ["G01"]
+    required_objects: ["bench_case", "rubric_spec"]
+    status_in: {bench_case: ["confirmed", "declined", "offline", "retired"]}
+    covered_by: [{every: "fixture", by: "bench_case[status=confirmed]"}]
+    enforce_upstream_freshness: true
+    question_policy: "D->G03"
+    rubric: "rubrics/g02-cases.md"
+  - id: "G03"
+    name: "隔离沙箱试跑执行与轨迹入账"
+    depends_on: ["G02"]
+    required_objects: ["eval_run"]
+    status_in: {eval_run: ["completed", "failed", "aborted", "offline", "retired"]}
+    covered_by: [{every: "bench_case[status=confirmed]", by: "eval_run[status=completed]"}]
+    enforce_upstream_freshness: true
+    question_policy: "D->G04"
+    rubric: "rubrics/g03-runs.md"
+  - id: "G04"
+    name: "L1 客观硬判与 L2 原文匿名盲审收敛"
+    depends_on: ["G03"]
+    required_objects: ["score_card"]
+    status_in: {score_card: ["confirmed", "declined", "offline", "retired"]}
+    covered_by: [{every: "eval_run[status=completed]", by: "score_card[status=confirmed]"}]
+    enforce_upstream_freshness: true
+    question_policy: "H"
+    asserts: [{rule: "gate_g04"}]
+    hooks: ["hooks/check_eval_integrity.py"]
+    rubric: "rubrics/g04-scores.md"
+  - id: "G05"
+    name: "六维综合评估报告签批与基线冻结"
+    gate_scope: "package"
+    depends_on: ["G04"]
+    required_objects: ["eval_report"]
+    enforce_upstream_freshness: true
+    question_policy: "H"
+    asserts:
+      - {expr: "len(pkg.all_members) >= 1", msg: "评估报告（RPT）至少须纳入 1 张活跃成员卡片"}
+      - expr: "any(m.object_type == \"score_card\" and m.status == \"confirmed\" for m in pkg.all_members)"
+        msg: "评估报告（RPT）至少须包含 1 张已确认（status=confirmed）的判分卡（SCR）"
+    hooks: ["hooks/check_eval_integrity.py"]
+    human_signoff_required: true
+    freeze_on_signoff: true
+    rubric: "rubrics/g05-report-freeze.md"

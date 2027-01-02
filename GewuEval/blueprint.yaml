@@ -1,0 +1,376 @@
+schema: "gewu.blueprint/v1"
+layout:
+  system_dir: "S10-system"
+  cold_dir: "_inactive"
+  system_subdirs: ["assets", "decisions", "history/retired", "logs", "state", "tmp"]
+  snapshot_ignore_dirs: ["archives", "tmp"]
+  decision_archive: {subdir: "decisions", prefix: "DEC", doc_type: "decision"}
+  id_mode: "compact_hash"
+  scope_mode: "scoped_instance"
+  scope_id_mode: "yymm_time_hash"
+  scope_prefix: "EVAL"
+  strict_root_clean: true
+  scan_skip_dirs: ["M01-decision", "M02-workbench", "S10-system"]
+  zones:
+    00-index: {kind: "projection"}
+    M01-decision: {kind: "unmanaged", on_ingest: "keep"}
+    M02-workbench: {kind: "unmanaged", on_ingest: "keep"}
+    60-exports: {kind: "output"}
+  partitions:
+    fixture: "G01-fixtures"
+    bench_case: "G02-cases/items"
+    rubric_spec: "G02-cases/rubrics"
+    eval_run: "G03-runs"
+    score_card: "G04-scores"
+    eval_report: "G05-reports/deliverables"
+    eval_note: "G05-reports/notes"
+    baseline: "G06-baselines"
+objects:
+  fixture:
+    prefix: "FIX"
+    partition: "fixture"
+    statuses: ["active", "offline", "retired"]
+    allow_delete: false
+    required: ["title", "target_domain", "difficulty", "fixture_sha256"]
+    optional:
+      - "suite_id"
+      - "trap_count"
+      - "source_relpath"
+      - "eval_mode"
+      - "doc_count"
+      - "reasoning_hops"
+      - "tags"
+      - "prior_active_status"
+      - "offline_note"
+    enums:
+      target_domain: ["GewuResearch", "GewuProduct", "GewuCompile", "GewuAudit", "GewuTicket", "CrossDomain"]
+      difficulty: ["L1", "L2", "L3", "L4"]
+      eval_mode: ["single_turn", "two_phase_g07", "multi_turn_revision"]
+    types: {trap_count: "int", doc_count: "int", reasoning_hops: "int"}
+    defaults:
+      target_domain: "GewuResearch"
+      difficulty: "L1"
+      fixture_sha256: "pending"
+      trap_count: 0
+      eval_mode: "single_turn"
+      doc_count: 1
+      reasoning_hops: 1
+  rubric_spec:
+    prefix: "RUB"
+    role: "constraint"
+    partition: "rubric_spec"
+    statuses: ["active", "offline", "retired"]
+    required: ["title", "target_domain", "dimensions"]
+    optional: ["judge_mode", "weights_summary", "tags", "prior_active_status", "offline_note"]
+    enums:
+      target_domain: ["GewuResearch", "GewuProduct", "GewuCompile", "GewuAudit", "GewuTicket", "CrossDomain"]
+      judge_mode: ["hybrid_l1_l2", "l1_only", "l2_blind"]
+    defaults: {target_domain: "CrossDomain", dimensions: "D1,D2,D3,D4,D5,D6", judge_mode: "hybrid_l1_l2"}
+  bench_case:
+    prefix: "CASE"
+    partition: "bench_case"
+    statuses: ["draft", "confirmed", "declined", "offline", "retired"]
+    upstream_types: ["fixture", "rubric_spec"]
+    lifecycle_protection: "offline_before_delete"
+    required: ["title", "target_domain", "difficulty", "upstream_ids"]
+    optional:
+      - "constraint_ids"
+      - "expected_gates"
+      - "max_steps"
+      - "max_tokens"
+      - "eval_mode"
+      - "mock_signoff_gate"
+      - "tags"
+      - "prior_active_status"
+      - "offline_note"
+    enums:
+      target_domain: ["GewuResearch", "GewuProduct", "GewuCompile", "GewuAudit", "GewuTicket", "CrossDomain"]
+      difficulty: ["L1", "L2", "L3", "L4"]
+      eval_mode: ["single_turn", "two_phase_g07", "multi_turn_revision"]
+    types: {max_steps: "int", max_tokens: "int"}
+    defaults: {target_domain: "GewuResearch", difficulty: "L1", max_steps: 40, max_tokens: 120000, eval_mode: "single_turn"}
+    transitions:
+      draft: ["confirmed", "declined", "offline"]
+      confirmed: ["draft", "declined", "offline"]
+      declined: ["draft", "offline"]
+      offline: ["draft", "confirmed", "retired"]
+  eval_run:
+    prefix: "RUN"
+    partition: "eval_run"
+    statuses: ["queued", "completed", "failed", "aborted", "offline", "retired"]
+    upstream_types: ["bench_case"]
+    required: ["title", "agent_name", "model_id", "upstream_ids"]
+    optional:
+      - "target_scope"
+      - "total_tokens"
+      - "input_tokens"
+      - "output_tokens"
+      - "reasoning_tokens"
+      - "cache_read_tokens"
+      - "token_source"
+      - "tool_steps"
+      - "param_fix_count"
+      - "review_bounce_count"
+      - "first_pass_gates"
+      - "duration_sec"
+      - "gate_passed"
+      - "trace_relpath"
+      - "snapshot_relpath"
+      - "session_id"
+      - "tags"
+      - "prior_active_status"
+      - "offline_note"
+    enums:
+      token_source: ["ledger_verified", "trace_exact", "estimated", "unverified_missing"]
+    types:
+      total_tokens: "int"
+      input_tokens: "int"
+      output_tokens: "int"
+      reasoning_tokens: "int"
+      cache_read_tokens: "int"
+      tool_steps: "int"
+      param_fix_count: "int"
+      review_bounce_count: "int"
+      first_pass_gates: "int"
+      duration_sec: "int"
+    defaults:
+      agent_name: "opencode"
+      model_id: "unspecified"
+      total_tokens: 0
+      tool_steps: 0
+      duration_sec: 0
+      gate_passed: "false"
+    transitions:
+      queued: ["completed", "failed", "aborted", "offline"]
+      completed: ["queued", "offline"]
+      failed: ["queued", "offline"]
+      aborted: ["queued", "offline"]
+      offline: ["queued", "completed", "retired"]
+  score_card:
+    prefix: "SCR"
+    partition: "score_card"
+    statuses: ["draft", "in_review", "confirmed", "declined", "offline", "retired"]
+    upstream_types: ["eval_run", "rubric_spec"]
+    lifecycle_protection: "offline_before_delete"
+    required: ["title", "judge_mode", "upstream_ids"]
+    optional:
+      - "d1_protocol"
+      - "d2_grounding"
+      - "d3_quality"
+      - "d4_efficiency"
+      - "d5_robustness"
+      - "d6_stability"
+      - "overall_score"
+      - "first_pass_yield"
+      - "checklist_passed"
+      - "checklist_total"
+      - "belief_recall"
+      - "belief_zero_collateral"
+      - "repeat_k"
+      - "blind_alias"
+      - "l2_judge_model"
+      - "traps_passed"
+      - "traps_total"
+      - "failure_tags"
+      - "tags"
+      - "prior_active_status"
+      - "offline_note"
+    enums: {judge_mode: ["hybrid_l1_l2", "l1_only", "l2_blind"]}
+    types:
+      d1_protocol: "int"
+      d2_grounding: "int"
+      d3_quality: "int"
+      d4_efficiency: "int"
+      d5_robustness: "int"
+      d6_stability: "int"
+      overall_score: "int"
+      first_pass_yield: "int"
+      checklist_passed: "int"
+      checklist_total: "int"
+      belief_recall: "int"
+      belief_zero_collateral: "int"
+      repeat_k: "int"
+      traps_passed: "int"
+      traps_total: "int"
+    defaults:
+      judge_mode: "hybrid_l1_l2"
+      blind_alias: "CAND-01"
+      d1_protocol: 0
+      d2_grounding: 0
+      d3_quality: 0
+      d4_efficiency: 0
+      d5_robustness: 0
+      d6_stability: 0
+      overall_score: 0
+      traps_passed: 0
+      traps_total: 0
+    transitions:
+      draft: ["in_review", "confirmed", "declined", "offline"]
+      in_review: ["confirmed", "draft", "declined", "offline"]
+      confirmed: ["draft", "offline"]
+      declined: ["draft", "offline"]
+      offline: ["draft", "confirmed", "retired"]
+  eval_report:
+    prefix: "RPT"
+    role: "package"
+    partition: "eval_report"
+    statuses: ["draft", "approved", "frozen", "offline", "retired"]
+    permanent_retirement: true
+    upstream_types: ["score_card", "baseline"]
+    package_policy: {member_fields: ["member_ids"], freeze_rules: [{types: ["score_card", "eval_run", "bench_case"], lock: true}]}
+    required: ["title", "member_ids"]
+    optional: ["suite_version", "baseline_ref", "gap_notes", "summary", "tags", "prior_active_status", "offline_note"]
+    defaults: {suite_version: "v6.0", gap_notes: "无未披露覆盖盲区"}
+    transitions:
+      draft: ["approved", "offline"]
+      approved: ["draft", "frozen", "offline"]
+      frozen: ["draft"]
+      offline: ["draft", "retired"]
+    invariants: [{expr: "len(card.tables) >= 1", msg: "评估报告正文须包含至少 1 张多维对比管道表"}]
+  baseline:
+    prefix: "BSL"
+    partition: "baseline"
+    statuses: ["draft", "sealed", "superseded", "offline", "retired"]
+    upstream_types: ["eval_report"]
+    required: ["title", "suite_version", "upstream_ids"]
+    optional: ["baseline_score", "model_matrix", "fixture_manifest_sha16", "tags", "prior_active_status", "offline_note"]
+    types: {baseline_score: "int"}
+    defaults: {suite_version: "v6.0", baseline_score: 0}
+    transitions:
+      draft: ["sealed", "offline"]
+      sealed: ["superseded", "offline"]
+      superseded: ["offline"]
+      offline: ["draft", "retired"]
+  eval_note:
+    prefix: "SLP"
+    partition: "eval_note"
+    statuses: ["captured", "offline", "retired"]
+    required: ["title", "category"]
+    optional: ["related_id", "tags", "prior_active_status", "offline_note"]
+    enums: {category: ["failure_pattern", "rubric_note", "fixture_idea", "cost_observation"]}
+    defaults: {category: "failure_pattern"}
+review_policy:
+  default_authority: "interactive"
+  enable_carried_pass: true
+  max_rounds_before_escalate: 3
+  forbid_self_review: true
+  allow_degraded_self_review: false
+gates:
+  - id: "G01"
+    name: "标准语料夹具入库与指纹校验"
+    required_objects: ["fixture"]
+    status_in: {fixture: ["active", "offline", "retired"]}
+    question_policy: "D->G02"
+    rubric: "rubrics/g01-fixtures.md"
+  - id: "G02"
+    name: "基准用例与评分细则对齐确认"
+    depends_on: ["G01"]
+    required_objects: ["bench_case", "rubric_spec"]
+    status_in: {bench_case: ["confirmed", "declined", "offline", "retired"]}
+    covered_by: [{every: "fixture", by: "bench_case[status=confirmed]"}]
+    enforce_upstream_freshness: true
+    question_policy: "D->G03"
+    rubric: "rubrics/g02-cases.md"
+  - id: "G03"
+    name: "隔离沙箱试跑执行与轨迹入账"
+    depends_on: ["G02"]
+    required_objects: ["eval_run"]
+    status_in: {eval_run: ["completed", "failed", "aborted", "offline", "retired"]}
+    covered_by: [{every: "bench_case[status=confirmed]", by: "eval_run[status=completed]"}]
+    enforce_upstream_freshness: true
+    question_policy: "D->G04"
+    rubric: "rubrics/g03-runs.md"
+  - id: "G04"
+    name: "L1 客观硬判与 L2 原文匿名盲审收敛"
+    depends_on: ["G03"]
+    required_objects: ["score_card"]
+    status_in: {score_card: ["confirmed", "declined", "offline", "retired"]}
+    covered_by: [{every: "eval_run[status=completed]", by: "score_card[status=confirmed]"}]
+    enforce_upstream_freshness: true
+    question_policy: "H"
+    asserts: [{rule: "gate_g04"}]
+    hooks: ["hooks/check_eval_integrity.py"]
+    rubric: "rubrics/g04-scores.md"
+  - id: "G05"
+    name: "六维综合评估报告签批与基线冻结"
+    gate_scope: "package"
+    depends_on: ["G04"]
+    required_objects: ["eval_report"]
+    enforce_upstream_freshness: true
+    question_policy: "H"
+    asserts:
+      - {expr: "len(pkg.all_members) >= 1", msg: "评估报告（RPT）至少须纳入 1 张活跃成员卡片"}
+      - expr: "any(m.object_type == \"score_card\" and m.status == \"confirmed\" for m in pkg.all_members)"
+        msg: "评估报告（RPT）至少须包含 1 张已确认（status=confirmed）的判分卡（SCR）"
+    hooks: ["hooks/check_eval_integrity.py"]
+    human_signoff_required: true
+    freeze_on_signoff: true
+    rubric: "rubrics/g05-report-freeze.md"
+starlark: |-
+  """GewuEval v6 starlark_lite 评测门禁纯函数规则集。"""
+
+
+  def in_pct(v):
+      return v >= 0 and v <= 100
+
+
+  def gate_g04(cards):
+      check(len(cards.score_card) >= 1, "G04 至少需要 1 张 SCR 判分卡")
+      for s in cards.score_card:
+          ok = (
+              in_pct(s.d1_protocol)
+              and in_pct(s.d2_grounding)
+              and in_pct(s.d3_quality)
+              and in_pct(s.d4_efficiency)
+              and in_pct(s.d5_robustness)
+              and in_pct(s.d6_stability)
+              and in_pct(s.overall_score)
+          )
+          check(ok, "G04 六维与综合分值须均在 0..100 范围内：" + s.id, blame=[s.id])
+          check(s.traps_passed <= s.traps_total, "G04 埋雷通过数不可大于埋雷总数：" + s.id, blame=[s.id])
+          ct = get_field(s, "checklist_total", 0)
+          cp = get_field(s, "checklist_passed", 0)
+          if ct > 0:
+              check(cp >= 0 and cp <= ct, "G04 认知核查点通过数不可大于核查点总数：" + s.id, blame=[s.id])
+rule_proofs:
+  - id: "g04-traps-passed-cannot-exceed-total"
+    rule: "gate_g04"
+    baseline:
+      cards:
+        score_card:
+          - id: "SCR-0001"
+            d1_protocol: 85
+            d2_grounding: 90
+            d3_quality: 88
+            d4_efficiency: 80
+            d5_robustness: 100
+            d6_stability: 84
+            overall_score: 88
+            traps_passed: 2
+            traps_total: 2
+            checklist_passed: 4
+            checklist_total: 5
+    mutant:
+      cards:
+        score_card:
+          - id: "SCR-0001"
+            d1_protocol: 85
+            d2_grounding: 90
+            d3_quality: 88
+            d4_efficiency: 80
+            d5_robustness: 100
+            d6_stability: 84
+            overall_score: 88
+            traps_passed: 3
+            traps_total: 2
+            checklist_passed: 4
+            checklist_total: 5
+  - id: "g04-integrity-hook-blocks-score-drift-and-model-leak"
+    hook: "hooks/check_eval_integrity.py"
+    baseline_files:
+      "G02-cases/rubrics/RUB-0001.md": "---\nid: RUB-0001\nobject_type: rubric_spec\nstatus: active\nweights_summary: \"D1:20 D2:20 D3:25 D4:15 D5:15 D6:5\"\n---\n# 01-标准细则\n"
+      "G04-scores/SCR-0001.md": "---\nid: SCR-0001\nobject_type: score_card\nstatus: confirmed\njudge_mode: hybrid_l1_l2\nblind_alias: CAND-01\nd1_protocol: 80\nd2_grounding: 90\nd3_quality: 88\nd4_efficiency: 80\nd5_robustness: 100\nd6_stability: 80\noverall_score: 87\ntraps_passed: 2\ntraps_total: 2\n---\n# 01-合规判分卡\n"
+    mutant_files:
+      "G02-cases/rubrics/RUB-0001.md": "---\nid: RUB-0001\nobject_type: rubric_spec\nstatus: active\nweights_summary: \"D1:20 D2:20 D3:25 D4:15 D5:15 D6:5\"\n---\n# 01-标准细则\n"
+      "G04-scores/SCR-0001.md": "---\nid: SCR-0001\nobject_type: score_card\nstatus: confirmed\njudge_mode: hybrid_l1_l2\nblind_alias: gemini-leak\nd1_protocol: 80\nd2_grounding: 100\nd3_quality: 88\nd4_efficiency: 80\nd5_robustness: 100\nd6_stability: 80\noverall_score: 99\nfailure_tags: missing_slice_citation\ntraps_passed: 2\ntraps_total: 2\n---\n# 01-失真判分卡\n"
+    expect_error_contains: "SCR-0001"

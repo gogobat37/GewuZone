@@ -1,0 +1,30 @@
+# gewu-compiled-from: blueprint.yaml | bp_sha16=e1ff1e4ef10ce3ba | content_sha16=d86c13a3cf94e76f
+objects:
+  fixture: {allow_delete: false}
+  bench_case:
+    transitions:
+      draft: ["confirmed", "declined", "offline"]
+      confirmed: ["draft", "declined", "offline"]
+      declined: ["draft", "offline"]
+      offline: ["draft", "confirmed", "retired"]
+    lifecycle_protection: "offline_before_delete"
+  eval_run:
+    transitions:
+      queued: ["completed", "failed", "aborted", "offline"]
+      completed: ["queued", "offline"]
+      failed: ["queued", "offline"]
+      aborted: ["queued", "offline"]
+      offline: ["queued", "completed", "retired"]
+  score_card:
+    transitions:
+      draft: ["in_review", "confirmed", "declined", "offline"]
+      in_review: ["confirmed", "draft", "declined", "offline"]
+      confirmed: ["draft", "offline"]
+      declined: ["draft", "offline"]
+      offline: ["draft", "confirmed", "retired"]
+    lifecycle_protection: "offline_before_delete"
+  eval_report:
+    transitions: {draft: ["approved", "offline"], approved: ["draft", "frozen", "offline"], frozen: ["draft"], offline: ["draft", "retired"]}
+    invariants: [{expr: "len(card.tables) >= 1", msg: "评估报告正文须包含至少 1 张多维对比管道表"}]
+    permanent_retirement: true
+  baseline: {transitions: {draft: ["sealed", "offline"], sealed: ["superseded", "offline"], superseded: ["offline"], offline: ["draft", "retired"]}}
