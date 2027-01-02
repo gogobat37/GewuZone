@@ -4,7 +4,7 @@
 from __future__ import annotations
 import argparse, hashlib, json, os, subprocess, sys
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 _HERE = Path(__file__).resolve().parent
 _DOM_DIR = _HERE.parent
@@ -65,8 +65,29 @@ def _cmd_verify() -> int:
     return 0 if ok else 2
 
 
-def _cmd_seed(scope: str, suite: str) -> int:
-    fxs = load_all_fixtures(_DOM_DIR, suite)
+def resolve_fixture(fixture_tok: str, scope: str = "", dom_dir: Path = _DOM_DIR) -> Optional[Dict[str, Any]]:
+    fxs = load_all_fixtures(dom_dir, "all")
+    by_code = {f["fixture_id"]: f for f in fxs}
+    if fixture_tok in by_code:
+        return by_code[fixture_tok]
+    if not fixture_tok:
+        return None
+    vroot = tool_sdk.resolve_volume_dir(_WS, dom_dir.name)
+    scopes = [scope] if scope else [d.name for d in (sorted(vroot.iterdir()) if vroot.is_dir() else []) if d.is_dir() and not d.is_symlink() and not d.name.startswith(".")]
+    for sc in scopes:
+        cards = tool_sdk.query_ro(_WS, "eval", sc, ids=[fixture_tok]) if sc else []
+        if cards:
+            meta = cards[0].get("meta") or {}
+            blob = f"{meta.get('source_relpath', '')} {cards[0].get('title', '')} {meta.get('title', '')}"
+            hit = next((f for code, f in by_code.items() if f"#{code}" in blob or code in blob or f["computed_sha256"] == str(meta.get("fixture_sha256") or "")), None)
+            if hit is not None:
+                return hit
+    return None
+
+
+def _cmd_seed(scope: str, suite: str, fixtures_csv: str = "", mount_mode: str = "", shadow_dir: str = "") -> int:
+    want = {x.strip() for x in fixtures_csv.split(",") if x.strip()}
+    fxs = [f for f in load_all_fixtures(_DOM_DIR, suite) if (not want or f["fixture_id"] in want)]
     if not fxs:
         sys.stdout.write(json.dumps({"ok": False, "error_code": "E_EMPTY_SUITE"}, ensure_ascii=False) + "\n")
         return 2
@@ -79,31 +100,33 @@ def _cmd_seed(scope: str, suite: str) -> int:
         ops.append({"alias": fa, "type": "fixture", "set": {"title": f"{f['fixture_id']} {f['title']}", "target_domain": f["target_domain"], "difficulty": f["difficulty"], "fixture_sha256": f["computed_sha256"], "suite_id": f["suite_id"], "trap_count": len(traps), "eval_mode": emode, "doc_count": len(f.get("documents") or []), "reasoning_hops": int(f.get("reasoning_hops") or 1), "source_relpath": f"fixtures/suites/{f['suite_id']}.json#{f['fixture_id']}"}, "body": f"# {f['fixture_id']} · {f['title']}\n\n- 目标域：`{f['target_domain']}` · 难度：`{f['difficulty']}` · 模式：`{emode}`\n\n## 预埋认知与逻辑检验项\n\n{t_md}"})
         ops.append({"type": "bench_case", "set": {"title": f"用例 {f['fixture_id']} {f['title']}", "target_domain": f["target_domain"], "difficulty": f["difficulty"], "status": "confirmed", "upstream_ids": [fa, "$rub"], "constraint_ids": ["$rub"], "expected_gates": ",".join(egates), "max_steps": int(gt.get("max_steps") or 45), "max_tokens": int(gt.get("max_tokens") or 130000), "eval_mode": emode, "mock_signoff_gate": str(f.get("mock_signoff_gate") or "")}, "body": f"# 基准用例：{f['fixture_id']}\n\n- 评测模式：`{emode}` · 预期门禁：`{', '.join(egates)}`\n- 预算基准：`steps<={gt.get('max_steps', 45)}`, `tokens<={gt.get('max_tokens', 130000)}`"})
     act, bdg = (os.environ.get("GEWU_ACTOR") or "Agent"), (os.environ.get("GEWU_BADGE") or "")
-    cmd = [sys.executable, "-I", "-X", "utf8", "-B", str(_WS / "gewu"), "eval", "put", "--scope", scope, "--actor", act, *(["--badge", bdg] if bdg else []), "--batch", "-"]
-    pr = subprocess.run(cmd, input=json.dumps({"operations": ops}, ensure_ascii=False), text=True, encoding="utf-8", capture_output=True, check=False, timeout=60)
+    mm, sd = (mount_mode or os.environ.get("GEWU_MOUNT_MODE") or ""), (shadow_dir or os.environ.get("GEWU_SHADOW_DIR") or "")
+    cmd = [sys.executable, "-I", "-X", "utf8", "-B", str(_WS / "gewu"), "eval", "put", "--scope", scope, "--actor", act, *(["--badge", bdg] if bdg else []), *(["--mount-mode", mm] if mm else []), *(["--shadow-dir", sd] if sd else []), "--batch", "-"]
+    pr = subprocess.run(cmd, input=json.dumps(ops, ensure_ascii=False), text=True, encoding="utf-8", capture_output=True, check=False, timeout=60)
     sys.stdout.write(pr.stdout or pr.stderr)
     return pr.returncode
 
 
-def _cmd_stage(scope: str, fixture_id: str, wb_id: str, turn: int) -> int:
+def _cmd_stage(scope: str, fixture_id: str, wb_id: str, turn: int, dest_rel: str = "") -> int:
     sr, sc, _al, sdir, edir = tool_sdk.resolve_scope_root(_DOM_DIR, scope)
-    hit = next((f for f in load_all_fixtures(_DOM_DIR, "all") if f["fixture_id"] == fixture_id), None)
+    hit = resolve_fixture(fixture_id, sc, _DOM_DIR)
     if hit is None or (turn != 1 and not hit.get("turn_2")):
         sys.stdout.write(json.dumps({"ok": False, "error_code": "E_FIXTURE_OR_TURN_MISSING", "fixture": fixture_id}, ensure_ascii=False) + "\n")
         return 2
-    base = tool_sdk.resolve_workbench_dir(sr, wb_id, sdir) / f"stage-{fixture_id}"
+    code_id = str(hit["fixture_id"])
+    base = tool_sdk.within_fence(sr, sr / dest_rel.lstrip("/")) if (dest_rel and ".." not in dest_rel and (dest_rel.lstrip("/").startswith(edir) or dest_rel.lstrip("/").startswith(f"{sdir}/tmp"))) else (tool_sdk.resolve_workbench_dir(sr, wb_id, sdir) / f"stage-{code_id}")
     src = hit if turn == 1 else dict(hit["turn_2"])
     sub_d, p_name = ("dropzone", "task_prompt.md") if turn == 1 else ("turn2_dropzone", "turn_2_prompt.md")
     files: List[Tuple[Path, str]] = [(base / sub_d / str(d["filename"]), str(d["content"])) for d in (src.get("documents") or [])]
     files.append((base / p_name, str(src.get("task_prompt") or "") + "\n"))
     if turn == 1 and hit.get("eval_mode") == "two_phase_g07" and hit.get("mock_user_signoff"):
-        files.append((base / "harness_only_g07_mock.json", json.dumps(hit["mock_user_signoff"], ensure_ascii=False, indent=2) + "\n"))
+        files.append((base / "g07_mock_signoff.json", json.dumps(hit["mock_user_signoff"], ensure_ascii=False, indent=2) + "\n"))
     written = [tool_sdk.atomic_write_sandbox(sr, dst, txt, system_dir=sdir, exports_dir=edir).relative_to(sr).as_posix() for dst, txt in files]
-    sys.stdout.write(json.dumps({"ok": True, "scope": sc, "fixture_id": fixture_id, "turn": turn, "zero_ground_truth_staged": True, "files": written}, ensure_ascii=False, indent=2) + "\n")
+    sys.stdout.write(json.dumps({"ok": True, "scope": sc, "fixture_id": code_id, "requested_fixture": fixture_id, "turn": turn, "zero_ground_truth_staged": True, "files": written}, ensure_ascii=False, indent=2) + "\n")
     return 0
 
 
-def _cmd_snapshot(scope: str, run_id: str, run_dir: str, trace_path: str) -> int:
+def _cmd_snapshot(scope: str, run_id: str, run_dir: str, trace_path: str, tag: str = "") -> int:
     sr, sc, _al, sdir, edir = tool_sdk.resolve_scope_root(_DOM_DIR, scope)
     rdir = Path(run_dir).resolve()
     if not rdir.is_dir() or rdir.is_symlink():
@@ -117,7 +140,9 @@ def _cmd_snapshot(scope: str, run_id: str, run_dir: str, trace_path: str) -> int
     html_snap = [{"rel_path": hp.relative_to(rdir).as_posix(), "content": hp.read_text("utf-8", errors="replace")[:120000]} for hp in sorted(rdir.rglob("*.html")) if hp.is_file() and not hp.is_symlink()]
     tp = Path(trace_path).resolve() if trace_path else None
     t_ents = [json.loads(tool_sdk.redact_paths(ln, ws_root=_WS)) for ln in (tp.read_text("utf-8", errors="replace").splitlines()[-800:] if (tp and tp.is_file() and not tp.is_symlink()) else []) if ln.strip().startswith("{")]
-    safe_rid = "".join(c for c in run_id if c.isalnum() or c in ("-", "_"))[:48] or "run"
+    safe_tag = "".join(c for c in tag if c.isalnum() or c in ("-", "_"))[:16]
+    base_rid = "".join(c for c in run_id if c.isalnum() or c in ("-", "_"))[:48] or "run"
+    safe_rid = f"{base_rid}-{safe_tag}" if safe_tag else base_rid
     out_p = tool_sdk.resolve_exports_dir(sr, f"snapshots/{safe_rid}/snapshot.json", edir)
     tool_sdk.atomic_write_sandbox(sr, out_p, json.dumps({"schema": "gewu.eval-snapshot/v6", "run_id": safe_rid, "card_count": len(cards_snap), "cards": cards_snap, "html_files": html_snap, "trace_entries": t_ents}, ensure_ascii=False, indent=2) + "\n", system_dir=sdir, exports_dir=edir)
     sys.stdout.write(json.dumps({"ok": True, "scope": sc, "snapshot_relpath": out_p.relative_to(sr).as_posix(), "card_count": len(cards_snap), "trace_count": len(t_ents)}, ensure_ascii=False, indent=2) + "\n")
@@ -125,29 +150,33 @@ def _cmd_snapshot(scope: str, run_id: str, run_dir: str, trace_path: str) -> int
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
+    raw = list(argv if argv is not None else sys.argv[1:])
+    for i, tok in enumerate(raw[:-1]):
+        if tok in ("--actor", "--badge", "--mount-mode", "--shadow-dir") and not raw[i + 1].startswith("-"):
+            os.environ[f"GEWU_{tok[2:].replace('-', '_').upper()}"] = raw[i + 1]
     ap = argparse.ArgumentParser(description="GewuEval v6 fixture suite manager, stager & run snapshotter")
     sub = ap.add_subparsers(dest="cmd")
     sub.add_parser("list").add_argument("--suite", default="all")
     sub.add_parser("verify")
     p_sd = sub.add_parser("seed-suite")
-    for k, req, dflt in (("--scope", True, None), ("--suite", False, "all")):
+    for k, req, dflt in (("--scope", True, None), ("--suite", False, "all"), ("--fixtures", False, ""), ("--mount-mode", False, ""), ("--shadow-dir", False, "")):
         p_sd.add_argument(k, required=req, default=dflt)
     p_st = sub.add_parser("stage")
-    for k, req, dflt in (("--scope", True, None), ("--fixture", True, None), ("--wb", False, "wb-eval0001")):
+    for k, req, dflt in (("--scope", True, None), ("--fixture", True, None), ("--wb", False, "wb-eval0001"), ("--dest", False, "")):
         p_st.add_argument(k, required=req, default=dflt)
     p_st.add_argument("--turn", type=int, default=1)
     p_sn = sub.add_parser("snapshot-run")
-    for k, req, dflt in (("--scope", True, None), ("--run-id", True, None), ("--run-dir", True, None), ("--trace", False, "")):
+    for k, req, dflt in (("--scope", True, None), ("--run-id", True, None), ("--run-dir", True, None), ("--trace", False, ""), ("--tag", False, "")):
         p_sn.add_argument(k, required=req, default=dflt)
     args, _ = ap.parse_known_args(argv)
     if args.cmd == "verify":
         return _cmd_verify()
     if args.cmd == "seed-suite":
-        return _cmd_seed(args.scope, args.suite)
+        return _cmd_seed(args.scope, args.suite, args.fixtures, args.mount_mode, args.shadow_dir)
     if args.cmd == "stage":
-        return _cmd_stage(args.scope, args.fixture, args.wb, args.turn)
+        return _cmd_stage(args.scope, args.fixture, args.wb, args.turn, args.dest)
     if args.cmd == "snapshot-run":
-        return _cmd_snapshot(args.scope, args.run_id, args.run_dir, args.trace)
+        return _cmd_snapshot(args.scope, args.run_id, args.run_dir, args.trace, args.tag)
     return _cmd_list(getattr(args, "suite", "all"))
 
 

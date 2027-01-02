@@ -158,11 +158,15 @@ def score_single_run(fx: Dict[str, Any], run_dir: str, *, trace_path: str = "", 
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
+    raw = list(argv if argv is not None else sys.argv[1:])
+    for i, tok in enumerate(raw[:-1]):
+        if tok in ("--actor", "--badge") and not raw[i + 1].startswith("-"):
+            os.environ[f"GEWU_{tok[2:].upper()}"] = raw[i + 1]
     ap = argparse.ArgumentParser(description="GewuEval v6 L1 deterministic scorer & real ledger usage extractor")
     sub = ap.add_subparsers(dest="cmd")
     sub.add_parser("extract-usage").add_argument("--session-file", required=True)
     p_s = sub.add_parser("score-run")
-    for k, req in (("--fixture", True), ("--run-dir", True), ("--turn1-dir", False), ("--trace", False), ("--session-file", False)):
+    for k, req in (("--scope", False), ("--fixture", True), ("--run-dir", True), ("--turn1-dir", False), ("--trace", False), ("--session-file", False)):
         p_s.add_argument(k, required=req, default="")
     p_s.add_argument("--steps", type=int, default=0)
     args, _ = ap.parse_known_args(argv)
@@ -170,9 +174,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         sys.stdout.write(json.dumps({"ok": True, **extract_ledger_usage(args.session_file)}, ensure_ascii=False, indent=2) + "\n")
         return 0
     if args.cmd == "score-run":
-        hit = next((f for f in eval_corpus.load_all_fixtures(_DOM_DIR, "all") if f["fixture_id"] == args.fixture), None)
+        hit = eval_corpus.resolve_fixture(args.fixture, args.scope, _DOM_DIR)
         if hit is None:
-            sys.stdout.write(json.dumps({"ok": False, "error_code": "E_FIXTURE_NOT_FOUND"}, ensure_ascii=False) + "\n")
+            sys.stdout.write(json.dumps({"ok": False, "error_code": "E_FIXTURE_NOT_FOUND", "fixture": args.fixture}, ensure_ascii=False) + "\n")
             return 2
         runs = [score_single_run(hit, rd.strip(), trace_path=args.trace, session_file=args.session_file, turn1_dir=args.turn1_dir, explicit_steps=args.steps) for rd in args.run_dir.split(",") if rd.strip()]
         res = {**runs[0], "repeat_k": len(runs)}

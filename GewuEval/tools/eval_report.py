@@ -31,9 +31,9 @@ def _spread_phrase(old_s: Optional[float], new_s: float) -> str:
 
 def summarize_scope(scope: str, baseline_id: str = "", out_subpath: str = "reports/rpt-v6-summary.md") -> Dict[str, Any]:
     sr, sc, alias, sdir, edir = tool_sdk.resolve_scope_root(_DOM_DIR, scope)
-    scrs_b = tool_sdk.query_ro(_WS, alias, sc, obj_type="score_card", status="confirmed", limit=80)
+    scrs_b = tool_sdk.query_ro(_WS, alias, sc, obj_type="score_card", status="confirmed", limit=200)
     scrs = tool_sdk.query_ro(_WS, alias, sc, ids=[str(x["id"]) for x in scrs_b]) if scrs_b else []
-    runs_b = tool_sdk.query_ro(_WS, alias, sc, obj_type="eval_run", limit=80)
+    runs_b = tool_sdk.query_ro(_WS, alias, sc, obj_type="eval_run", limit=200)
     runs = {str(r["id"]): r for r in (tool_sdk.query_ro(_WS, alias, sc, ids=[str(x["id"]) for x in runs_b]) if runs_b else [])}
 
     by_model: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
@@ -68,6 +68,10 @@ def summarize_scope(scope: str, baseline_id: str = "", out_subpath: str = "repor
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
+    raw = list(argv if argv is not None else sys.argv[1:])
+    for i, tok in enumerate(raw[:-1]):
+        if tok in ("--actor", "--badge") and not raw[i + 1].startswith("-"):
+            os.environ[f"GEWU_{tok[2:].upper()}"] = raw[i + 1]
     ap = argparse.ArgumentParser(description="GewuEval v6 cognitive-vs-economy report summarizer")
     sub = ap.add_subparsers(dest="cmd")
     p_sm = sub.add_parser("summarize")

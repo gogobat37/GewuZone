@@ -44,8 +44,8 @@ def _extract_excerpts(sr: Path, snap_rel: str) -> str:
 
 def build_blind_pack(scope: str, out_subpath: str = "blind-packs/blind-pack-v6.md") -> Dict[str, Any]:
     sr, sc, alias, sdir, edir = tool_sdk.resolve_scope_root(_DOM_DIR, scope)
-    runs = tool_sdk.query_ro(_WS, alias, sc, obj_type="eval_run", status="completed", limit=60)
-    cases = {str(c["id"]): c for c in tool_sdk.query_ro(_WS, alias, sc, obj_type="bench_case", limit=60)}
+    runs = tool_sdk.query_ro(_WS, alias, sc, obj_type="eval_run", status="completed", limit=200)
+    cases = {str(c["id"]): c for c in tool_sdk.query_ro(_WS, alias, sc, obj_type="bench_case", limit=200)}
     fx_by_code = {f["fixture_id"]: f for f in eval_corpus.load_all_fixtures(_DOM_DIR, "all")}
     ordered = sorted(runs, key=lambda r: hashlib.sha256(f"{sc}:{r['id']}".encode("utf-8")).hexdigest())
     mapping: List[Dict[str, str]] = []
@@ -69,6 +69,10 @@ def build_blind_pack(scope: str, out_subpath: str = "blind-packs/blind-pack-v6.m
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
+    raw = list(argv if argv is not None else sys.argv[1:])
+    for i, tok in enumerate(raw[:-1]):
+        if tok in ("--actor", "--badge") and not raw[i + 1].startswith("-"):
+            os.environ[f"GEWU_{tok[2:].upper()}"] = raw[i + 1]
     ap = argparse.ArgumentParser(description="GewuEval v6 halo-free primary-artifact L2 blind-review packer")
     ap.add_argument("--scope", required=True)
     ap.add_argument("--out", default="blind-packs/blind-pack-v6.md")

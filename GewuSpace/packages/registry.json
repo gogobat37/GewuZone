@@ -43,23 +43,23 @@
       "version": "v3"
     },
     "GewuEval": {
-      "archived_zip": "GewuSpace/packages/archive/GewuEval-v2.zip",
-      "assets_files_sha16": "62ac02108ebf35e7",
-      "assets_sealed_at": "2027-01-02T09:00:05Z",
-      "backup_zip": "GewuSpace/packages/archive/GewuEval-backup-20270102T090005Z-0163d1.zip",
+      "archived_zip": "GewuSpace/packages/archive/GewuEval-v3.zip",
+      "assets_files_sha16": "7b9098a6cf4f174d",
+      "assets_sealed_at": "2027-01-02T09:32:23Z",
+      "backup_zip": "GewuSpace/packages/archive/GewuEval-backup-20270102T093223Z-e3b317.zip",
       "cli_alias": "eval",
       "conflict_preserved_usecases": [],
       "domain_id": "GewuEval",
       "env_sync": "no-isolated-venv",
       "firmware_files_sha16": "1a17fba0df32b33f",
-      "pack_sha256_16": "b1eeed0e2fac0cde",
+      "pack_sha256_16": "832e3c88afb04036",
       "preserved_local_dirs": [],
       "preserved_usecases": [],
       "sealed_release": true,
       "status": "active",
       "substrate_version": "3.0.0",
-      "updated_at": "2027-01-02T09:00:05Z",
-      "version": "v2"
+      "updated_at": "2027-01-02T09:32:23Z",
+      "version": "v3"
     },
     "GewuForge": {
       "archived_zip": "GewuSpace/packages/archive/GewuForge-v64.zip",
