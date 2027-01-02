@@ -1,4 +1,4 @@
-# gewu-compiled-from: blueprint.yaml | bp_sha16=054d58a94768f54f | content_sha16=d86c13a3cf94e76f
+# gewu-compiled-from: blueprint.yaml | bp_sha16=2f605c61234bf2c1 | content_sha16=d86c13a3cf94e76f
 objects:
   fixture: {allow_delete: false}
   bench_case:

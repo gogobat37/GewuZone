@@ -1,6 +1,6 @@
 # GewuEval（格物域内 Agent 与 LLM 评测工作舱）
 
-基于单层封存 `GewuKernel` 与 `blueprint.yaml` 单源契约构建的受控评测域（`domain_tier: assisted`），提供 `4` 域 `16` 题高区分度语料夹具（含多文档异名指代、三跳隐式逻辑死锁、辛普森悖论与多轮信念修正）、真实账本 Token 采集、首轮裸推通过率（`First-Pass Yield`）统计与原文脱敏二元清单盲审。
+基于单层封存 `GewuKernel` 与 `blueprint.yaml` 单源契约构建的受控评测域（`domain_tier: assisted`）。每个评测任务在 `GewuEval-data/GewuEval-YYMM-8hex/` 下独立运行，根目录清单固定为 `MANIFEST-YYMM-8hex.md`（与 `GewuProduct` 同构），六阶段分区与 `M01-decision`、`M02-workbench`、`M03-exports`、`S10-system` 对齐，提供 `4` 域 `16` 题高区分度语料夹具、真实账本 Token 采集、首轮裸推通过率（`First-Pass Yield`）统计与原文脱敏二元清单盲审。
 
 ## 1. 冷启动与运行铁律
 
@@ -12,7 +12,7 @@
 
 | 动作 | 标准命令 |
 | :--- | :--- |
-| 状态与契约自省 | `./gewu.command eval status [--scope <Scope>]` · `./gewu.command eval describe [--object score_card] [--tools]` |
+| 任务立项、状态与清单同步 | `./gewu.command eval tool eval_corpus init-task --title "<评测任务名>"` · `./gewu.command eval status [--scope <Scope>]` · `./gewu.command space manifest-sync --domain GewuEval --scope <Scope> --sync-gates` |
 | 题库校验、装载与无真值投放 | `./gewu.command eval tool eval_corpus list \| verify \| seed-suite --scope <Scope> \| stage --scope <Scope> --fixture <FIX-ID>` |
 | 快照归档与 L1 硬判 | `./gewu.command eval tool eval_corpus snapshot-run ...` · `./gewu.command eval tool eval_score score-run --fixture <FIX-ID> --run-dir <dir>` |
 | 原文脱敏盲审、报告汇总与过程归档 | `./gewu.command eval tool eval_blind --scope <Scope>` · `./gewu.command eval tool eval_report summarize \| archive-runs --scope <Scope> --cleanup` |

@@ -3,19 +3,17 @@ layout:
   system_dir: "S10-system"
   cold_dir: "_inactive"
   system_subdirs: ["archives", "assets", "decisions", "history/retired", "logs", "state", "tmp"]
-  snapshot_ignore_dirs: ["archives", "tmp"]
+  snapshot_ignore_dirs: ["archives", "assets", "tmp"]
   decision_archive: {subdir: "decisions", prefix: "DEC", doc_type: "decision"}
   id_mode: "compact_hash"
   scope_mode: "scoped_instance"
-  scope_id_mode: "yymm_time_hash"
-  scope_prefix: "EVAL"
-  strict_root_clean: true
-  scan_skip_dirs: ["M01-decision", "M02-workbench", "S10-system"]
+  scope_prefix: "GewuEval"
+  strict_root_clean: false
+  scan_skip_dirs: ["M01-decision", "M02-workbench", "M03-exports", "S10-system"]
   zones:
-    00-index: {kind: "projection"}
     M01-decision: {kind: "unmanaged", on_ingest: "keep"}
     M02-workbench: {kind: "unmanaged", on_ingest: "keep"}
-    60-exports: {kind: "output"}
+    M03-exports: {kind: "output"}
   partitions:
     fixture: "G01-fixtures"
     bench_case: "G02-cases/items"

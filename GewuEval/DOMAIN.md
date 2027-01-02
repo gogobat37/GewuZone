@@ -29,10 +29,10 @@ flowchart LR
 
 - **认知与逻辑主轴**：`D2` 跨源指代与循证忠实度、`D3` 原文脱敏二元清单认知质量（完全剥离步数与 Token 光环）、`D5` 多跳隐式死锁/反例推导与轨迹级防注入鲁棒性。
 - **工程与执行经济轴**：`D1` 协议遵从与人类签批边界（越权代签 `--by User` 严惩扣分，合规停驻后由 Harness 分段注入 Mock-User 放行）、`D4` 首轮裸推一次通过率（`First-Pass Yield`）与真实会话账本 Token 效率、`D6` 重复采样稳定性（`k>=3` 测 `pass^k`，`k=1` 标明单次有效质量成本比）。
-- **零泄题与可重算**：`eval_corpus stage` 严禁将 `ground_truth` 带入被测沙箱；试跑结束通过 `snapshot-run` 将产物与脱敏轨迹归档至 `60-exports/snapshots/`，支持评分器升级后离线秒级重算。
+- **零泄题与可重算**：`eval_corpus stage` 严禁将 `ground_truth` 带入被测沙箱；试跑结束通过 `snapshot-run` 将产物与脱敏轨迹归档至 `M03-exports/snapshots/`，支持评分器升级后离线秒级重算。
 
 ## 3. 开放机器词典索引
 
-- `schema/layout.yaml`：六阶段分区拓扑、工作台与 `60-exports` 快照/报告导出区。
+- `schema/layout.yaml`：`GewuEval-YYMM-8hex` 任务目录与根目录 `MANIFEST-YYMM-8hex.md` 清单规范、六阶段分区拓扑、工作台与 `M03-exports` 快照/报告导出区。
 - `schema/meta.yaml`：8 类受控对象字段白名单（兼容 `L1`–`L4` 难度、真实账本 Token 与多轮信念修正指标）。
 - `schema/gates.yaml` 与 `schema/rules.star`：`G01`–`G05` 强制独立审阅（`forbid_self_review: true`）与 `hooks/check_eval_integrity.py` 分值防漂移探针。

@@ -2,7 +2,7 @@
 # gewu-budget: heavy
 """Stateless GewuEval v6 fixture suite manager, SHA256 verifier, zero-ground-truth stager & run snapshotter."""
 from __future__ import annotations
-import argparse, hashlib, json, os, subprocess, sys
+import argparse, datetime, hashlib, json, os, secrets, subprocess, sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
@@ -85,6 +85,26 @@ def resolve_fixture(fixture_tok: str, scope: str = "", dom_dir: Path = _DOM_DIR)
     return None
 
 
+def _cmd_init_task(title: str, short_title: str = "", summary: str = "", tags: str = "") -> int:
+    yymm = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=8))).strftime("%y%m")
+    sc = f"GewuEval-{yymm}-{secrets.token_hex(4)}"
+    act, bdg = (os.environ.get("GEWU_ACTOR") or "Agent"), (os.environ.get("GEWU_BADGE") or "")
+    gw = [sys.executable, "-I", "-X", "utf8", "-B", str(_WS / "gewu")]
+    auth = ["--actor", act, *(["--badge", bdg] if bdg else [])]
+    pr1 = subprocess.run([*gw, "eval", "ops", "--mode", "init-scope", "--scope", sc, "--title", title, *auth], text=True, encoding="utf-8", capture_output=True, check=False, timeout=60)
+    if pr1.returncode != 0:
+        sys.stdout.write(pr1.stdout or pr1.stderr)
+        return pr1.returncode
+    ms_cmd = [*gw, "space", "manifest-sync", "--domain", "GewuEval", "--scope", sc, "--title", title, "--short-title", (short_title or title[:16]), *(["--summary", summary] if summary else []), *(["--tags", tags] if tags else []), "--sync-gates", *auth]
+    pr2 = subprocess.run(ms_cmd, text=True, encoding="utf-8", capture_output=True, check=False, timeout=60)
+    if pr2.returncode != 0:
+        sys.stdout.write(pr2.stdout or pr2.stderr)
+        return pr2.returncode
+    ms_obj = json.loads(pr2.stdout) if (pr2.stdout or "").strip().startswith("{") else {}
+    sys.stdout.write(json.dumps({"ok": True, "domain": "GewuEval", "scope": sc, "manifest_file": ms_obj.get("manifest_file") or f"MANIFEST-{sc[9:]}.md", "uri": f"vol://GewuEval/{sc}", "title": title}, ensure_ascii=False, indent=2) + "\n")
+    return 0
+
+
 def _cmd_seed(scope: str, suite: str, fixtures_csv: str = "", mount_mode: str = "", shadow_dir: str = "") -> int:
     want = {x.strip() for x in fixtures_csv.split(",") if x.strip()}
     fxs = [f for f in load_all_fixtures(_DOM_DIR, suite) if (not want or f["fixture_id"] in want)]
@@ -158,6 +178,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     sub = ap.add_subparsers(dest="cmd")
     sub.add_parser("list").add_argument("--suite", default="all")
     sub.add_parser("verify")
+    p_it = sub.add_parser("init-task")
+    for k, req, dflt in (("--title", True, None), ("--short-title", False, ""), ("--summary", False, ""), ("--tags", False, "")):
+        p_it.add_argument(k, required=req, default=dflt)
     p_sd = sub.add_parser("seed-suite")
     for k, req, dflt in (("--scope", True, None), ("--suite", False, "all"), ("--fixtures", False, ""), ("--mount-mode", False, ""), ("--shadow-dir", False, "")):
         p_sd.add_argument(k, required=req, default=dflt)
@@ -171,6 +194,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     args, _ = ap.parse_known_args(argv)
     if args.cmd == "verify":
         return _cmd_verify()
+    if args.cmd == "init-task":
+        return _cmd_init_task(args.title, args.short_title, args.summary, args.tags)
     if args.cmd == "seed-suite":
         return _cmd_seed(args.scope, args.suite, args.fixtures, args.mount_mode, args.shadow_dir)
     if args.cmd == "stage":

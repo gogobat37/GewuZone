@@ -5,7 +5,7 @@ import argparse, json, re, sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-SKIP_DIRS = frozenset({"S10-system", "90-system", "_inactive", "M01-decision", "M02-workbench", "60-exports", "release", "reviews"})
+SKIP_DIRS = frozenset({"S10-system", "90-system", "_inactive", "M01-decision", "M02-workbench", "M03-exports", "60-exports", "release", "reviews"})
 COLD_STATES = frozenset({"offline", "retired", "declined", "superseded"})
 LEAK_TOKENS = ("gemini", "neon", "deepseek", "qwen", "claude", "gpt", "llama", "autoglm", "glm", "kimi", "doubao")
 CAND_RE = re.compile(r"^CAND-[A-Za-z0-9_-]{1,24}$")

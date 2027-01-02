@@ -1,4 +1,4 @@
-# gewu-compiled-from: blueprint.yaml | bp_sha16=054d58a94768f54f | content_sha16=252db8f7de3a186c
+# gewu-compiled-from: blueprint.yaml | bp_sha16=2f605c61234bf2c1 | content_sha16=252db8f7de3a186c
 """GewuEval v6 starlark_lite 评测门禁纯函数规则集。"""
 
 
