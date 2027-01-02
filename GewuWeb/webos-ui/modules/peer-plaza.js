@@ -380,7 +380,7 @@ function renderPeerChatPaneInto(pane, draftChat = "") {
       const roleHtml = isAgent
         ? `<span class="peer-role-pill agent">🤖 Agent</span>`
         : `<span class="peer-role-pill human">👤 人类</span>`;
-      const tsShort = ev.ts ? String(ev.ts).replace("T", " ").slice(5, 16) : "";
+      const tsShort = ev.ts ? (typeof ctx.fmtBeijingTime === "function" ? ctx.fmtBeijingTime(ev.ts, { short: true }) : String(ev.ts).replace("T", " ").slice(5, 16)) : "";
 
       const row = document.createElement("div");
       row.className = `peer-msg-row ${dir}`;

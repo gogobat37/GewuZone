@@ -31,9 +31,9 @@ export function mount(ctx) {
   })();
 
   function localTodayStr() {
-    const d = new Date();
+    const d = new Date(Date.now() + 8 * 3600 * 1000);
     const pad = (n) => String(n).padStart(2, "0");
-    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+    return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`;
   }
 
   function weekdayCn(dateStr) {
@@ -1238,9 +1238,9 @@ export function mount(ctx) {
       : mime.includes("pdf") ? ".pdf"
       : "";
     if (!rawName || /^image\.(png|jpe?g|webp|gif)$/i.test(rawName) || rawName === "blob") {
-      const d = new Date();
+      const d = new Date(Date.now() + 8 * 3600 * 1000);
       const pad = (n) => String(n).padStart(2, "0");
-      return `paste-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}${extFromMime || ".png"}`;
+      return `paste-${pad(d.getUTCHours())}${pad(d.getUTCMinutes())}${pad(d.getUTCSeconds())}${extFromMime || ".png"}`;
     }
     if (!/\.[A-Za-z0-9]{1,8}$/.test(rawName) && extFromMime) {
       return `${rawName}${extFromMime}`;

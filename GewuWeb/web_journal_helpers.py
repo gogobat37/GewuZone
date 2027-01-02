@@ -59,7 +59,7 @@ _WEEKDAY_CN = ("周一", "周二", "周三", "周四", "周五", "周六", "周�
 
 
 def local_today_str() -> str:
-    return _dt.datetime.now().strftime("%Y-%m-%d")
+    return beijing_now_dt().strftime("%Y-%m-%d")
 
 
 def format_weekday_cn(date_str: str) -> str:
@@ -401,6 +401,7 @@ class WebJournalMixin:
             is_img = ext in _IMAGE_EXTS
             rel_from_doc = f"../{JOURNAL_ASSETS_SUBDIR}/{clean_doc}/{fp.name}"
             md_embed = f"![{fp.stem}]({rel_from_doc})" if is_img else f"[📎 {fp.name}]({rel_from_doc})"
+            a_mt, _a_mt_ms, _a_ct_ms = extract_file_times(st)
             items.append({
                 "name": fp.name,
                 "doc_name": clean_doc,
@@ -409,7 +410,8 @@ class WebJournalMixin:
                 "ext": ext,
                 "is_image": is_img,
                 "size_bytes": int(st.st_size),
-                "mtime": float(st.st_mtime),
+                "mtime": a_mt,
+                "mtime_iso": to_beijing_iso(a_mt),
                 "markdown": md_embed,
             })
         return items
@@ -613,12 +615,12 @@ class WebJournalMixin:
             if not s:
                 return "", ""
             try:
-                if s.endswith("Z"):
+                if s.endswith(("Z", "z")):
                     dt_utc = _dt.datetime.fromisoformat(s[:-1]).replace(tzinfo=_dt.timezone.utc)
-                    dt_loc = dt_utc.astimezone()
+                    dt_loc = dt_utc.astimezone(BEIJING_TZ)
                 else:
                     dt_parsed = _dt.datetime.fromisoformat(s)
-                    dt_loc = dt_parsed.astimezone() if dt_parsed.tzinfo else dt_parsed
+                    dt_loc = dt_parsed.astimezone(BEIJING_TZ) if dt_parsed.tzinfo else dt_parsed.replace(tzinfo=BEIJING_TZ)
                 return dt_loc.strftime("%Y-%m-%d"), dt_loc.strftime("%H:%M")
             except ValueError:
                 if len(s) >= 10 and _DATE_RE.fullmatch(s[:10]):
@@ -671,7 +673,9 @@ class WebJournalMixin:
                         mt = float(f.get("mtime") or 0.0)
                         if mt <= 0:
                             continue
-                        dt_f = _dt.datetime.fromtimestamp(mt)
+                        dt_f = epoch_to_beijing_dt(mt)
+                        if dt_f is None:
+                            continue
                         d_str = dt_f.strftime("%Y-%m-%d")
                         if d_str not in out:
                             continue

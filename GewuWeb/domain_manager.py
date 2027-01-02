@@ -16,7 +16,7 @@ from __future__ import annotations
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 import copy
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import hashlib
 import importlib.util
 import io
@@ -159,8 +159,28 @@ _MAX_IMPORT_FILES = 200
 _CORE_BUILTIN_DOMAINS = frozenset({"gewuresearch", "gewuatlas", "gewuproduct", "gewuticket", "gewuaudit", "gewuforge", "gewucompile", "gewuspace"})
 
 
+_BEIJING_TZ = timezone(timedelta(hours=8), name="CST")
+
+
 def _utc_iso() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return datetime.now(_BEIJING_TZ).strftime("%Y-%m-%dT%H:%M:%S+08:00")
+
+
+def _to_beijing_iso(val: Any) -> str:
+    s = str(val or "").strip()
+    if not s:
+        return ""
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", s):
+        return s
+    try:
+        iso_norm = (s[:-1] + "+00:00") if s.endswith(("Z", "z")) else s
+        if " " in iso_norm and "T" not in iso_norm:
+            iso_norm = iso_norm.replace(" ", "T", 1)
+        dt = datetime.fromisoformat(iso_norm)
+        dt = dt.replace(tzinfo=_BEIJING_TZ) if dt.tzinfo is None else dt.astimezone(_BEIJING_TZ)
+        return dt.strftime("%Y-%m-%dT%H:%M:%S+08:00")
+    except ValueError:
+        return s
 
 
 def _sha16(raw: bytes | str) -> str:
@@ -1129,7 +1149,8 @@ def write_task_manifest(
     signed_delivs = dict(data.get("signed_deliverables") or {})
     gate_signoffs = dict(data.get("gate_signoffs") or {})
     now = _utc_iso()
-    created_at = str(data.get("created_at") or prev_fm.get("created_at") or now).strip() or now
+    raw_created = str(data.get("created_at") or prev_fm.get("created_at") or now).strip() or now
+    created_at = _to_beijing_iso(raw_created) or now
 
     gate_rows = "\n".join(
         f"- **{format_gate_code(str(g.get('id') or g.get('raw_id') or ''))}** {g.get('name') or ''} · 状态：`{g.get('status') or 'PENDING'}`"
@@ -4783,7 +4804,7 @@ def run_overlay_kernel_cmd(
 
         if mode == "init-scope":
             title = _parse_flag(rest, "--title", "新任务")
-            yymm = datetime.now(timezone.utc).strftime("%y%m")
+            yymm = datetime.now(_BEIJING_TZ).strftime("%y%m")
             sid = _parse_flag(rest, "--scope", "") or f"{yymm}-{_sha16(title + _utc_iso() + os.urandom(6).hex())[:8]}"
             if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{1,47}", sid):
                 return 2, {"ok": False, "error_code": "E_INVALID_SCOPE_ID", "message": f"非法作用域 ID '{sid}'"}

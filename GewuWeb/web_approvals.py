@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+from datetime import datetime, timedelta, timezone
 import hashlib
 import hmac
 from http import cookies
@@ -27,6 +28,110 @@ from urllib.parse import parse_qs, urlparse
 
 _SAFE_SEG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 _SAFE_DOM_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{1,63}$")
+
+# Fixed UTC+8 Beijing timezone (Asia/Shanghai has no DST; avoids missing tzdata on Windows)
+BEIJING_TZ = timezone(timedelta(hours=8), name="CST")
+_MAX_SAFE_EPOCH_SEC = 32503680000.0  # year 3000-01-01 UTC; avoids Windows OSError/OverflowError
+
+
+def beijing_now_dt() -> datetime:
+    return datetime.now(BEIJING_TZ)
+
+
+def beijing_now_iso() -> str:
+    return datetime.now(BEIJING_TZ).strftime("%Y-%m-%dT%H:%M:%S+08:00")
+
+
+def epoch_to_beijing_dt(sec: float) -> Optional[datetime]:
+    """Convert POSIX epoch seconds (or ms if >= 1e12) safely to Beijing datetime across macOS/Linux/Windows."""
+    try:
+        v = float(sec)
+    except (TypeError, ValueError):
+        return None
+    if v >= 1e12:
+        v = v / 1000.0
+    if not (0.0 < v <= _MAX_SAFE_EPOCH_SEC):
+        return None
+    try:
+        return datetime.fromtimestamp(v, tz=BEIJING_TZ)
+    except (OSError, OverflowError, ValueError):
+        return None
+
+
+def to_beijing_iso(val: Any) -> str:
+    """Normalize ISO-8601 string (Z / offset / naive) or POSIX epoch into Beijing ISO-8601 (+08:00)."""
+    if val is None or val == "":
+        return ""
+    if isinstance(val, (int, float)) and not isinstance(val, bool):
+        dt = epoch_to_beijing_dt(float(val))
+        return dt.strftime("%Y-%m-%dT%H:%M:%S+08:00") if dt is not None else ""
+    s = str(val).strip()
+    if not s:
+        return ""
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", s):
+        return s
+    try:
+        iso_norm = (s[:-1] + "+00:00") if s.endswith(("Z", "z")) else s
+        if " " in iso_norm and "T" not in iso_norm:
+            iso_norm = iso_norm.replace(" ", "T", 1)
+        dt = datetime.fromisoformat(iso_norm)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=BEIJING_TZ)
+        else:
+            dt = dt.astimezone(BEIJING_TZ)
+        return dt.strftime("%Y-%m-%dT%H:%M:%S+08:00")
+    except ValueError:
+        return s
+
+
+def extract_file_times(st_or_path: Any, *, platform_name: Optional[str] = None, os_name: Optional[str] = None) -> Tuple[float, int, int]:
+    """Cross-platform (macOS/Linux/Windows) file timestamp extractor returning (mtime_sec, mtime_ms, ctime_ms).
+
+    - Uses integer `st_mtime_ns` to avoid float drift across APFS/ext4/NTFS and guards <=0 edge values on Windows.
+    - Creation time (`ctime_ms`):
+      * macOS (`darwin`): prefers `st_birthtime_ns` / `st_birthtime` (true birth time, not inode change `st_ctime`).
+      * Windows (`nt`): prefers `st_birthtime_ns`/`st_birthtime` (Py 3.12+) then `st_ctime_ns`/`st_ctime` (NTFS creation time).
+      * Linux / other POSIX: prefers `st_birthtime_ns`/`st_birthtime` if exposed, else `min(mtime_ns, st_ctime_ns)` so chmod/chown never makes ctime newer than mtime.
+    """
+    st = st_or_path
+    if isinstance(st_or_path, (str, Path)):
+        try:
+            st = Path(st_or_path).stat()
+        except OSError:
+            return 0.0, 0, 0
+    if st is None:
+        return 0.0, 0, 0
+
+    def _ns_attr(obj: Any, ns_name: str, sec_name: str) -> int:
+        raw_ns = getattr(obj, ns_name, None)
+        if isinstance(raw_ns, (int, float)) and raw_ns > 0:
+            return int(raw_ns)
+        raw_sec = getattr(obj, sec_name, None)
+        if isinstance(raw_sec, (int, float)) and raw_sec > 0:
+            return int(raw_sec * 1_000_000_000)
+        return 0
+
+    mt_ns = _ns_attr(st, "st_mtime_ns", "st_mtime")
+    if mt_ns <= 0:
+        return 0.0, 0, 0
+    if (mt_ns / 1_000_000_000.0) > _MAX_SAFE_EPOCH_SEC:
+        return 0.0, 0, 0
+
+    plat = (platform_name or sys.platform).lower()
+    oname = (os_name or os.name).lower()
+    birth_ns = _ns_attr(st, "st_birthtime_ns", "st_birthtime")
+    ct_raw_ns = _ns_attr(st, "st_ctime_ns", "st_ctime")
+
+    if birth_ns > 0:
+        ct_ns = birth_ns
+    elif oname == "nt" or plat.startswith("win"):
+        ct_ns = ct_raw_ns if ct_raw_ns > 0 else mt_ns
+    elif plat == "darwin":
+        ct_ns = min(mt_ns, ct_raw_ns) if ct_raw_ns > 0 else mt_ns
+    else:
+        ct_ns = min(mt_ns, ct_raw_ns) if ct_raw_ns > 0 else mt_ns
+
+    return (mt_ns / 1_000_000_000.0), (mt_ns // 1_000_000), (ct_ns // 1_000_000)
 
 
 def _atomic_write_json(path: Path, data: Mapping[str, Any], *, mode: int = 0o600) -> None:

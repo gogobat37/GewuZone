@@ -317,7 +317,8 @@ function renderPanoramicGateCanvas(wrapEl, detail, { isDraft = false, liveTask =
     const shortName = fmtGateShortName(g.name);
     const gsInfo = gStates[g.id] || {};
     const passCount = Number(gsInfo.pass_count || (liveSt === "passed" ? 1 : 0));
-    const lastPassTip = gsInfo.last_passed_at ? ` · 最近通过 ${gsInfo.last_passed_at.slice(0, 16).replace("T", " ")}` : "";
+    const lastPassFmt = gsInfo.last_passed_at ? (ctx.fmtBeijingTime ? ctx.fmtBeijingTime(gsInfo.last_passed_at) : gsInfo.last_passed_at.slice(0, 16).replace("T", " ")) : "";
+    const lastPassTip = lastPassFmt ? ` · 最近通过 ${lastPassFmt}` : "";
     node.title = `${fmtGateFull(g.id, g.name)} · ${plain.signoffRule.short}${passCount >= 1 ? ` · 累计过关 ×${passCount}${lastPassTip}` : ""}（可拖拽手动布局）`;
 
     const headRow = document.createElement("div");
@@ -2322,6 +2323,7 @@ function renderYamlBar(meta, sha16, rootEl = document) {
   const preferred = ["id", "title", "object_type", "status", "gate", "scope", "short_title", "aliases", "tags", "review_by", "reviewed_at", "created_at", "updated_at"];
   const allKeys = [...preferred, ...Object.keys(meta || {}).filter((k) => !preferred.includes(k))];
   const chips = [];
+  const timeKeys = new Set(["created_at", "updated_at", "reviewed_at", "signed_at", "frozen_at", "fetched_at", "last_activity_at", "unlocked_at", "archived_at"]);
   allKeys.forEach((k) => {
     const val = meta ? meta[k] : undefined;
     if (val === undefined || val === null || val === "" || (Array.isArray(val) && !val.length)) return;
@@ -2330,10 +2332,19 @@ function renderYamlBar(meta, sha16, rootEl = document) {
       chips.push(`<span class="yaml-chip"><span class="yaml-chip-k">tags</span>${tHtml}</span>`);
       return;
     }
-    const disp = Array.isArray(val) ? val.join(", ") : String(val);
+    const rawDisp = Array.isArray(val) ? val.join(", ") : String(val);
+    let disp = rawDisp;
+    let tipAttr = "";
+    if (timeKeys.has(k) && !Array.isArray(val) && typeof ctx.fmtBeijingTime === "function") {
+      const bj = ctx.fmtBeijingTime(rawDisp, { withSeconds: true });
+      if (bj) {
+        disp = bj;
+        if (bj !== rawDisp) tipAttr = ` title="北京时间 (UTC+8) · 原值：${escapeHtml(rawDisp)}"`;
+      }
+    }
     const cls = k === "review_by" ? "yaml-chip review-ok" : "yaml-chip";
     const lbl = k === "review_by" ? "👁 review_by" : k;
-    chips.push(`<span class="${cls}"><span class="yaml-chip-k">${escapeHtml(lbl)}</span><span class="yaml-chip-v">${escapeHtml(disp.slice(0, 80))}</span></span>`);
+    chips.push(`<span class="${cls}"${tipAttr}><span class="yaml-chip-k">${escapeHtml(lbl)}</span><span class="yaml-chip-v">${escapeHtml(disp.slice(0, 80))}</span></span>`);
   });
   if (sha16) chips.push(`<span class="yaml-chip"><span class="yaml-chip-k">sha16</span><span class="yaml-chip-v">${escapeHtml(sha16)}</span></span>`);
   if (!chips.length) {

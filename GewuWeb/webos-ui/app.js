@@ -3162,10 +3162,44 @@ function fmtBytes(n) {
   return `${(v / (1024 * 1024)).toFixed(1)} MB`;
 }
 ctx.fmtBytes = fmtBytes;
+const _BEIJING_OFFSET_MS = 8 * 3600 * 1000;
+function _parseToEpochMs(val) {
+  if (val === undefined || val === null || val === "") return NaN;
+  if (val instanceof Date) return val.getTime();
+  if (typeof val === "number" && Number.isFinite(val)) {
+    if (val <= 0) return NaN;
+    return val < 1e12 ? val * 1000 : val;
+  }
+  const s = String(val).trim();
+  if (!s) return NaN;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return Date.parse(`${s}T00:00:00+08:00`);
+  if (/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(?::\d{2})?(?:\.\d+)?$/.test(s)) {
+    return Date.parse(`${s.replace(" ", "T")}+08:00`);
+  }
+  return Date.parse(s);
+}
+function fmtBeijingTime(val, opts = {}) {
+  if (val === undefined || val === null || val === "") return "";
+  const rawStr = typeof val === "string" ? val.trim() : "";
+  if (rawStr && /^\d{4}-\d{2}-\d{2}$/.test(rawStr) && !opts.forceTime) return rawStr;
+  const ms = _parseToEpochMs(val);
+  if (!Number.isFinite(ms)) return rawStr || "";
+  const d = new Date(ms + _BEIJING_OFFSET_MS);
+  const pad = (x) => String(x).padStart(2, "0");
+  const Y = d.getUTCFullYear();
+  const M = pad(d.getUTCMonth() + 1);
+  const D = pad(d.getUTCDate());
+  const h = pad(d.getUTCHours());
+  const m = pad(d.getUTCMinutes());
+  const s = pad(d.getUTCSeconds());
+  if (opts.dateOnly) return `${Y}-${M}-${D}`;
+  if (opts.short) return `${M}-${D} ${h}:${m}`;
+  if (opts.withSeconds) return `${Y}-${M}-${D} ${h}:${m}:${s}`;
+  return `${Y}-${M}-${D} ${h}:${m}`;
+}
+ctx.fmtBeijingTime = fmtBeijingTime;
 function fmtMtime(sec) {
-  const v = Number(sec || 0);
-  if (!v) return "";
-  try { return new Date(v * 1000).toLocaleString(); } catch (_) { return ""; }
+  return fmtBeijingTime(sec);
 }
 ctx.fmtMtime = fmtMtime;
 function formatAssistantFooterHtml(...a) { return ctx.formatAssistantFooterHtml(...a); }

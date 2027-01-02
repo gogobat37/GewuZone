@@ -718,9 +718,10 @@ function _buildConversationCard(s, { selected = false, checked = false, onToggle
   tags.push(`<span class="task-cap-chip">${Number(s.turn_count || 0)} 轮</span>`);
   if (isCurrent) tags.push(`<span class="task-cap-chip" style="color:var(--accent);font-weight:600">当前副驾</span>`);
 
+  const fmtTs = (v) => (v && typeof ctx.fmtBeijingTime === "function" ? ctx.fmtBeijingTime(v) : String(v || ""));
   const preview = s.last_prompt
     ? `问：${s.last_prompt}${s.last_reply_preview ? `  →  ${s.last_reply_preview}` : ""}`
-    : (s.updated_at ? `最近活跃：${s.updated_at}` : "空会话，点击立即开始对话");
+    : (s.updated_at ? `最近活跃：${fmtTs(s.updated_at)}` : "空会话，点击立即开始对话");
 
   const pinBtn = `<button type="button" class="btn btn-xs" data-conv-pin="1" title="${isPinned ? "取消置顶" : "置顶该对话"}">${isPinned ? "取消置顶" : "📌 置顶"}</button>`;
   const renameBtn = `<button type="button" class="btn btn-xs" data-conv-rename="1" title="重命名对话">✏️ 改名</button>`;
@@ -872,7 +873,7 @@ function renderConversationDetailPanel(s) {
       <div class="task-cfg-field"><span>执行引擎</span><div class="mono" style="font-size:12px">${escapeHtml(engLabel)} (${escapeHtml(s.engine || "")})</div></div>
       <div class="task-cfg-field"><span>生效模型</span><div class="mono" style="font-size:12px">${escapeHtml(s.model || "默认模型")}</div></div>
       <div class="task-cfg-field"><span>绑定归属</span><div class="mono" style="font-size:12px">${isFree ? "随手对话（未绑定业务任务）" : `${escapeHtml(s.domain)} / ${escapeHtml(s.scope)}`}</div></div>
-      <div class="task-cfg-field"><span>对话轮次 / 最近活跃</span><div class="mono" style="font-size:12px">${Number(s.turn_count || 0)} 轮 · ${escapeHtml(s.updated_at || s.created_at || "")}</div></div>
+      <div class="task-cfg-field"><span>对话轮次 / 最近活跃</span><div class="mono" style="font-size:12px">${Number(s.turn_count || 0)} 轮 · ${escapeHtml((typeof ctx.fmtBeijingTime === "function" ? ctx.fmtBeijingTime(s.updated_at || s.created_at || "", { withSeconds: true }) : (s.updated_at || s.created_at || "")))}</div></div>
       ${s.spawn_source || s.parent_session_id ? `
         <div class="task-cfg-field">
           <span>子代理谱系</span>
@@ -961,11 +962,12 @@ function _buildTaskCard(t, { selected = false, checked = false, onToggleCheck = 
     tags.push(`<span class="task-cap-chip">${rsnLbl}</span>`);
   }
 
+  const fmtRunTs = (v) => (v && typeof ctx.fmtBeijingTime === "function" ? ctx.fmtBeijingTime(v) : String(v || ""));
   const subNote = activeRun
     ? `正在执行（${activeRun.execution_mode === "background" ? "后台" : "前台"} · 来源：${activeRun.trigger_source || "manual"}）：${activeRun.prompt_preview || "执行中…"}`
     : (lastRun
-      ? `上次轮次：${lastRun.status} · ${lastRun.finished_at || ""} ${lastRun.error ? `· ${lastRun.error}` : ""}`
-      : (sch.enabled && sch.next_run_at && !isArch ? `下次定时触发：${sch.next_run_at}` : "点击切换右侧副驾专属对话流"));
+      ? `上次轮次：${lastRun.status} · ${fmtRunTs(lastRun.finished_at)} ${lastRun.error ? `· ${lastRun.error}` : ""}`
+      : (sch.enabled && sch.next_run_at && !isArch ? `下次定时触发：${fmtRunTs(sch.next_run_at)}` : "点击切换右侧副驾专属对话流"));
 
   let actBtns = "";
   if (t.is_running) {

@@ -1818,7 +1818,7 @@ class WebPostRoutesMixin:
 
             sch = dm._load_domain_schemas(Path(hit["path"]), domain_id=dom_id) if dm is not None else {"gates": [], "layout": {}}
             gates = sch.get("gates") or []
-            yymm = time.strftime("%y%m", time.gmtime())
+            yymm = beijing_now_dt().strftime("%y%m")
             tid = f"{dom_id}-{yymm}-{secrets.token_hex(4)}"
             init_title = exp_title or tid
             t_dir, dz_dir, dz_rel, is_ov = self._resolve_task_dirs(dom_id, tid)
@@ -1848,7 +1848,7 @@ class WebPostRoutesMixin:
                     pass
 
             is_ephemeral = (not exp_title) and (req_mode == "oneshot") and (not bool(body.get("commit_immediately")))
-            now_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+            now_iso = beijing_now_iso()
             if is_ephemeral:
                 eph = self._load_ephemeral_tasks()
                 eph[f"{dom_id}:{tid}"] = {
@@ -1952,7 +1952,7 @@ class WebPostRoutesMixin:
                 self._touch_task_ephemeral(dom_id, eff_sc, title=str(mf.get("title") or ""))
             if self.server.task_auto is not None:
                 cur_tcfg = self.server.task_auto.get_task_config(dom_id, eff_sc)
-                mf_patch: Dict[str, Any] = {"last_activity_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+                mf_patch: Dict[str, Any] = {"last_activity_at": beijing_now_iso()}
                 if mf.get("title"):
                     mf_patch["title"] = str(mf["title"])
                 if cur_tcfg.get("lifecycle") == "draft":
@@ -2043,7 +2043,7 @@ class WebPostRoutesMixin:
                 self._send_json(500, {"ok": False, "error_code": "E_SIGNOFF_WRITE_FAILED", "message": f"签批写入失败：{exc}"})
                 return
             file_sha16 = hashlib.sha256(fp.read_bytes()).hexdigest()[:16]
-            now_iso = ra_val or time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+            now_iso = ra_val or beijing_now_iso()
 
             if revoke:
                 signed_map.pop(rel_p, None)
@@ -2407,7 +2407,7 @@ class WebPostRoutesMixin:
                     hidden[key] = {
                         "domain_id": real_dom,
                         "scope": sc,
-                        "hidden_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                        "hidden_at": beijing_now_iso(),
                         "archived": True,
                     }
                     self._save_hidden_tasks(hidden)
@@ -2851,7 +2851,7 @@ class WebPostRoutesMixin:
             cleaned = _fetch_html.unescape(re.sub(r"<[^>]+>", " ", cleaned))
             cleaned = re.sub(r"[ \t]+", " ", cleaned)
             cleaned = re.sub(r"\n\s*\n+", "\n\n", cleaned).strip()
-            md_doc = f"---\nsource_url: {json.dumps(url, ensure_ascii=False)}\ntitle: {json.dumps(page_title, ensure_ascii=False)}\ncontent_type: {json.dumps(ct, ensure_ascii=False)}\nfetched_at: {json.dumps(time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()))}\n---\n# {page_title}\n\n来源：{url}\n\n{cleaned[:120000]}\n"
+            md_doc = f"---\nsource_url: {json.dumps(url, ensure_ascii=False)}\ntitle: {json.dumps(page_title, ensure_ascii=False)}\ncontent_type: {json.dumps(ct, ensure_ascii=False)}\nfetched_at: {json.dumps(beijing_now_iso())}\n---\n# {page_title}\n\n来源：{url}\n\n{cleaned[:120000]}\n"
             slug = re.sub(r"[^\w\u4e00-\u9fa5-]+", "-", page_title).strip("-")[:32] or "webpage"
             fname = f"web-{slug}-{hashlib.sha256(url.encode('utf-8')).hexdigest()[:6]}.md"
             try:

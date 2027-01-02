@@ -256,10 +256,14 @@ function fmtBytes(n) {
 
 function fmtMtime(ts) {
   if (!ts) return "";
+  if (typeof ctx.fmtBeijingTime === "function") return ctx.fmtBeijingTime(ts);
   try {
-    const d = new Date(Number(ts) * 1000);
+    const n = Number(ts);
+    if (!Number.isFinite(n) || n <= 0) return "";
+    const ms = n < 1e12 ? n * 1000 : n;
+    const d = new Date(ms + 8 * 3600 * 1000);
     const pad = (x) => String(x).padStart(2, "0");
-    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
   } catch (_) {
     return "";
   }

@@ -808,36 +808,43 @@ function renderDataviewJsCardHtml(code) {
 
 // ================= 4b. Offline Sandboxed DataviewJS Execution Engine =================
 
+const _DV_BEIJING_OFFSET_MS = 8 * 3600 * 1000;
+
 function makeDvDate(val) {
   if (val && val.__dvDate) return val;
   let d = null;
   if (val instanceof Date) d = val;
-  else if (typeof val === "number" && Number.isFinite(val)) d = new Date(val);
+  else if (typeof val === "number" && Number.isFinite(val) && val > 0) d = new Date(val < 1e12 ? val * 1000 : val);
   else if (typeof val === "string" && val.trim()) {
-    const parsed = Date.parse(val.trim());
+    const raw = val.trim();
+    const norm = /^\d{4}-\d{2}-\d{2}$/.test(raw)
+      ? `${raw}T00:00:00+08:00`
+      : (/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(?::\d{2})?(?:\.\d+)?$/.test(raw) ? `${raw.replace(" ", "T")}+08:00` : raw);
+    const parsed = Date.parse(norm);
     if (!Number.isNaN(parsed)) d = new Date(parsed);
   }
   if (!d || Number.isNaN(d.getTime())) return null;
+  const bj = new Date(d.getTime() + _DV_BEIJING_OFFSET_MS);
   const pad2 = (n) => String(n).padStart(2, "0");
   const dt = {
     __dvDate: true,
     ts: d.getTime(),
-    year: d.getFullYear(),
-    month: d.getMonth() + 1,
-    day: d.getDate(),
-    hour: d.getHours(),
-    minute: d.getMinutes(),
-    second: d.getSeconds(),
+    year: bj.getUTCFullYear(),
+    month: bj.getUTCMonth() + 1,
+    day: bj.getUTCDate(),
+    hour: bj.getUTCHours(),
+    minute: bj.getUTCMinutes(),
+    second: bj.getUTCSeconds(),
     toFormat(fmt = "yyyy-MM-dd") {
       return String(fmt || "yyyy-MM-dd")
-        .replace(/yyyy/g, String(d.getFullYear()))
-        .replace(/MM/g, pad2(d.getMonth() + 1))
-        .replace(/dd/g, pad2(d.getDate()))
-        .replace(/HH/g, pad2(d.getHours()))
-        .replace(/mm/g, pad2(d.getMinutes()))
-        .replace(/ss/g, pad2(d.getSeconds()));
+        .replace(/yyyy/g, String(bj.getUTCFullYear()))
+        .replace(/MM/g, pad2(bj.getUTCMonth() + 1))
+        .replace(/dd/g, pad2(bj.getUTCDate()))
+        .replace(/HH/g, pad2(bj.getUTCHours()))
+        .replace(/mm/g, pad2(bj.getUTCMinutes()))
+        .replace(/ss/g, pad2(bj.getUTCSeconds()));
     },
-    toISO() { return d.toISOString(); },
+    toISO() { return `${dt.toFormat("yyyy-MM-dd")}T${dt.toFormat("HH:mm:ss")}+08:00`; },
     valueOf() { return d.getTime(); },
     toString() { return dt.toFormat("yyyy-MM-dd"); },
   };
@@ -1027,7 +1034,7 @@ function tryRenderBuiltinManifestDv(code, dv) {
   const docLink = (p) => (p.title ? dv.fileLink(p.file.path, false, String(p.title)) : p.file.link);
   const fmtDate = (p) => {
     const d = p.updated_at ? (typeof p.updated_at.toFormat === "function" ? p.updated_at : dv.date(String(p.updated_at))) : null;
-    return d ? d.toFormat("yyyy-MM-dd") : (p.file.mtime ? p.file.mtime.toFormat("yyyy-MM-dd") : "");
+    return d ? d.toFormat("yyyy-MM-dd HH:mm") : (p.file.mtime ? p.file.mtime.toFormat("yyyy-MM-dd HH:mm") : "");
   };
   const byRound = (a, b) => String(a.round ?? "").localeCompare(String(b.round ?? "")) || a.file.name.localeCompare(b.file.name);
   const byName = (a, b) => a.file.name.localeCompare(b.file.name);

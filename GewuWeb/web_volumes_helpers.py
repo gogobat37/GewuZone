@@ -252,7 +252,8 @@ class WebVolumesAndTasksMixin:
                     m_cid = re.match(r"^([A-Za-z]{2,8}-[0-9a-zA-Z]{4,16})(?:[-.]|$)", nm)
                     try:
                         st = ent.stat()
-                        sz, mt = int(st.st_size), float(st.st_mtime)
+                        sz = int(st.st_size)
+                        mt, _mt_ms, _ct_ms = extract_file_times(st)
                     except OSError:
                         sz, mt = 0, 0.0
                     node_count += 1
@@ -993,7 +994,7 @@ class WebVolumesAndTasksMixin:
                     m_cid = re.match(r"^([A-Za-z]{2,8}-[0-9a-zA-Z]{4,16})(?:[-.]|$)", fn)
                     try:
                         st_fp = fp.stat()
-                        mt = float(st_fp.st_mtime)
+                        mt, _mt_ms, _ct_ms = extract_file_times(st_fp)
                         sz = int(st_fp.st_size)
                     except OSError:
                         mt = 0.0
@@ -1003,6 +1004,7 @@ class WebVolumesAndTasksMixin:
                     card_title = ""
                     card_review_by = ""
                     card_reviewed_at = ""
+                    card_updated_at = ""
                     excerpt = ""
                     if fn.endswith((".md", ".txt")):
                         try:
@@ -1029,6 +1031,8 @@ class WebVolumesAndTasksMixin:
                                             card_review_by = v_fm
                                         elif k_fm == "reviewed_at" and not card_reviewed_at:
                                             card_reviewed_at = v_fm
+                                        elif k_fm == "updated_at" and not card_updated_at:
+                                            card_updated_at = v_fm
                             clean_lines = []
                             for ln in body_part.splitlines():
                                 s = ln.strip()
@@ -1061,7 +1065,8 @@ class WebVolumesAndTasksMixin:
                         "status": card_status,
                         "object_type": card_obj_type,
                         "review_by": eff_review_by,
-                        "reviewed_at": eff_reviewed_at,
+                        "reviewed_at": to_beijing_iso(eff_reviewed_at) if eff_reviewed_at else "",
+                        "updated_at": to_beijing_iso(card_updated_at) if card_updated_at else to_beijing_iso(mt),
                         "excerpt": excerpt,
                         "size_bytes": sz,
                         "writable": writable,
@@ -1070,6 +1075,7 @@ class WebVolumesAndTasksMixin:
                         "signed": is_signed,
                         "gate_id": matched_gate,
                         "mtime": mt,
+                        "mtime_iso": to_beijing_iso(mt),
                     })
         return {"groups": groups, "counts": counts, "total_files": sum(counts.values())}
 
@@ -1560,7 +1566,7 @@ class WebVolumesAndTasksMixin:
 
     def _stamp_document_review_by(self, fp: Path, reviewer: str, *, revoke: bool = False) -> Tuple[str, str]:
         """Record human review stamp via sidecar/MANIFEST without breaking 0444 seals or controlled card hashes."""
-        now_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        now_iso = beijing_now_iso()
         droot = self.server.data_root.resolve()
         rp = ""
         is_writable_zone = False
@@ -1696,9 +1702,9 @@ class WebVolumesAndTasksMixin:
                     "card_id": card_id,
                     "rel_path": sub_rel,
                     "full_rel_path": rp,
-                    "unlocked_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                    "unlocked_at": beijing_now_iso(),
                 }
-            data["updated_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+            data["updated_at"] = beijing_now_iso()
             try:
                 _atomic_write_json(unlk_p, data, mode=0o644)
                 self.server._unlocked_cache = None
@@ -1752,13 +1758,19 @@ class WebVolumesAndTasksMixin:
             if sc_rb:
                 review_by = sc_rb
                 reviewed_at = sc_ra
+        st_rd = fp.stat()
+        rd_mt, rd_mt_ms, rd_ct_ms = extract_file_times(st_rd)
         return 200, {
             "schema": "gewu.card-read/v1",
             "ok": True,
             "rel_path": rp,
             "card_id": m_cid.group(1) if m_cid else "",
             "review_by": review_by,
-            "reviewed_at": reviewed_at,
+            "reviewed_at": to_beijing_iso(reviewed_at) if reviewed_at else "",
+            "mtime": rd_mt,
+            "mtime_ms": rd_mt_ms,
+            "ctime_ms": rd_ct_ms,
+            "mtime_iso": to_beijing_iso(rd_mt),
             "writable": writable,
             "unlocked": unlocked,
             "readonly_mount": ro_mount,
@@ -1829,6 +1841,7 @@ class WebVolumesAndTasksMixin:
             fm = _parse_fm_dict(raw_head)
             tags_raw = fm.get("tags")
             tags_list = [str(t).lstrip("#") for t in tags_raw] if isinstance(tags_raw, list) else ([str(tags_raw).lstrip("#")] if tags_raw else [])
+            _mt_sec, mt_ms, ct_ms = extract_file_times(st_info)
             rec: Dict[str, Any] = {
                 **fm,
                 "file": {
@@ -1837,8 +1850,8 @@ class WebVolumesAndTasksMixin:
                     "name": p_file.stem,
                     "ext": p_file.suffix.lstrip("."),
                     "size": int(st_info.st_size),
-                    "mtime_ms": int(st_info.st_mtime * 1000),
-                    "ctime_ms": int(st_info.st_ctime * 1000),
+                    "mtime_ms": mt_ms,
+                    "ctime_ms": ct_ms,
                     "tags": [f"#{t}" for t in tags_list if t],
                 },
             }
