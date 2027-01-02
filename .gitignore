@@ -4,6 +4,7 @@
 .[Tt][Rr][Aa][Ss][Hh]-[0-9]*/
 $[Rr][Ee][Cc][Yy][Cc][Ll][Ee].[Bb][Ii][Nn]/
 .obsidian/
+/docs/
 /volumes/
 /.agents/
 /.local/

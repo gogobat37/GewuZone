@@ -16,7 +16,7 @@ const _WP_PIN_KEY = "gewu:workpods:pinned";
 const _WP_HIDE_KEY = "gewu:workpods:hidden";
 const _WP_VM_KEY = "gewu:workpods:view-mode";
 const _DEFAULT_PINNED_WORKPODS = ["GewuProduct", "GewuResearch"];
-const _DEFAULT_HIDDEN_WORKPODS = ["GewuForge", "GewuTicket", "GewuAudit", "GewuCompile"];
+const _DEFAULT_HIDDEN_WORKPODS = ["GewuForge", "GewuTicket", "GewuAudit", "GewuCompile", "GewuEval"];
 
 function _loadWorkPodPrefs() {
   let pinned = [..._DEFAULT_PINNED_WORKPODS];
