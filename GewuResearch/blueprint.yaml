@@ -383,13 +383,29 @@ starlark: |-
           nb = re_sub(r"(?<![A-Za-z0-9_])([A-Za-z]:[\\/])(?i:Users)([\\/])", r"\1‹Users›\2", nb)
       return {"body": nb} if nb != card.body else {}
 
+  def has_fig_img(body, ap):
+      q = re_sub(r"([.^$*+?{}\[\]\\|()])", r"\\\1", ap)
+      return matches(body, r"!\[\[" + q + r"(?:\|[^\]\n]*)?\]\]") or matches(body, r"(?<!`)!\[[^\]]*\]\(\s*(?:\./)?(?:\.\./)*" + q + r"(?:\s+(?:\"[^\"]*\"|'[^']*'))?\s*\)")
+
   def before_put_figure(old, card, actor, op, dicts):
       nb = norm_card_assets(card, op, "../")
       ap = strip(str(card.asset_path or ""))
-      patch = {"body": nb} if nb != card.body else {}
+      patch = {}
       if ap and (not starts_with(ap, "S10-system/assets/")):
           fn = split(replace(ap, "\\", "/"), "/")[-1]
-          patch = merge(patch, {"set": {"asset_path": "S10-system/assets/" + card.id + "/" + fn}})
+          ap = "S10-system/assets/" + card.id + "/" + fn
+          patch = merge(patch, {"set": {"asset_path": ap}})
+      if ap and starts_with(ap, "S10-system/assets/") and (card.status not in COLD_TUP) and (not has_fig_img(nb, ap)):
+          lbl = strip(re_sub(r"[\|\[\]\r\n]+", " ", str(card.title or "")))
+          emb = "![[" + ap + ("|" + lbl if lbl else "") + "]]"
+          ls = lines(nb)
+          if len(ls) > 0 and starts_with(ls[0], "# "):
+              rest = lstrip(replace(nb, ls[0], "", 1))
+              nb = ls[0] + "\n\n" + emb + ("\n\n" + rest if rest else "\n")
+          else:
+              nb = emb + ("\n\n" + lstrip(nb) if strip(nb) else "\n")
+      if nb != card.body:
+          patch = merge(patch, {"body": nb})
       return patch
 
   def before_put_artifact(old, card, actor, op, dicts):
@@ -418,6 +434,8 @@ starlark: |-
       chk_pure_assets(card, "FIG")
       ap = strip(str(card.asset_path or ""))
       check((not ap) or starts_with(ap, "S10-system/assets/"), "FIG asset_path 须位于 S10-system/assets/{id}/：" + card.id)
+      if ap and starts_with(ap, "S10-system/assets/") and (card.status not in COLD_TUP):
+          check(has_fig_img(card.body, ap), "FIG 图解卡正文须嵌入 asset_path 对应图片（![[" + ap + "]]）：" + card.id)
 
   def invariant_artifact(card, dicts):
       check(not matches(card.body, dicts.methodology.placeholder_regex) and len(strip(card.body)) >= 20, "ART 交付物正文禁止空壳或待补充占位符")

@@ -1,4 +1,4 @@
-# gewu-compiled-from: blueprint.yaml | bp_sha16=4ddbda95b6add5f6 | content_sha16=736dc423aa5bed00
+# gewu-compiled-from: blueprint.yaml | bp_sha16=8554178d32a8c06a | content_sha16=736dc423aa5bed00
 objects:
   source: {allow_delete: false}
   atomic:

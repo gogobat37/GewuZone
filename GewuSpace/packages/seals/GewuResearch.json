@@ -1,11 +1,11 @@
 {
-  "assets_files_sha16": "61d1aaf75b1b9272",
+  "assets_files_sha16": "323cb76f8e7db012",
   "domain_id": "GewuResearch",
   "file_count": 37,
   "files": {
     "AGENTS.md": "f2127d783fe8464b",
     "DOMAIN.md": "cedb0069dbd9b0e0",
-    "blueprint.yaml": "4ddbda95b6add5f6",
+    "blueprint.yaml": "8554178d32a8c06a",
     "gewu": "335d0eb93104b38b",
     "hooks/check_card_style.py": "745372673f4c2150",
     "hooks/check_report_citations.py": "17f50784c896ef65",
@@ -20,19 +20,19 @@
     "rules/framework-general-research.md": "e26551e9395c528a",
     "rules/inquiry-and-intake.md": "dda620fff8991e8c",
     "rules/research-modes.md": "4b59edbc4127f7fc",
-    "schema/gates.yaml": "a206bdd7ab23049d",
-    "schema/layout.yaml": "94ea460bf2e44a36",
-    "schema/lifecycle.yaml": "fbb8c7116fce2949",
-    "schema/meta.yaml": "b9cacb81482c43ae",
-    "schema/methodology.yaml": "14b7be98c5814477",
-    "schema/rules.star": "94285cb9dd17689c",
+    "schema/gates.yaml": "fadad21c32c95d4d",
+    "schema/layout.yaml": "70c2058a76f43d25",
+    "schema/lifecycle.yaml": "d533fb88147a5ce4",
+    "schema/meta.yaml": "86a5c000a38a2faa",
+    "schema/methodology.yaml": "3cccada5ae7e6696",
+    "schema/rules.star": "63bfb94ca0087ee6",
     "skills/research-distill/SKILL.md": "8919bc46f98c6cc4",
     "skills/research-distill/references/theory-foundations.md": "cefed0a135de1fcc",
     "skills/research-harvest/SKILL.md": "f9a0dbac41289503",
     "skills/research-inquiry/SKILL.md": "6a0faf2e5f227fdd",
     "skills/research-intake/SKILL.md": "739777facc657f13",
     "skills/research-qa/SKILL.md": "0cfb8fa1744f1793",
-    "skills/research-report/SKILL.md": "03822c96bac26141",
+    "skills/research-report/SKILL.md": "eba0d66e1d4e828a",
     "skills/research-report/references/design-flat-vector.md": "a6c9c53d56100f94",
     "skills/research-report/references/svg-figure-spec.md": "05db2950a1c5eb93",
     "skills/research-slice/SKILL.md": "45166847484c8e5f",
@@ -42,5 +42,5 @@
     "templates/trial-seed.json": "7c37072c91926e9c"
   },
   "schema": "gewu.domain-assets-seal/v1",
-  "sealed_at": "2027-01-02T01:19:19Z"
+  "sealed_at": "2027-01-02T08:18:49Z"
 }

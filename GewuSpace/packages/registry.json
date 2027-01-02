@@ -84,8 +84,8 @@
     },
     "GewuResearch": {
       "archived_zip": "GewuSpace/packages/archive/GewuResearch-v3.zip",
-      "assets_files_sha16": "61d1aaf75b1b9272",
-      "assets_sealed_at": "2027-01-02T01:19:19Z",
+      "assets_files_sha16": "323cb76f8e7db012",
+      "assets_sealed_at": "2027-01-02T08:18:49Z",
       "backup_zip": "GewuSpace/packages/archive/GewuResearch-backup-20261231T163403Z-af29a3.zip",
       "base_release_firmware_sha16": "a9c55eca8ee7704d",
       "cli_alias": "research",
