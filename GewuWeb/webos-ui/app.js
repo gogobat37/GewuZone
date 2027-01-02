@@ -3295,8 +3295,6 @@ function updateUsageBadge(...a) { return ctx.updateUsageBadge(...a); }
 ctx.uploadPackZip = async (...a) => (await ensureLazyModule("peer-plaza")).uploadPackZip(...a); function uploadPackZip(...a) { return ctx.uploadPackZip(...a); }
 function upsertToolCard(...a) { return ctx.upsertToolCard(...a); }
 ctx.volumeFileIcon = async (...a) => (await ensureLazyModule("volume-browser")).volumeFileIcon(...a); function volumeFileIcon(...a) { return ctx.volumeFileIcon(...a); }
-
 mountUxShell(ctx);
 mountCopilotChat(ctx);
-
 boot();

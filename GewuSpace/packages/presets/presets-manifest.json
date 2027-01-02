@@ -5,55 +5,55 @@
       "domain_id": "GewuResearch",
       "cli_alias": "research",
       "title": "格物深研知识工程与自治深研工作舱",
-      "version": "v3",
+      "version": "v4",
       "zip_file": "GewuResearch.zip",
-      "sha256_16": "fcc8a42210ebf988",
-      "bytes": 503115
+      "sha256_16": "ddc2e7e11f464a40",
+      "bytes": 507127
     },
     {
       "domain_id": "GewuProduct",
       "cli_alias": "product",
       "title": "格物产品设计与研发交接工作舱",
-      "version": "v1",
+      "version": "v11",
       "zip_file": "GewuProduct.zip",
-      "sha256_16": "59571f92d41977a4",
-      "bytes": 552063
+      "sha256_16": "88cbe2d66717b1ee",
+      "bytes": 553549
     },
     {
       "domain_id": "GewuAudit",
       "cli_alias": "audit",
       "title": "格物空间与工作舱专项安全合规审计工作舱",
-      "version": "v1",
+      "version": "v16",
       "zip_file": "GewuAudit.zip",
-      "sha256_16": "0645286930d22e97",
-      "bytes": 323259
+      "sha256_16": "11b1933cd8d02b97",
+      "bytes": 326337
     },
     {
       "domain_id": "GewuTicket",
       "cli_alias": "ticket",
       "title": "格物多主体协同与门禁工单工作舱",
-      "version": "v1",
+      "version": "v15",
       "zip_file": "GewuTicket.zip",
-      "sha256_16": "33d9df04fd17e242",
-      "bytes": 263018
+      "sha256_16": "5de56ae9d4f90da2",
+      "bytes": 263455
     },
     {
       "domain_id": "GewuForge",
       "cli_alias": "forge",
       "title": "格物微内核造舱母机与包管理工作舱",
-      "version": "v64",
+      "version": "v65",
       "zip_file": "GewuForge.zip",
-      "sha256_16": "54ccd7cf566a9f81",
-      "bytes": 1765572
+      "sha256_16": "2047369b47f397a3",
+      "bytes": 1775396
     },
     {
       "domain_id": "GewuCompile",
       "cli_alias": "semc",
       "title": "格物神经符号语义编译工作舱",
-      "version": "v3",
+      "version": "v4",
       "zip_file": "GewuCompile.zip",
-      "sha256_16": "832cc1df2eb89082",
-      "bytes": 409283
+      "sha256_16": "4fe537b825039d8b",
+      "bytes": 412176
     }
   ]
 }

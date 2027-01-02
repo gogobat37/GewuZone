@@ -15155,7 +15155,7 @@ def test_ws09_anti_bloat_blueprint_describe_and_fast_check() -> None:
     fw_sha = sha256_16(json.dumps(sub_map, sort_keys=True).encode("utf-8"))
     assert re.fullmatch(r"[0-9a-f]{16}", fw_sha), fw_sha
 
-    online_names = tuple(d for d in ("GewuResearch", "GewuAudit", "GewuCompile", "GewuForge", "GewuProduct", "GewuTicket") if (WORKSPACE_ROOT / d).is_dir())
+    online_names = tuple(sorted(p.name for p in WORKSPACE_ROOT.iterdir() if p.is_dir() and not p.is_symlink() and (p / "DOMAIN.md").is_file() and (p / "runtime/substrate-manifest.json").is_file()))
     for dname in online_names:
         ddir = WORKSPACE_ROOT / dname
         assert (ddir / "blueprint.yaml").is_file(), dname
