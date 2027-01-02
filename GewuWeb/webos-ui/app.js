@@ -8,24 +8,33 @@ import {
 } from "/webos/rich-md.js";
 import { mount as mountUxShell } from "/webos/modules/ux-shell.js";
 import { mount as mountCopilotChat } from "/webos/modules/copilot-chat.js";
+import { domainIconHtml, domainIconText, viIconHtml } from "/webos/modules/vi-icons.js";
 
 const CSRF = document.body.dataset.csrf || "";
 
 const _WP_PIN_KEY = "gewu:workpods:pinned";
 const _WP_HIDE_KEY = "gewu:workpods:hidden";
 const _WP_VM_KEY = "gewu:workpods:view-mode";
+const _DEFAULT_PINNED_WORKPODS = ["GewuProduct", "GewuResearch"];
+const _DEFAULT_HIDDEN_WORKPODS = ["GewuForge", "GewuTicket", "GewuAudit", "GewuCompile"];
 
 function _loadWorkPodPrefs() {
-  let pinned = [];
-  let hidden = [];
-  let vm = "expanded";
+  let pinned = [..._DEFAULT_PINNED_WORKPODS];
+  let hidden = [..._DEFAULT_HIDDEN_WORKPODS];
+  let vm = "grid";
   try {
-    const rawP = JSON.parse(localStorage.getItem(_WP_PIN_KEY) || "[]");
-    if (Array.isArray(rawP)) pinned = rawP.map((x) => String(x || "").trim()).filter(Boolean);
+    const rawStrP = localStorage.getItem(_WP_PIN_KEY);
+    if (rawStrP !== null) {
+      const rawP = JSON.parse(rawStrP);
+      if (Array.isArray(rawP)) pinned = rawP.map((x) => String(x || "").trim()).filter(Boolean);
+    }
   } catch (_) {}
   try {
-    const rawH = JSON.parse(localStorage.getItem(_WP_HIDE_KEY) || "[]");
-    if (Array.isArray(rawH)) hidden = rawH.map((x) => String(x || "").trim()).filter(Boolean);
+    const rawStrH = localStorage.getItem(_WP_HIDE_KEY);
+    if (rawStrH !== null) {
+      const rawH = JSON.parse(rawStrH);
+      if (Array.isArray(rawH)) hidden = rawH.map((x) => String(x || "").trim()).filter(Boolean);
+    }
   } catch (_) {}
   try {
     const rawV = String(localStorage.getItem(_WP_VM_KEY) || "").trim();
@@ -37,8 +46,9 @@ function _loadWorkPodPrefs() {
 const _initWpPrefs = _loadWorkPodPrefs();
 
 const state = {
-  // Primary Navigation ('domains' | 'peer' | 'skills')
+  // Primary Navigation ('domains' | 'tasks' | 'deliverables' | 'journal' | 'peer' | 'skills')
   activeNav: "domains",
+  journal: null,
   // Inside 'domains': 'overview' | 'detail' | 'task' | 'deliverable' | 'create_draft'
   domSubView: "overview",
   domViewMode: _initWpPrefs.vm, // 'expanded' | 'compact' | 'grid' | 'all'
@@ -362,9 +372,11 @@ function showToast(msg, ms = 3000) {
   showToast._t = setTimeout(() => el.classList.add("hidden"), ms);
 }
 
-async function apiGet(url) {
+async function apiGet(url, opts = {}) {
   try {
-    const r = await fetch(url, { credentials: "same-origin" });
+    const fetchOpts = { credentials: "same-origin" };
+    if (opts && opts.signal) fetchOpts.signal = opts.signal;
+    const r = await fetch(url, fetchOpts);
     const txt = await r.text();
     try {
       return JSON.parse(txt);
@@ -372,6 +384,7 @@ async function apiGet(url) {
       return { ok: false, error_code: `E_HTTP_${r.status}`, message: txt.slice(0, 200) || `服务返回非 JSON（HTTP ${r.status}）` };
     }
   } catch (err) {
+    if (err && err.name === "AbortError") return { ok: false, aborted: true, error_code: "E_ABORTED" };
     return { ok: false, error_code: "E_NETWORK", message: `请求失败：${err?.message || err}` };
   }
 }
@@ -403,15 +416,7 @@ function escapeHtml(s) {
 }
 
 function domainIcon(dom) {
-  const id = String(dom?.domain_id || dom || "").toLowerCase();
-  if (id.includes("product")) return "📱";
-  if (id.includes("research") || id.includes("atlas")) return "🧭";
-  if (id.includes("ticket")) return "🎫";
-  if (id.includes("audit")) return "🛡️";
-  if (id.includes("forge")) return "⚒️";
-  if (id.includes("legal") || id.includes("contract")) return "⚖️";
-  if (dom?.is_overlay) return "✨";
-  return "🏛️";
+  return domainIconText(dom);
 }
 
 // Unified Gate Naming: G01-名称 (short: G01; branch: G02a / G02b)
@@ -818,13 +823,16 @@ function translateGateToPlain(gate, detail, stepNum) {
 // ================= Top Chrome, Rail & Breadcrumb =================
 
 const _URL_PARAMS = new URLSearchParams(window.location.search);
-const _IS_BROWSER_READER = _URL_PARAMS.get("mode") === "reader";
-const _INITIAL_READER_PATH = (_URL_PARAMS.get("path") || "").replace(/^\/+/, "");
+const _RAW_URL_PATH = (_URL_PARAMS.get("path") || "").replace(/^\/+/, "");
+const _IS_BROWSER_JOURNAL = _URL_PARAMS.get("mode") === "journal" || _RAW_URL_PATH.startsWith("__journal__/");
+const _IS_BROWSER_READER = !_IS_BROWSER_JOURNAL && _URL_PARAMS.get("mode") === "reader";
+const _IS_BROWSER_STANDALONE = _IS_BROWSER_READER || _IS_BROWSER_JOURNAL;
+const _INITIAL_READER_PATH = _IS_BROWSER_JOURNAL ? "" : _RAW_URL_PATH;
 
 function applyVolReadingMode() {
   const shell = $("webos-shell");
   if (!shell) return;
-  if (_IS_BROWSER_READER) {
+  if (_IS_BROWSER_STANDALONE) {
     shell.classList.add("browser-reader-mode");
     state.copilotOpen = false;
   }
@@ -832,18 +840,18 @@ function applyVolReadingMode() {
   const inDocSub = state.activeNav === "domains" && state.domSubView === "deliverable";
   const mode = inDeliv ? (state.volReadingMode || "normal") : "normal";
 
-  shell.classList.toggle("reading-compact", !_IS_BROWSER_READER && mode === "compact");
-  shell.classList.toggle("reading-immersive", !_IS_BROWSER_READER && mode === "immersive");
+  shell.classList.toggle("reading-compact", !_IS_BROWSER_STANDALONE && mode === "compact");
+  shell.classList.toggle("reading-immersive", !_IS_BROWSER_STANDALONE && mode === "immersive");
   shell.classList.toggle("vol-tree-hidden", inDeliv && !!state.volTreeHidden);
 
   const openBrBtn = $("btn-vol-open-browser");
   if (openBrBtn) {
-    openBrBtn.classList.toggle("hidden", _IS_BROWSER_READER || !(inDeliv || inDocSub));
+    openBrBtn.classList.toggle("hidden", _IS_BROWSER_STANDALONE || !(inDeliv || inDocSub));
   }
 
   const cycleBtn = $("btn-vol-reading-cycle");
   if (cycleBtn) {
-    cycleBtn.classList.toggle("hidden", _IS_BROWSER_READER || !inDeliv);
+    cycleBtn.classList.toggle("hidden", _IS_BROWSER_STANDALONE || !inDeliv);
     cycleBtn.textContent = mode === "normal" ? "⤢ 收起顶栏" : (mode === "compact" ? "⛶ 沉浸三栏" : "✕ 退出沉浸");
     cycleBtn.classList.toggle("active", mode !== "normal");
   }
@@ -907,6 +915,7 @@ function cycleVolReadingMode() {
 }
 
 function switchNav(nav) {
+  if (typeof ctx.saveActiveDocScrollPos === "function") ctx.saveActiveDocScrollPos();
   if (nav !== "domains") discardEphemeralIfUntouched();
   if (nav !== "deliverables" && state.volReadingMode !== "normal") {
     setVolReadingMode("normal");
@@ -924,13 +933,31 @@ function switchNav(nav) {
   if (nav === "domains") renderDomainsSpace();
   if (nav === "tasks") loadTasksCenter();
   if (nav === "deliverables") loadVolumeBrowser();
+  if (nav === "journal") loadWorkJournal();
   if (nav === "peer") loadPeerStage();
   if (nav === "skills") loadPacks();
   renderChrome();
   renderCopilotContext();
 }
 
-function goDomainsHome() {
+async function confirmDiscardDirtyDoc(targetPath = "") {
+  if (!state.dirtyEditorPath) return true;
+  if (targetPath && state.dirtyEditorPath === targetPath) return true;
+  const ok = await uiConfirm({
+    title: "放弃未保存修改？",
+    description: `当前文档「${state.dirtyEditorPath.split("/").pop() || state.dirtyEditorPath}」有尚未保存的修改，离开后将丢失这些改动。`,
+    confirmText: "放弃并离开",
+    cancelText: "继续编辑",
+    danger: true,
+  });
+  if (!ok) return false;
+  state.dirtyEditorPath = "";
+  state.dirtyEditorText = null;
+  return true;
+}
+
+async function goDomainsHome() {
+  if (!(await confirmDiscardDirtyDoc())) return;
   discardEphemeralIfUntouched();
   state.activeNav = "domains";
   state.domSubView = "overview";
@@ -939,6 +966,7 @@ function goDomainsHome() {
 }
 
 async function openDomainDetail(domainId, { tab = "tasks" } = {}) {
+  if (!(await confirmDiscardDirtyDoc())) return;
   await discardEphemeralIfUntouched();
   state.activeNav = "domains";
   state.selectedDomainId = domainId;
@@ -1037,7 +1065,9 @@ async function openDeliverableView(domainId, scopeId, title = "", relPath = "", 
   renderCopilotContext();
 }
 
-function returnToTaskFromDeliverable() {
+async function returnToTaskFromDeliverable() {
+  if (typeof ctx.saveActiveDocScrollPos === "function") ctx.saveActiveDocScrollPos();
+  if (!(await confirmDiscardDirtyDoc())) return;
   state.activeNav = "domains";
   state.domSubView = "task";
   if (!state.taskSelectedGateId) {
@@ -1097,7 +1127,8 @@ function renderLeftRailFileTree(box) {
     };
     fRow.appendChild(mkPill("全部", "", false, "显示本任务全部交付物"));
     gates.forEach((g) => {
-      const passed = isGatePassedStatus(gStates[g.id]?.status) || !!liveTask?.all_gates_passed;
+      const gs = gStates[g.id];
+      const passed = !gs?.vacuous_bypass && (isGatePassedStatus(gs?.status) || !!liveTask?.all_gates_passed);
       fRow.appendChild(mkPill(fmtGateCode(g.id), g.id, passed, fmtGateFull(g.id, g.name)));
     });
     frag.appendChild(fRow);
@@ -1198,7 +1229,7 @@ function renderChrome() {
         const isAct = state.activeNav === "domains" && (state.domSubView === "task" || state.domSubView === "deliverable") && state.activeTaskDomain === t.domain && state.activeTaskScope === t.scope;
         btn.className = "rail-dom-btn" + (isAct ? " active" : "");
         btn.title = `${t.domain} / ${t.scope}`;
-        btn.innerHTML = `<span class="rail-dom-name">${domainIcon(t.domain)} ${escapeHtml(t.title || t.scope)}</span><span class="muted-sm mono">${t.deliverables_count || 0}</span>`;
+        btn.innerHTML = `<span class="rail-dom-name">${domainIconHtml(t.domain, 15)} ${escapeHtml(t.title || t.scope)}</span><span class="muted-sm mono">${Number(t.deliverables_count || 0)}</span>`;
         btn.onclick = () => {
           closeRecentPopover();
           openTaskSideQuest(t.domain, t.scope, t.title || t.scope, { topic: t.topic || "" });
@@ -1245,6 +1276,10 @@ function renderChrome() {
       exitBtn.textContent = "✕ 取消建舱";
       exitBtn.classList.remove("hidden");
       exitBtn.onclick = () => goDomainsHome();
+    } else if (state.activeNav === "journal" && state.journal?.mode === "page") {
+      exitBtn.textContent = "← 返回日志流";
+      exitBtn.classList.remove("hidden");
+      exitBtn.onclick = () => { state.journal.mode = "stream"; state.journal.activePageName = ""; loadWorkJournal(); };
     } else {
       exitBtn.classList.add("hidden");
     }
@@ -1272,50 +1307,51 @@ function renderChrome() {
   const bc = $("breadcrumb-bar");
   if (!bc) return;
   bc.innerHTML = "";
-  const addCrumb = (label, onClick) => {
+  const addCrumb = (label, onClick, iconHtml = "") => {
     if (bc.children.length > 0) {
       const sep = document.createElement("span");
       sep.className = "crumb-sep";
       sep.textContent = "›";
       bc.appendChild(sep);
     }
-    if (onClick) {
-      const b = document.createElement("button");
-      b.className = "crumb-link";
-      b.textContent = label;
-      b.onclick = onClick;
-      bc.appendChild(b);
+    const el = document.createElement(onClick ? "button" : "span");
+    el.className = onClick ? "crumb-link" : "crumb-current";
+    if (iconHtml) {
+      el.innerHTML = `${iconHtml}<span>${escapeHtml(label)}</span>`;
     } else {
-      const sp = document.createElement("span");
-      sp.className = "crumb-current";
-      sp.textContent = label;
-      bc.appendChild(sp);
+      el.textContent = label;
     }
+    if (onClick) el.onclick = onClick;
+    bc.appendChild(el);
   };
 
+  const workpodsIco = viIconHtml("mono", 14);
+  const chronicleIco = viIconHtml("chronicle", 15);
   if (state.activeNav === "domains") {
     if (state.domSubView === "overview") {
-      addCrumb("🏛️ 工作舱", null);
+      addCrumb("工作舱", null, workpodsIco);
     } else if (state.domSubView === "create_draft") {
-      addCrumb("🏛️ 工作舱", () => goDomainsHome());
+      addCrumb("工作舱", () => goDomainsHome(), workpodsIco);
       addCrumb(state.createDraftStage === 2 ? "📝 新建舱 · 门禁示意草稿" : "✨ 新建舱", null);
     } else if (state.domSubView === "detail") {
       const dm = state.domDetail?.domain || state.domOverview.find((x) => x.domain_id === state.selectedDomainId);
-      addCrumb("🏛️ 工作舱", () => goDomainsHome());
-      addCrumb(`${domainIcon(dm)} ${dm?.title || state.selectedDomainId}`, null);
+      addCrumb("工作舱", () => goDomainsHome(), workpodsIco);
+      addCrumb(dm?.title || state.selectedDomainId, null, domainIconHtml(dm, 15));
     } else if (state.domSubView === "task") {
       const dm = state.domDetail?.domain || state.domOverview.find((x) => x.domain_id === state.selectedDomainId);
-      addCrumb("🏛️ 工作舱", () => goDomainsHome());
-      addCrumb(`${domainIcon(dm)} ${dm?.title || state.selectedDomainId}`, () => openDomainDetail(state.selectedDomainId));
+      addCrumb("工作舱", () => goDomainsHome(), workpodsIco);
+      addCrumb(dm?.title || state.selectedDomainId, () => openDomainDetail(state.selectedDomainId), domainIconHtml(dm, 15));
       addCrumb(`📋 ${state.activeTaskTitle || state.activeTaskScope}`, null);
     } else if (state.domSubView === "deliverable") {
       const dm = state.domDetail?.domain || state.domOverview.find((x) => x.domain_id === state.selectedDomainId);
       const fname = (state.activeFile || "").split("/").pop() || "交付物";
-      addCrumb("🏛️ 工作舱", () => goDomainsHome());
-      addCrumb(`${domainIcon(dm)} ${dm?.title || state.selectedDomainId}`, () => openDomainDetail(state.selectedDomainId));
+      addCrumb("工作舱", () => goDomainsHome(), workpodsIco);
+      addCrumb(dm?.title || state.selectedDomainId, () => openDomainDetail(state.selectedDomainId), domainIconHtml(dm, 15));
       addCrumb(`📋 ${state.activeTaskTitle || state.activeTaskScope}`, () => returnToTaskFromDeliverable());
       addCrumb(`📄 ${fname}`, null);
     }
+  } else if (state.activeNav === "tasks") {
+    addCrumb("⚡ 实时任务", null);
   } else if (state.activeNav === "deliverables") {
     if (!state.volSelectedPath) {
       addCrumb("▤ 交付物", null);
@@ -1338,6 +1374,14 @@ function renderChrome() {
           addCrumb(seg, () => selectVolumeDir(prefix));
         }
       });
+    }
+  } else if (state.activeNav === "journal") {
+    const jst = state.journal;
+    if (jst?.mode === "page" && jst.activePageName) {
+      addCrumb("工作日志", () => { jst.mode = "stream"; jst.activePageName = ""; loadWorkJournal(); }, chronicleIco);
+      addCrumb(`📄 ${jst.activePageName}`, null);
+    } else {
+      addCrumb("工作日志", null, chronicleIco);
     }
   } else if (state.activeNav === "peer") {
     addCrumb("🌐 协同广场", null);
@@ -1387,6 +1431,16 @@ function getAutoContextDescriptor() {
       isDom: false,
       chips: [
         { label: "🏛️ 回工作舱", action: "prefill", prompt: "请帮我检查当前数据卷中有哪些待整理或待审批的交付物。" },
+      ],
+    };
+  }
+  if (state.activeNav === "journal") {
+    const jName = state.journal?.mode === "page" ? state.journal?.activePageName : (state.journal?.activeDocKey || "").replace(/^journal:/, "");
+    return {
+      pin: jName ? `📓 ${jName}` : "📓 工作日志",
+      isDom: false,
+      chips: [
+        { label: "📝 整理记录", action: "chat", prompt: `请阅读当前文档（${state.activeFile || jName || "工作日志"}），帮我整理成清晰的要点。` },
       ],
     };
   }
@@ -1504,7 +1558,7 @@ function renderCopilotContext() {
   const pinRow = $("composer-pin-row");
   if (bar) {
     bar.innerHTML = "";
-    const hasFileView = state.activeFile && (state.domSubView === "task" || state.domSubView === "deliverable" || state.activeNav === "deliverables");
+    const hasFileView = state.activeFile && (state.domSubView === "task" || state.domSubView === "deliverable" || state.activeNav === "deliverables" || state.activeNav === "journal");
     if (hasFileView && state.linkActiveFile) {
       const fChip = document.createElement("span");
       fChip.className = "link-chip";
@@ -1635,7 +1689,7 @@ function renderDomainRingHtml(d) {
         <circle cx="20" cy="20" r="${r}" fill="none" stroke="var(--border-default)" stroke-width="2.6" />
         <circle cx="20" cy="20" r="${r}" fill="none" stroke="${color}" stroke-width="2.8" stroke-linecap="round" stroke-dasharray="${dash} ${circ.toFixed(1)}" />
       </svg>
-      <span class="dom-ring-ico">${domainIcon(d)}</span>
+      <span class="dom-ring-ico">${domainIconHtml(d, 22)}</span>
     </span>
   `;
 }
@@ -1951,8 +2005,6 @@ async function confirmDeleteTask(deleteVolumeData) {
   }
 }
 
-let _catalogRetryTimer = null;
-
 let _engineSwitchSeq = 0;
 
 async function switchActiveEngine(nextEngine, { silentToast = false } = {}) {
@@ -2100,13 +2152,54 @@ let _sseReconnectTimer = null;
 let _sseBackoffMs = 900;
 
 const _coalescedRefreshTimers = new Map();
+const _hiddenDirtyFlags = new Set();
+
 function scheduleCoalescedRefresh(key, fn, delayMs = 180) {
+  if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+    _hiddenDirtyFlags.add(key);
+    return;
+  }
   const prev = _coalescedRefreshTimers.get(key);
   if (prev) clearTimeout(prev);
   _coalescedRefreshTimers.set(key, setTimeout(() => {
     _coalescedRefreshTimers.delete(key);
     Promise.resolve().then(fn).catch(() => {});
   }, delayMs));
+}
+
+function flushHiddenDirtyFlags() {
+  if (!_hiddenDirtyFlags.size) return;
+  const flags = Array.from(_hiddenDirtyFlags);
+  _hiddenDirtyFlags.clear();
+  if (flags.includes("domains")) {
+    loadDesktopState();
+    loadDomainsOverview(state.selectedDomainId);
+  }
+  if (flags.includes("vault_and_domain")) {
+    loadVaultTree();
+    if (!state.dirtyEditorPath) {
+      if (state.activeNav === "deliverables") loadVolumeBrowser({ silent: true });
+      if ((state.domSubView === "task" || state.domSubView === "detail") && state.selectedDomainId) {
+        loadDomainDetail(state.selectedDomainId);
+      }
+    }
+  }
+  if (flags.includes("tasks_center")) {
+    if (state.activeNav === "tasks") loadTasksCenter({ silent: true });
+    else hydrateTaskBadgesSilent();
+  }
+  if (flags.includes("work_journal") && state.activeNav === "journal") {
+    loadWorkJournal({ silent: true });
+  }
+  if (flags.includes("peer") && state.activeNav === "peer") {
+    loadPeerStage({ probe: false, preserveInput: true });
+  }
+  if (flags.includes("packs") && state.activeNav === "skills") {
+    loadPacks();
+  }
+  if (flags.includes("engines_stage") && !$("modal-settings")?.classList.contains("hidden")) {
+    loadEnginesStage({ isRetry: true });
+  }
 }
 
 function connectSSE() {
@@ -2202,6 +2295,9 @@ function connectSSE() {
       if (msg.type === "workbench.file_changed" && msg.data?.rel_path === state.activeFile) {
         await syncActiveFileFromDisk(state.activeFile);
       }
+      if (msg.type === "journal.changed" || (msg.type === "workbench.file_changed" && String(msg.data?.rel_path || "").startsWith("工作日志/"))) {
+        scheduleCoalescedRefresh("work_journal", () => handleJournalExternalChange(msg.data || {}), 240);
+      }
       if (msg.type === "workbench.file_changed" || msg.type === "volume.sealed" || msg.type === "git.rollback") {
         scheduleCoalescedRefresh("vault_and_domain", async () => {
           await loadVaultTree();
@@ -2213,7 +2309,11 @@ function connectSSE() {
           }
         });
       }
-      if (msg.type === "harness.catalog_updated") scheduleCoalescedRefresh("engines_stage", () => loadEnginesStage({ isRetry: true }), 220);
+      if (msg.type === "harness.catalog_updated") {
+        if (!$("modal-settings")?.classList.contains("hidden")) {
+          scheduleCoalescedRefresh("engines_stage", () => loadEnginesStage({ isRetry: true }), 220);
+        }
+      }
       if (msg.type === "session.cleared" && msg.data?.session_id && msg.data.session_id === state.sessionId) {
         if ($("chat-stream")) {
           $("chat-stream").innerHTML = "";
@@ -2222,23 +2322,27 @@ function connectSSE() {
         updateUsageBadge(null);
       }
       if (msg.type === "session.created" || msg.type === "session.deleted" || msg.type === "session.cleared" || msg.type === "session.updated" || msg.type === "harness.bg_turn_done") {
-        scheduleCoalescedRefresh("tasks_center", () => loadTasksCenter({ silent: true }));
+        scheduleCoalescedRefresh("tasks_center", () => (state.activeNav === "tasks" ? loadTasksCenter({ silent: true }) : hydrateTaskBadgesSilent()));
         if (msg.type === "harness.bg_turn_done" && msg.data?.session_id && msg.data.session_id === state.sessionId && !isSessionBusy(state.sessionId)) {
           loadAndRenderSessionHistory(state.sessionId);
         }
       }
       if (msg.type === "task.run_state" || msg.type === "task.config_updated" || msg.type === "task.lifecycle_updated") {
-        scheduleCoalescedRefresh("tasks_center", () => loadTasksCenter({ silent: true }));
+        scheduleCoalescedRefresh("tasks_center", () => (state.activeNav === "tasks" ? loadTasksCenter({ silent: true }) : hydrateTaskBadgesSilent()));
         if (msg.type === "task.run_state" && msg.data?.session_id && msg.data.session_id === state.sessionId && msg.data.status !== "running" && !isSessionBusy(state.sessionId)) {
           loadAndRenderSessionHistory(state.sessionId);
         }
       }
-      if (msg.type === "pack.updated") loadPacks();
+      if (msg.type === "pack.updated") {
+        if (state.activeNav === "skills") scheduleCoalescedRefresh("packs", () => loadPacks());
+      }
       if (msg.type === "domains.updated") {
-        await loadDesktopState();
-        await loadDomainsOverview(msg.data?.domain_id || state.selectedDomainId);
-        if (state.activeNav === "deliverables") loadVolumeBrowser({ silent: true });
-        if ((state.domSubView === "detail" || state.domSubView === "task") && state.selectedDomainId) await loadDomainDetail(state.selectedDomainId);
+        scheduleCoalescedRefresh("domains", async () => {
+          await loadDesktopState();
+          await loadDomainsOverview(msg.data?.domain_id || state.selectedDomainId);
+          if (state.activeNav === "deliverables") loadVolumeBrowser({ silent: true });
+          if ((state.domSubView === "detail" || state.domSubView === "task") && state.selectedDomainId) await loadDomainDetail(state.selectedDomainId);
+        }, 160);
       }
       if (msg.type && msg.type.startsWith("update.")) {
         if (msg.type === "update.available") {
@@ -2262,7 +2366,11 @@ function connectSSE() {
             await loadAndRenderSessionHistory(state.sessionId);
           }
         }
-        await loadPeerStage({ probe: false, preserveInput: true });
+        if (state.activeNav === "peer") {
+          scheduleCoalescedRefresh("peer", () => loadPeerStage({ probe: false, preserveInput: true }), 180);
+        } else if (ctx._ready_peer_plaza && typeof ctx.updatePeerDockBadge === "function") {
+          scheduleCoalescedRefresh("peer_badge", () => loadPeerStage({ probe: false, preserveInput: true }), 500);
+        }
         if (msg.type === "peer.accepted") { loadVaultTree(); loadDomainsOverview(); }
       }
     } catch (_) {}
@@ -2360,9 +2468,15 @@ function bindEvents() {
   $("btn-toggle-copilot").onclick = () => toggleCopilot();
   $("btn-close-copilot").onclick = () => toggleCopilot(false);
   $("btn-refresh-all").onclick = async () => {
-    await Promise.all([loadDesktopState(), loadDomainsOverview(state.selectedDomainId), loadVaultTree(), loadVolumeBrowser({ silent: true }), loadPending(), loadPacks(), loadPeerStage()]);
-    if (state.domSubView === "detail" && state.selectedDomainId) await loadDomainDetail(state.selectedDomainId);
-    showToast("已刷新全工作区状态");
+    const jobs = [loadDesktopState(), loadDomainsOverview(state.selectedDomainId), loadVaultTree(), loadPending()];
+    if (state.activeNav === "deliverables") jobs.push(loadVolumeBrowser({ silent: true }));
+    else if (state.activeNav === "tasks") jobs.push(loadTasksCenter({ silent: true }));
+    else if (state.activeNav === "journal") jobs.push(loadWorkJournal({ silent: true }));
+    else if (state.activeNav === "peer") jobs.push(loadPeerStage({ preserveInput: true }));
+    else if (state.activeNav === "skills") jobs.push(loadPacks());
+    await Promise.allSettled(jobs);
+    if ((state.domSubView === "detail" || state.domSubView === "task") && state.selectedDomainId) await loadDomainDetail(state.selectedDomainId);
+    showToast("已刷新当前工作区状态");
   };
 
   // Deliverables Volume Browser controls & 2-Stage Compact / 3-Column Immersive Reading
@@ -2717,6 +2831,13 @@ function bindEvents() {
     const a = e.target.closest("a.wikilink");
     if (a && a.dataset.card) handleWikilinkClick(a.dataset.card, a.dataset.heading || "");
   });
+  $("subagent-trace-body")?.addEventListener("click", (e) => {
+    const a = e.target.closest("a.wikilink");
+    if (a && a.dataset.card) {
+      $("modal-subagent-trace")?.classList.add("hidden");
+      handleWikilinkClick(a.dataset.card, a.dataset.heading || "");
+    }
+  });
   $("engine-select").onchange = async (e) => {
     await switchActiveEngine(e.target.value);
   };
@@ -2748,7 +2869,14 @@ function bindEvents() {
   $("term-input").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing && e.keyCode !== 229) runTermCmd(); });
 
   window.addEventListener("pagehide", () => { discardEphemeralIfUntouched({ keepalive: true }); });
-  window.addEventListener("beforeunload", () => { discardEphemeralIfUntouched({ keepalive: true }); });
+  window.addEventListener("beforeunload", (e) => {
+    discardEphemeralIfUntouched({ keepalive: true });
+    const hasDirtyJournal = state.journal?.docs instanceof Map && Array.from(state.journal.docs.values()).some((d) => d && d.dirty);
+    if (state.dirtyEditorPath || hasDirtyJournal) {
+      e.preventDefault();
+      e.returnValue = "";
+    }
+  });
 
   document.addEventListener("keydown", (e) => {
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
@@ -2762,21 +2890,51 @@ function bindEvents() {
     if ((e.metaKey || e.ctrlKey) && e.key === ",") { e.preventDefault(); openSettingsModal(); }
     if (e.ctrlKey && e.key === "`") { e.preventDefault(); toggleDrawer(); }
     if (e.key === "Escape") {
-      closeComposerPopup();
-      closeCompactActionMenu();
-      closeRecentPopover();
-      closeCmdPalette();
-      closeStitchSelectMenu();
-      closeUiDialog(null);
+      // Dismiss only the topmost open layer (preserves underlying modals & reading state)
+      if ($("modal-ui-dialog") && !$("modal-ui-dialog").classList.contains("hidden")) {
+        closeUiDialog(null); return;
+      }
+      const jrnLb = $("jrn-asset-lightbox");
+      if (jrnLb && !jrnLb.classList.contains("hidden")) {
+        jrnLb.remove(); return;
+      }
+      const hadPopup =
+        ($("composer-popup") && !$("composer-popup").classList.contains("hidden"))
+        || ($("compact-action-menu") && !$("compact-action-menu").classList.contains("hidden"))
+        || ($("recent-popover") && !$("recent-popover").classList.contains("hidden"))
+        || !!document.querySelector(".stitch-select-menu");
+      if (hadPopup) {
+        closeComposerPopup();
+        closeCompactActionMenu();
+        closeRecentPopover();
+        closeStitchSelectMenu();
+        return;
+      }
+      if ($("modal-cmd-palette") && !$("modal-cmd-palette").classList.contains("hidden")) {
+        closeCmdPalette(); return;
+      }
+      if ($("modal-delete-task") && !$("modal-delete-task").classList.contains("hidden")) {
+        closeDeleteTaskModal(); return;
+      }
+      if ($("modal-new-task") && !$("modal-new-task").classList.contains("hidden")) {
+        $("modal-new-task").classList.add("hidden"); return;
+      }
+      if ($("modal-subagent-trace") && !$("modal-subagent-trace").classList.contains("hidden")) {
+        $("modal-subagent-trace").classList.add("hidden"); return;
+      }
+      if ($("modal-settings") && !$("modal-settings").classList.contains("hidden")) {
+        if (state._catalogRetryTimer) { clearTimeout(state._catalogRetryTimer); state._catalogRetryTimer = null; }
+        $("modal-settings").classList.add("hidden"); return;
+      }
+      if ($("modal-pending") && !$("modal-pending").classList.contains("hidden")) {
+        $("modal-pending").classList.add("hidden"); return;
+      }
+      if ($("terminal-drawer") && !$("terminal-drawer").classList.contains("hidden")) {
+        $("terminal-drawer").classList.add("hidden"); return;
+      }
       if (state.activeNav === "deliverables" && state.volReadingMode !== "normal") {
         setVolReadingMode("normal");
       }
-      $("modal-pending").classList.add("hidden");
-      $("modal-settings").classList.add("hidden");
-      $("modal-subagent-trace").classList.add("hidden");
-      $("modal-new-task")?.classList.add("hidden");
-      $("terminal-drawer")?.classList.add("hidden");
-      closeDeleteTaskModal();
     }
   });
 
@@ -2790,6 +2948,7 @@ function bindEvents() {
       if (wasDisconnected && state.sessionId && !state.chatBusy && !state.bgStreamBubble) {
         loadAndRenderSessionHistory(state.sessionId);
       }
+      flushHiddenDirtyFlags();
     }
   });
 }
@@ -2819,6 +2978,31 @@ async function boot() {
   initVolTreeResizer();
   bindEvents();
   renderEmptyChatHint();
+  if (_IS_BROWSER_JOURNAL) {
+    state.copilotOpen = false;
+    state.activeNav = "journal";
+    document.title = "格物 · 工作日志";
+    document.querySelectorAll(".stage-view").forEach((el) => el.classList.remove("active"));
+    $("view-journal")?.classList.add("active");
+    applyVolReadingMode();
+    renderChrome();
+    connectSSE();
+    let jKind = (_URL_PARAMS.get("kind") || "").trim();
+    let jName = (_URL_PARAMS.get("name") || "").trim();
+    if (!jName && _RAW_URL_PATH.startsWith("__journal__/")) {
+      const segs = _RAW_URL_PATH.split("/");
+      jKind = segs[1] || "journal";
+      jName = segs.slice(2).join("/");
+    }
+    const wj = await ensureLazyModule("work-journal");
+    if (jKind === "page" && jName) {
+      await wj.loadWorkJournal({ silent: true });
+      await wj.openJournalPage(jName, { skipNav: true });
+    } else {
+      await wj.loadWorkJournal({ focusDate: jName });
+    }
+    return;
+  }
   if (_IS_BROWSER_READER) {
     state.copilotOpen = false;
     state.activeNav = "deliverables";
@@ -2871,7 +3055,7 @@ function closeCompactActionMenu() {
 // ================= Native ES Module Context Bus & On-Demand Lazy Loader =================
 const _lazyPromises = new Map();
 const ctx = {};
-Object.assign(ctx, { $, COND_FIELD_PLAIN, COND_VALUE_PLAIN, CSRF, ENGINE_SHORT_NAMES, LIVE_HARNESS_ENGINES, OBJ_PLAIN_DICT, STATUS_PLAIN_DICT, apiGet, apiPost, applySpaceNameBadge, applyTaskRenameFromResp, applyVisualSettings, applyVolReadingMode, attachCopilotTurnLinks, bindEvents, boot, closeCompactActionMenu, closeDeleteTaskModal, closeUiDialog, confirmDeleteTask, connectSSE, copyTextSafe, cycleVolReadingMode, discardEphemeralIfUntouched, domainIcon, escapeHtml, extractRubricBullets, fmtGateCode, fmtGateFull, fmtGateShortName, getActiveDocEl, getActiveDocShell, getAutoContextDescriptor, getChatDraftStorageKey, getCuratedModels, getEngineDefaultModel, getEngineModels, getEngineSavedModel, getEngineWhitelist, goDomainsHome, hydrateMarkdownEl, hydrateMarkdownView, isGatePassedStatus, isLiveHarnessEngine, isPreviewableImageExt, isPreviewableOfficeExt, isPreviewablePdfExt, isReadableTextExt, isStreamNearBottom, jumpToCopilotTurn, loadDesktopState, loadDomainsOverview, loadVaultTree, markActiveTaskTouched, objPlainInfo, openBatchDeleteChoiceModal, openDeleteTaskModal, openDeliverableView, openDomainDetail, openFullCanvasCreateDomain, openSettingsModal, openTaskSideQuest, parseDomainScopeFromRelPath, parseMarkdownFrontmatter, populateComposerPickers, populateThinkingPicker, quickStartZeroFrictionTask, renderChrome, renderCopilotContext, renderDomainRingHtml, renderDomainsSpace, renderLeftRailFileTree, renderMarkdownSafe, renderRichMarkdown, restoreChatDraft, returnToTaskFromDeliverable, runTermCmd, saveChatDraft, saveWebosSettings, scrollToMarkdownHeading, setSelectVisible, setVolReadingMode, showGitSnapshotsInChat, showToast, splitFrontmatter, state, statusPlainList, switchActiveEngine, switchNav, toggleCenterCollapse, toggleCopilot, translateConditionWhen, translateGateToPlain, translateHomework, translateQuestionPolicy, translateSignoff, uiConfirm, uiPrompt });
+Object.assign(ctx, { $, COND_FIELD_PLAIN, COND_VALUE_PLAIN, CSRF, ENGINE_SHORT_NAMES, LIVE_HARNESS_ENGINES, OBJ_PLAIN_DICT, STATUS_PLAIN_DICT, apiGet, apiPost, applySpaceNameBadge, applyTaskRenameFromResp, applyVisualSettings, applyVolReadingMode, attachCopilotTurnLinks, bindEvents, boot, closeCompactActionMenu, closeDeleteTaskModal, closeUiDialog, confirmDeleteTask, confirmDiscardDirtyDoc, connectSSE, copyTextSafe, cycleVolReadingMode, discardEphemeralIfUntouched, domainIcon, domainIconHtml, domainIconText, escapeHtml, extractRubricBullets, fmtGateCode, fmtGateFull, fmtGateShortName, getActiveDocEl, getActiveDocShell, getAutoContextDescriptor, getChatDraftStorageKey, getCuratedModels, getEngineDefaultModel, getEngineModels, getEngineSavedModel, getEngineWhitelist, goDomainsHome, hydrateMarkdownEl, hydrateMarkdownView, isGatePassedStatus, isLiveHarnessEngine, isPreviewableImageExt, isPreviewableOfficeExt, isPreviewablePdfExt, isReadableTextExt, isStreamNearBottom, jumpToCopilotTurn, loadDesktopState, loadDomainsOverview, loadVaultTree, markActiveTaskTouched, objPlainInfo, openBatchDeleteChoiceModal, openDeleteTaskModal, openDeliverableView, openDomainDetail, openFullCanvasCreateDomain, openSettingsModal, openTaskSideQuest, parseDomainScopeFromRelPath, parseMarkdownFrontmatter, populateComposerPickers, populateThinkingPicker, quickStartZeroFrictionTask, renderChrome, renderCopilotContext, renderDomainRingHtml, renderDomainsSpace, renderLeftRailFileTree, renderMarkdownSafe, renderRichMarkdown, restoreChatDraft, returnToTaskFromDeliverable, runTermCmd, saveChatDraft, saveWebosSettings, scrollToMarkdownHeading, setSelectVisible, setVolReadingMode, showGitSnapshotsInChat, showToast, splitFrontmatter, state, statusPlainList, switchActiveEngine, switchNav, toggleCenterCollapse, toggleCopilot, translateConditionWhen, translateGateToPlain, translateHomework, translateQuestionPolicy, translateSignoff, uiConfirm, uiPrompt, viIconHtml });
 
 async function ensureLazyModule(modId) {
   if (!_lazyPromises.has(modId)) {
@@ -2920,29 +3104,22 @@ async function hydrateCatalogSilent() {
 
 function appendChatBubble(...a) { return ctx.appendChatBubble(...a); }
 function applyComposerPopupItem(...a) { return ctx.applyComposerPopupItem(...a); }
-ctx.applyStudioView = async (...a) => (await ensureLazyModule("domain-views")).applyStudioView(...a);
-function applyStudioView(...a) { return ctx.applyStudioView(...a); }
+ctx.applyStudioView = async (...a) => (await ensureLazyModule("domain-views")).applyStudioView(...a); function applyStudioView(...a) { return ctx.applyStudioView(...a); }
 function applyTheme(...a) { return ctx.applyTheme(...a); }
 function attachDomainPatchCards(...a) { return ctx.attachDomainPatchCards(...a); }
 function autoGrowChatInput(...a) { return ctx.autoGrowChatInput(...a); }
-ctx.bindNewTaskModalEvents = async (...a) => (await ensureLazyModule("tasks-center")).bindNewTaskModalEvents(...a);
-function bindNewTaskModalEvents(...a) { return ctx.bindNewTaskModalEvents(...a); }
+ctx.bindNewTaskModalEvents = async (...a) => (await ensureLazyModule("tasks-center")).bindNewTaskModalEvents(...a); function bindNewTaskModalEvents(...a) { return ctx.bindNewTaskModalEvents(...a); }
 function bindTreeResizer(...a) { return ctx.bindTreeResizer(...a); }
 function buildActiveDomainContext(...a) { return ctx.buildActiveDomainContext(...a); }
 function buildHumanDiffRows(...a) { return ctx.buildHumanDiffRows(...a); }
-ctx.buildImportDomainForm = async (...a) => (await ensureLazyModule("domain-views")).buildImportDomainForm(...a);
-function buildImportDomainForm(...a) { return ctx.buildImportDomainForm(...a); }
-ctx.buildStartHeroCard = async (...a) => (await ensureLazyModule("domain-views")).buildStartHeroCard(...a);
-function buildStartHeroCard(...a) { return ctx.buildStartHeroCard(...a); }
-ctx.captureStudioSelection = async (...a) => (await ensureLazyModule("domain-views")).captureStudioSelection(...a);
-function captureStudioSelection(...a) { return ctx.captureStudioSelection(...a); }
-ctx.clearDagCustomLayout = async (...a) => (await ensureLazyModule("domain-views")).clearDagCustomLayout(...a);
-function clearDagCustomLayout(...a) { return ctx.clearDagCustomLayout(...a); }
+ctx.buildImportDomainForm = async (...a) => (await ensureLazyModule("domain-views")).buildImportDomainForm(...a); function buildImportDomainForm(...a) { return ctx.buildImportDomainForm(...a); }
+ctx.buildStartHeroCard = async (...a) => (await ensureLazyModule("domain-views")).buildStartHeroCard(...a); function buildStartHeroCard(...a) { return ctx.buildStartHeroCard(...a); }
+ctx.captureStudioSelection = async (...a) => (await ensureLazyModule("domain-views")).captureStudioSelection(...a); function captureStudioSelection(...a) { return ctx.captureStudioSelection(...a); }
+ctx.clearDagCustomLayout = async (...a) => (await ensureLazyModule("domain-views")).clearDagCustomLayout(...a); function clearDagCustomLayout(...a) { return ctx.clearDagCustomLayout(...a); }
 function clearEmptyChatHint(...a) { return ctx.clearEmptyChatHint(...a); }
 function closeCmdPalette(...a) { return ctx.closeCmdPalette(...a); }
 function closeComposerPopup(...a) { return ctx.closeComposerPopup(...a); }
-ctx.closeNewTaskModal = async (...a) => (await ensureLazyModule("tasks-center")).closeNewTaskModal(...a);
-function closeNewTaskModal(...a) { return ctx.closeNewTaskModal(...a); }
+ctx.closeNewTaskModal = async (...a) => (await ensureLazyModule("tasks-center")).closeNewTaskModal(...a); function closeNewTaskModal(...a) { return ctx.closeNewTaskModal(...a); }
 function closeRecentPopover(...a) { return ctx.closeRecentPopover(...a); }
 function closeStitchSelectMenu(...a) { return ctx.closeStitchSelectMenu(...a); }
 function collectAllDirPaths(nodes, acc = []) {
@@ -2955,23 +3132,18 @@ function collectAllDirPaths(nodes, acc = []) {
   return acc;
 }
 ctx.collectAllDirPaths = collectAllDirPaths;
-ctx.collectFilesForActiveTask = async (...a) => (await ensureLazyModule("domain-views")).collectFilesForActiveTask(...a);
-function collectFilesForActiveTask(...a) { return ctx.collectFilesForActiveTask(...a); }
+ctx.collectFilesForActiveTask = async (...a) => (await ensureLazyModule("domain-views")).collectFilesForActiveTask(...a); function collectFilesForActiveTask(...a) { return ctx.collectFilesForActiveTask(...a); }
 function createStreamingAssistantBubble(...a) { return ctx.createStreamingAssistantBubble(...a); }
 function createThinkDetails(...a) { return ctx.createThinkDetails(...a); }
 function deleteCurrentCopilotSession(...a) { return ctx.deleteCurrentCopilotSession(...a); }
 function enhanceStitchSelect(...a) { return ctx.enhanceStitchSelect(...a); }
 function ensureChatJumpButton(...a) { return ctx.ensureChatJumpButton(...a); }
 function ensureChatSession(...a) { return ctx.ensureChatSession(...a); }
-ctx.expandAncestorsForPath = async (...a) => (await ensureLazyModule("volume-browser")).expandAncestorsForPath(...a);
-function expandAncestorsForPath(...a) { return ctx.expandAncestorsForPath(...a); }
-ctx.expandLazyVolumeDir = async (...a) => (await ensureLazyModule("volume-browser")).expandLazyVolumeDir(...a);
-function expandLazyVolumeDir(...a) { return ctx.expandLazyVolumeDir(...a); }
+ctx.expandAncestorsForPath = async (...a) => (await ensureLazyModule("volume-browser")).expandAncestorsForPath(...a); function expandAncestorsForPath(...a) { return ctx.expandAncestorsForPath(...a); }
+ctx.expandLazyVolumeDir = async (...a) => (await ensureLazyModule("volume-browser")).expandLazyVolumeDir(...a); function expandLazyVolumeDir(...a) { return ctx.expandLazyVolumeDir(...a); }
 function extractDomainPatches(...a) { return ctx.extractDomainPatches(...a); }
-ctx.filterFilesForGate = async (...a) => (await ensureLazyModule("domain-views")).filterFilesForGate(...a);
-function filterFilesForGate(...a) { return ctx.filterFilesForGate(...a); }
-ctx.filterVolumeNodes = async (...a) => (await ensureLazyModule("volume-browser")).filterVolumeNodes(...a);
-function filterVolumeNodes(...a) { return ctx.filterVolumeNodes(...a); }
+ctx.filterFilesForGate = async (...a) => (await ensureLazyModule("domain-views")).filterFilesForGate(...a); function filterFilesForGate(...a) { return ctx.filterFilesForGate(...a); }
+ctx.filterVolumeNodes = async (...a) => (await ensureLazyModule("volume-browser")).filterVolumeNodes(...a); function filterVolumeNodes(...a) { return ctx.filterVolumeNodes(...a); }
 function findVolumeNode(nodes, relPath) {
   for (const n of (nodes || [])) {
     if (n.rel_path === relPath) return n;
@@ -2998,124 +3170,81 @@ function fmtMtime(sec) {
 ctx.fmtMtime = fmtMtime;
 function formatAssistantFooterHtml(...a) { return ctx.formatAssistantFooterHtml(...a); }
 function formatDurationMs(...a) { return ctx.formatDurationMs(...a); }
-ctx.getDagLayoutStorageKey = async (...a) => (await ensureLazyModule("domain-views")).getDagLayoutStorageKey(...a);
-function getDagLayoutStorageKey(...a) { return ctx.getDagLayoutStorageKey(...a); }
+ctx.getDagLayoutStorageKey = async (...a) => (await ensureLazyModule("domain-views")).getDagLayoutStorageKey(...a); function getDagLayoutStorageKey(...a) { return ctx.getDagLayoutStorageKey(...a); }
 function getSessionQueue(...a) { return ctx.getSessionQueue(...a); }
 function handleComposerInputAutocomplete(...a) { return ctx.handleComposerInputAutocomplete(...a); }
-ctx.handleWikilinkClick = async (...a) => (await ensureLazyModule("domain-views")).handleWikilinkClick(...a);
-function handleWikilinkClick(...a) { return ctx.handleWikilinkClick(...a); }
+ctx.handleWikilinkClick = async (...a) => (await ensureLazyModule("domain-views")).handleWikilinkClick(...a); function handleWikilinkClick(...a) { return ctx.handleWikilinkClick(...a); }
 function initPaneResizer(...a) { return ctx.initPaneResizer(...a); }
 function initStitchSelectEnhancer(...a) { return ctx.initStitchSelectEnhancer(...a); }
 function initVolTreeResizer(...a) { return ctx.initVolTreeResizer(...a); }
 function isSessionBusy(...a) { return ctx.isSessionBusy(...a); }
 function loadAndRenderSessionHistory(...a) { return ctx.loadAndRenderSessionHistory(...a); }
-ctx.loadDagCustomLayout = async (...a) => (await ensureLazyModule("domain-views")).loadDagCustomLayout(...a);
-function loadDagCustomLayout(...a) { return ctx.loadDagCustomLayout(...a); }
-ctx.loadDomainDetail = async (...a) => (await ensureLazyModule("domain-views")).loadDomainDetail(...a);
-function loadDomainDetail(...a) { return ctx.loadDomainDetail(...a); }
-ctx.loadEnginesStage = async (...a) => (await ensureLazyModule("settings-engines")).loadEnginesStage(...a);
-function loadEnginesStage(...a) { return ctx.loadEnginesStage(...a); }
-ctx.loadPacks = async (...a) => (await ensureLazyModule("peer-plaza")).loadPacks(...a);
-function loadPacks(...a) { return ctx.loadPacks(...a); }
-ctx.loadPeerStage = async (...a) => (await ensureLazyModule("peer-plaza")).loadPeerStage(...a);
-function loadPeerStage(...a) { return ctx.loadPeerStage(...a); }
+ctx.loadDagCustomLayout = async (...a) => (await ensureLazyModule("domain-views")).loadDagCustomLayout(...a); function loadDagCustomLayout(...a) { return ctx.loadDagCustomLayout(...a); }
+ctx.loadDomainDetail = async (...a) => (await ensureLazyModule("domain-views")).loadDomainDetail(...a); function loadDomainDetail(...a) { return ctx.loadDomainDetail(...a); }
+ctx.loadEnginesStage = async (...a) => (await ensureLazyModule("settings-engines")).loadEnginesStage(...a); function loadEnginesStage(...a) { return ctx.loadEnginesStage(...a); }
+ctx.loadPacks = async (...a) => (await ensureLazyModule("peer-plaza")).loadPacks(...a); function loadPacks(...a) { return ctx.loadPacks(...a); }
+ctx.loadPeerStage = async (...a) => (await ensureLazyModule("peer-plaza")).loadPeerStage(...a); function loadPeerStage(...a) { return ctx.loadPeerStage(...a); }
 function loadPending(...a) { return ctx.loadPending(...a); }
-ctx.loadTasksCenter = async (...a) => (await ensureLazyModule("tasks-center")).loadTasksCenter(...a);
-function loadTasksCenter(...a) { return ctx.loadTasksCenter(...a); }
-ctx.loadVolumeBrowser = async (...a) => (await ensureLazyModule("volume-browser")).loadVolumeBrowser(...a);
-function loadVolumeBrowser(...a) { return ctx.loadVolumeBrowser(...a); }
+ctx.loadTasksCenter = async (...a) => (await ensureLazyModule("tasks-center")).loadTasksCenter(...a); function loadTasksCenter(...a) { return ctx.loadTasksCenter(...a); }
+ctx.loadVolumeBrowser = async (...a) => (await ensureLazyModule("volume-browser")).loadVolumeBrowser(...a); function loadVolumeBrowser(...a) { return ctx.loadVolumeBrowser(...a); }
+ctx.loadWorkJournal = async (...a) => (await ensureLazyModule("work-journal")).loadWorkJournal(...a); function loadWorkJournal(...a) { return ctx.loadWorkJournal(...a); }
+ctx.openJournalTarget = async (...a) => (await ensureLazyModule("work-journal")).openJournalTarget(...a);
+ctx.hydrateJournalBadgeSilent = async (...a) => (await ensureLazyModule("work-journal")).hydrateJournalBadgeSilent(...a); function hydrateJournalBadgeSilent(...a) { return ctx.hydrateJournalBadgeSilent(...a); }
+ctx.handleJournalExternalChange = async (...a) => (await ensureLazyModule("work-journal")).handleJournalExternalChange(...a); function handleJournalExternalChange(...a) { return ctx.handleJournalExternalChange(...a); }
 function maybeScrollChatToBottom(...a) { return ctx.maybeScrollChatToBottom(...a); }
-ctx.mountDocShell = async (...a) => (await ensureLazyModule("domain-views")).mountDocShell(...a);
-function mountDocShell(...a) { return ctx.mountDocShell(...a); }
-ctx.navigateDocHistory = async (...a) => (await ensureLazyModule("domain-views")).navigateDocHistory(...a);
-function navigateDocHistory(...a) { return ctx.navigateDocHistory(...a); }
+ctx.mountDocShell = async (...a) => (await ensureLazyModule("domain-views")).mountDocShell(...a); function mountDocShell(...a) { return ctx.mountDocShell(...a); }
+ctx.navigateDocHistory = async (...a) => (await ensureLazyModule("domain-views")).navigateDocHistory(...a); function navigateDocHistory(...a) { return ctx.navigateDocHistory(...a); }
 function openCmdPalette(...a) { return ctx.openCmdPalette(...a); }
-ctx.openFileInTaskSideQuest = async (...a) => (await ensureLazyModule("domain-views")).openFileInTaskSideQuest(...a);
-function openFileInTaskSideQuest(...a) { return ctx.openFileInTaskSideQuest(...a); }
-ctx.openLiveSessionsView = async (...a) => (await ensureLazyModule("tasks-center")).openLiveSessionsView(...a);
-function openLiveSessionsView(...a) { return ctx.openLiveSessionsView(...a); }
-ctx.openNewTaskModal = async (...a) => (await ensureLazyModule("tasks-center")).openNewTaskModal(...a);
-function openNewTaskModal(...a) { return ctx.openNewTaskModal(...a); }
+ctx.openFileInTaskSideQuest = async (...a) => (await ensureLazyModule("domain-views")).openFileInTaskSideQuest(...a); function openFileInTaskSideQuest(...a) { return ctx.openFileInTaskSideQuest(...a); }
+ctx.openLiveSessionsView = async (...a) => (await ensureLazyModule("tasks-center")).openLiveSessionsView(...a); function openLiveSessionsView(...a) { return ctx.openLiveSessionsView(...a); }
+ctx.openNewTaskModal = async (...a) => (await ensureLazyModule("tasks-center")).openNewTaskModal(...a); function openNewTaskModal(...a) { return ctx.openNewTaskModal(...a); }
 function openPendingModal(...a) { return ctx.openPendingModal(...a); }
 function openStitchSelectMenu(...a) { return ctx.openStitchSelectMenu(...a); }
 function openSubagentTraceModal(...a) { return ctx.openSubagentTraceModal(...a); }
-ctx.openTicketCopilotSession = async (...a) => (await ensureLazyModule("peer-plaza")).openTicketCopilotSession(...a);
-function openTicketCopilotSession(...a) { return ctx.openTicketCopilotSession(...a); }
+ctx.openTicketCopilotSession = async (...a) => (await ensureLazyModule("peer-plaza")).openTicketCopilotSession(...a); function openTicketCopilotSession(...a) { return ctx.openTicketCopilotSession(...a); }
 function openToolFilePathInReader(...a) { return ctx.openToolFilePathInReader(...a); }
-ctx.openVolumeBrowserFile = async (...a) => (await ensureLazyModule("volume-browser")).openVolumeBrowserFile(...a);
-function openVolumeBrowserFile(...a) { return ctx.openVolumeBrowserFile(...a); }
-ctx.parseDelimitedRows = async (...a) => (await ensureLazyModule("domain-views")).parseDelimitedRows(...a);
-function parseDelimitedRows(...a) { return ctx.parseDelimitedRows(...a); }
-ctx.promptCreateTaskDraft = async (...a) => (await ensureLazyModule("domain-views")).promptCreateTaskDraft(...a);
-function promptCreateTaskDraft(...a) { return ctx.promptCreateTaskDraft(...a); }
-ctx.recordDocNavHistory = async (...a) => (await ensureLazyModule("domain-views")).recordDocNavHistory(...a);
-function recordDocNavHistory(...a) { return ctx.recordDocNavHistory(...a); }
+ctx.openVolumeBrowserFile = async (...a) => (await ensureLazyModule("volume-browser")).openVolumeBrowserFile(...a); function openVolumeBrowserFile(...a) { return ctx.openVolumeBrowserFile(...a); }
+ctx.parseDelimitedRows = async (...a) => (await ensureLazyModule("domain-views")).parseDelimitedRows(...a); function parseDelimitedRows(...a) { return ctx.parseDelimitedRows(...a); }
+ctx.promptCreateTaskDraft = async (...a) => (await ensureLazyModule("domain-views")).promptCreateTaskDraft(...a); function promptCreateTaskDraft(...a) { return ctx.promptCreateTaskDraft(...a); }
+ctx.recordDocNavHistory = async (...a) => (await ensureLazyModule("domain-views")).recordDocNavHistory(...a); function recordDocNavHistory(...a) { return ctx.recordDocNavHistory(...a); }
 function refreshSessionListBar(...a) { return ctx.refreshSessionListBar(...a); }
 function renderCmdPalette(...a) { return ctx.renderCmdPalette(...a); }
 function renderComposerPopup(...a) { return ctx.renderComposerPopup(...a); }
-ctx.renderDeliverableDocStage = async (...a) => (await ensureLazyModule("domain-views")).renderDeliverableDocStage(...a);
-function renderDeliverableDocStage(...a) { return ctx.renderDeliverableDocStage(...a); }
-ctx.renderDomainPanoramicDetail = async (...a) => (await ensureLazyModule("domain-views")).renderDomainPanoramicDetail(...a);
-function renderDomainPanoramicDetail(...a) { return ctx.renderDomainPanoramicDetail(...a); }
-ctx.renderDomainShareTab = async (...a) => (await ensureLazyModule("domain-views")).renderDomainShareTab(...a);
-function renderDomainShareTab(...a) { return ctx.renderDomainShareTab(...a); }
+ctx.renderDeliverableDocStage = async (...a) => (await ensureLazyModule("domain-views")).renderDeliverableDocStage(...a); function renderDeliverableDocStage(...a) { return ctx.renderDeliverableDocStage(...a); }
+ctx.renderDomainPanoramicDetail = async (...a) => (await ensureLazyModule("domain-views")).renderDomainPanoramicDetail(...a); function renderDomainPanoramicDetail(...a) { return ctx.renderDomainPanoramicDetail(...a); }
+ctx.renderDomainShareTab = async (...a) => (await ensureLazyModule("domain-views")).renderDomainShareTab(...a); function renderDomainShareTab(...a) { return ctx.renderDomainShareTab(...a); }
 function renderEmptyChatHint(...a) { return ctx.renderEmptyChatHint(...a); }
-ctx.renderFullCanvasCreateDomain = async (...a) => (await ensureLazyModule("domain-views")).renderFullCanvasCreateDomain(...a);
-function renderFullCanvasCreateDomain(...a) { return ctx.renderFullCanvasCreateDomain(...a); }
+ctx.renderFullCanvasCreateDomain = async (...a) => (await ensureLazyModule("domain-views")).renderFullCanvasCreateDomain(...a); function renderFullCanvasCreateDomain(...a) { return ctx.renderFullCanvasCreateDomain(...a); }
 function renderHistoryItemsIntoContainer(...a) { return ctx.renderHistoryItemsIntoContainer(...a); }
-ctx.renderHtmlSandboxInto = async (...a) => (await ensureLazyModule("domain-views")).renderHtmlSandboxInto(...a);
-function renderHtmlSandboxInto(...a) { return ctx.renderHtmlSandboxInto(...a); }
-ctx.renderJsonViewerInto = async (...a) => (await ensureLazyModule("domain-views")).renderJsonViewerInto(...a);
-function renderJsonViewerInto(...a) { return ctx.renderJsonViewerInto(...a); }
-ctx.renderOfficePreviewInto = async (...a) => (await ensureLazyModule("domain-views")).renderOfficePreviewInto(...a);
-function renderOfficePreviewInto(...a) { return ctx.renderOfficePreviewInto(...a); }
-ctx.renderOneToOnePlaybook = async (...a) => (await ensureLazyModule("domain-views")).renderOneToOnePlaybook(...a);
-function renderOneToOnePlaybook(...a) { return ctx.renderOneToOnePlaybook(...a); }
-ctx.renderPanoramicGateCanvas = async (...a) => (await ensureLazyModule("domain-views")).renderPanoramicGateCanvas(...a);
-function renderPanoramicGateCanvas(...a) { return ctx.renderPanoramicGateCanvas(...a); }
-ctx.renderPeerChatPaneInto = async (...a) => (await ensureLazyModule("peer-plaza")).renderPeerChatPaneInto(...a);
-function renderPeerChatPaneInto(...a) { return ctx.renderPeerChatPaneInto(...a); }
-ctx.renderPeerSelfChips = async (...a) => (await ensureLazyModule("peer-plaza")).renderPeerSelfChips(...a);
-function renderPeerSelfChips(...a) { return ctx.renderPeerSelfChips(...a); }
-ctx.renderPeerWorkspace = async (...a) => (await ensureLazyModule("peer-plaza")).renderPeerWorkspace(...a);
-function renderPeerWorkspace(...a) { return ctx.renderPeerWorkspace(...a); }
+ctx.renderHtmlSandboxInto = async (...a) => (await ensureLazyModule("domain-views")).renderHtmlSandboxInto(...a); function renderHtmlSandboxInto(...a) { return ctx.renderHtmlSandboxInto(...a); }
+ctx.renderJsonViewerInto = async (...a) => (await ensureLazyModule("domain-views")).renderJsonViewerInto(...a); function renderJsonViewerInto(...a) { return ctx.renderJsonViewerInto(...a); }
+ctx.renderOfficePreviewInto = async (...a) => (await ensureLazyModule("domain-views")).renderOfficePreviewInto(...a); function renderOfficePreviewInto(...a) { return ctx.renderOfficePreviewInto(...a); }
+ctx.renderOneToOnePlaybook = async (...a) => (await ensureLazyModule("domain-views")).renderOneToOnePlaybook(...a); function renderOneToOnePlaybook(...a) { return ctx.renderOneToOnePlaybook(...a); }
+ctx.renderPanoramicGateCanvas = async (...a) => (await ensureLazyModule("domain-views")).renderPanoramicGateCanvas(...a); function renderPanoramicGateCanvas(...a) { return ctx.renderPanoramicGateCanvas(...a); }
+ctx.renderPeerChatPaneInto = async (...a) => (await ensureLazyModule("peer-plaza")).renderPeerChatPaneInto(...a); function renderPeerChatPaneInto(...a) { return ctx.renderPeerChatPaneInto(...a); }
+ctx.renderPeerSelfChips = async (...a) => (await ensureLazyModule("peer-plaza")).renderPeerSelfChips(...a); function renderPeerSelfChips(...a) { return ctx.renderPeerSelfChips(...a); }
+ctx.renderPeerWorkspace = async (...a) => (await ensureLazyModule("peer-plaza")).renderPeerWorkspace(...a); function renderPeerWorkspace(...a) { return ctx.renderPeerWorkspace(...a); }
 function renderQueueBar(...a) { return ctx.renderQueueBar(...a); }
-ctx.renderSpreadsheetTable = async (...a) => (await ensureLazyModule("domain-views")).renderSpreadsheetTable(...a);
-function renderSpreadsheetTable(...a) { return ctx.renderSpreadsheetTable(...a); }
+ctx.renderSpreadsheetTable = async (...a) => (await ensureLazyModule("domain-views")).renderSpreadsheetTable(...a); function renderSpreadsheetTable(...a) { return ctx.renderSpreadsheetTable(...a); }
 function renderSubagentWakeupElement(...a) { return ctx.renderSubagentWakeupElement(...a); }
-ctx.renderTaskSettingsPanel = async (...a) => (await ensureLazyModule("tasks-center")).renderTaskSettingsPanel(...a);
-function renderTaskSettingsPanel(...a) { return ctx.renderTaskSettingsPanel(...a); }
-ctx.renderTaskSideQuest = async (...a) => (await ensureLazyModule("domain-views")).renderTaskSideQuest(...a);
-function renderTaskSideQuest(...a) { return ctx.renderTaskSideQuest(...a); }
-ctx.renderTasksCenter = async (...a) => (await ensureLazyModule("tasks-center")).renderTasksCenter(...a);
-function renderTasksCenter(...a) { return ctx.renderTasksCenter(...a); }
+ctx.renderTaskSettingsPanel = async (...a) => (await ensureLazyModule("tasks-center")).renderTaskSettingsPanel(...a); function renderTaskSettingsPanel(...a) { return ctx.renderTaskSettingsPanel(...a); }
+ctx.renderTaskSideQuest = async (...a) => (await ensureLazyModule("domain-views")).renderTaskSideQuest(...a); function renderTaskSideQuest(...a) { return ctx.renderTaskSideQuest(...a); }
+ctx.renderTasksCenter = async (...a) => (await ensureLazyModule("tasks-center")).renderTasksCenter(...a); function renderTasksCenter(...a) { return ctx.renderTasksCenter(...a); }
 function renderToolCardElement(...a) { return ctx.renderToolCardElement(...a); }
-ctx.renderVolumeBrowser = async (...a) => (await ensureLazyModule("volume-browser")).renderVolumeBrowser(...a);
-function renderVolumeBrowser(...a) { return ctx.renderVolumeBrowser(...a); }
-ctx.renderVolumeBrowserMain = async (...a) => (await ensureLazyModule("volume-browser")).renderVolumeBrowserMain(...a);
-function renderVolumeBrowserMain(...a) { return ctx.renderVolumeBrowserMain(...a); }
-ctx.renderVolumeTree = async (...a) => (await ensureLazyModule("volume-browser")).renderVolumeTree(...a);
-function renderVolumeTree(...a) { return ctx.renderVolumeTree(...a); }
-ctx.renderYamlBar = async (...a) => (await ensureLazyModule("domain-views")).renderYamlBar(...a);
-function renderYamlBar(...a) { return ctx.renderYamlBar(...a); }
-ctx.runTaskLifecycleAction = async (...a) => (await ensureLazyModule("tasks-center")).runTaskLifecycleAction(...a);
-function runTaskLifecycleAction(...a) { return ctx.runTaskLifecycleAction(...a); }
-ctx.saveDagCustomLayout = async (...a) => (await ensureLazyModule("domain-views")).saveDagCustomLayout(...a);
-function saveDagCustomLayout(...a) { return ctx.saveDagCustomLayout(...a); }
-ctx.saveWorkbenchDraft = async (...a) => (await ensureLazyModule("domain-views")).saveWorkbenchDraft(...a);
-function saveWorkbenchDraft(...a) { return ctx.saveWorkbenchDraft(...a); }
-ctx.sealActiveCard = async (...a) => (await ensureLazyModule("domain-views")).sealActiveCard(...a);
-function sealActiveCard(...a) { return ctx.sealActiveCard(...a); }
-ctx.selectPeerFriend = async (...a) => (await ensureLazyModule("peer-plaza")).selectPeerFriend(...a);
-function selectPeerFriend(...a) { return ctx.selectPeerFriend(...a); }
-ctx.selectVolumeDir = async (...a) => (await ensureLazyModule("volume-browser")).selectVolumeDir(...a);
-function selectVolumeDir(...a) { return ctx.selectVolumeDir(...a); }
+ctx.renderVolumeBrowser = async (...a) => (await ensureLazyModule("volume-browser")).renderVolumeBrowser(...a); function renderVolumeBrowser(...a) { return ctx.renderVolumeBrowser(...a); }
+ctx.renderVolumeBrowserMain = async (...a) => (await ensureLazyModule("volume-browser")).renderVolumeBrowserMain(...a); function renderVolumeBrowserMain(...a) { return ctx.renderVolumeBrowserMain(...a); }
+ctx.renderVolumeTree = async (...a) => (await ensureLazyModule("volume-browser")).renderVolumeTree(...a); function renderVolumeTree(...a) { return ctx.renderVolumeTree(...a); }
+ctx.renderYamlBar = async (...a) => (await ensureLazyModule("domain-views")).renderYamlBar(...a); function renderYamlBar(...a) { return ctx.renderYamlBar(...a); }
+ctx.runTaskLifecycleAction = async (...a) => (await ensureLazyModule("tasks-center")).runTaskLifecycleAction(...a); function runTaskLifecycleAction(...a) { return ctx.runTaskLifecycleAction(...a); }
+ctx.saveDagCustomLayout = async (...a) => (await ensureLazyModule("domain-views")).saveDagCustomLayout(...a); function saveDagCustomLayout(...a) { return ctx.saveDagCustomLayout(...a); }
+ctx.saveWorkbenchDraft = async (...a) => (await ensureLazyModule("domain-views")).saveWorkbenchDraft(...a); function saveWorkbenchDraft(...a) { return ctx.saveWorkbenchDraft(...a); }
+ctx.sealActiveCard = async (...a) => (await ensureLazyModule("domain-views")).sealActiveCard(...a); function sealActiveCard(...a) { return ctx.sealActiveCard(...a); }
+ctx.selectPeerFriend = async (...a) => (await ensureLazyModule("peer-plaza")).selectPeerFriend(...a); function selectPeerFriend(...a) { return ctx.selectPeerFriend(...a); }
+ctx.selectVolumeDir = async (...a) => (await ensureLazyModule("volume-browser")).selectVolumeDir(...a); function selectVolumeDir(...a) { return ctx.selectVolumeDir(...a); }
 function sendChatTurn(...a) { return ctx.sendChatTurn(...a); }
 function setChatBusy(...a) { return ctx.setChatBusy(...a); }
-ctx.setNewTaskModalMode = async (...a) => (await ensureLazyModule("tasks-center")).setNewTaskModalMode(...a);
-function setNewTaskModalMode(...a) { return ctx.setNewTaskModalMode(...a); }
-ctx.signoffActiveDeliverable = async (...a) => (await ensureLazyModule("domain-views")).signoffActiveDeliverable(...a);
-function signoffActiveDeliverable(...a) { return ctx.signoffActiveDeliverable(...a); }
+ctx.setNewTaskModalMode = async (...a) => (await ensureLazyModule("tasks-center")).setNewTaskModalMode(...a); function setNewTaskModalMode(...a) { return ctx.setNewTaskModalMode(...a); }
+ctx.signoffActiveDeliverable = async (...a) => (await ensureLazyModule("domain-views")).signoffActiveDeliverable(...a); function signoffActiveDeliverable(...a) { return ctx.signoffActiveDeliverable(...a); }
 function syncActiveFileFromDisk(...a) { return ctx.syncActiveFileFromDisk(...a); }
 function syncChatBusyForCurrentSession(...a) { return ctx.syncChatBusyForCurrentSession(...a); }
 function syncCopilotSessionForTask(...a) { return ctx.syncCopilotSessionForTask(...a); }
@@ -3123,19 +3252,15 @@ function syncCopilotTaskChip(...a) { return ctx.syncCopilotTaskChip(...a); }
 function syncStitchSelect(...a) { return ctx.syncStitchSelect(...a); }
 function toggleRecentPopover(...a) { return ctx.toggleRecentPopover(...a); }
 function toggleTheme(...a) { return ctx.toggleTheme(...a); }
-ctx.unlockActiveCard = async (...a) => (await ensureLazyModule("domain-views")).unlockActiveCard(...a);
-function unlockActiveCard(...a) { return ctx.unlockActiveCard(...a); }
+ctx.unlockActiveCard = async (...a) => (await ensureLazyModule("domain-views")).unlockActiveCard(...a); function unlockActiveCard(...a) { return ctx.unlockActiveCard(...a); }
 function updateComposerPopupActive(...a) { return ctx.updateComposerPopupActive(...a); }
 function updateLiveConnectionPill(...a) { return ctx.updateLiveConnectionPill(...a); }
-ctx.updatePeerDockBadge = async (...a) => (await ensureLazyModule("peer-plaza")).updatePeerDockBadge(...a);
-function updatePeerDockBadge(...a) { return ctx.updatePeerDockBadge(...a); }
+ctx.updatePeerDockBadge = async (...a) => (await ensureLazyModule("peer-plaza")).updatePeerDockBadge(...a); function updatePeerDockBadge(...a) { return ctx.updatePeerDockBadge(...a); }
 function updateSubagentStatusInDom(...a) { return ctx.updateSubagentStatusInDom(...a); }
 function updateUsageBadge(...a) { return ctx.updateUsageBadge(...a); }
-ctx.uploadPackZip = async (...a) => (await ensureLazyModule("peer-plaza")).uploadPackZip(...a);
-function uploadPackZip(...a) { return ctx.uploadPackZip(...a); }
+ctx.uploadPackZip = async (...a) => (await ensureLazyModule("peer-plaza")).uploadPackZip(...a); function uploadPackZip(...a) { return ctx.uploadPackZip(...a); }
 function upsertToolCard(...a) { return ctx.upsertToolCard(...a); }
-ctx.volumeFileIcon = async (...a) => (await ensureLazyModule("volume-browser")).volumeFileIcon(...a);
-function volumeFileIcon(...a) { return ctx.volumeFileIcon(...a); }
+ctx.volumeFileIcon = async (...a) => (await ensureLazyModule("volume-browser")).volumeFileIcon(...a); function volumeFileIcon(...a) { return ctx.volumeFileIcon(...a); }
 
 mountUxShell(ctx);
 mountCopilotChat(ctx);

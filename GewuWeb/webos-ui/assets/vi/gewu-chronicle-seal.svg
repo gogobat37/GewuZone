@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" fill="none">
+  <title>格物志 Gewu Chronicle Seal</title>
+  <rect x="64" y="64" width="384" height="384" rx="56" stroke="#991B1B" stroke-width="24" fill="#FEF2F2"/>
+  <rect x="104" y="104" width="304" height="304" rx="32" stroke="#DC2626" stroke-width="6" stroke-dasharray="16 10" fill="none" opacity="0.55"/>
+  <line x1="256" y1="124" x2="256" y2="388" stroke="#DC2626" stroke-width="6" opacity="0.35"/>
+  <text x="180" y="236" text-anchor="middle" fill="#991B1B" font-family="'Noto Serif CJK SC', 'Songti SC', Georgia, serif" font-size="96" font-weight="700">格</text>
+  <text x="180" y="356" text-anchor="middle" fill="#991B1B" font-family="'Noto Serif CJK SC', 'Songti SC', Georgia, serif" font-size="96" font-weight="700">物</text>
+  <text x="332" y="256" text-anchor="middle" fill="#991B1B" font-family="'Noto Serif CJK SC', 'Songti SC', Georgia, serif" font-size="96" font-weight="700">志</text>
+  <path fill="#DC2626" d="M 332 308 L 360 336 L 332 364 L 304 336 Z"/>
+</svg>

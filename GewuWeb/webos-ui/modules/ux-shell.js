@@ -57,10 +57,14 @@ async function loadPending() {
     const b1 = document.createElement("button"); b1.className = "btn btn-sm btn-primary"; b1.textContent = "✍️ 盖章放行";
     b1.onclick = async () => {
       b1.disabled = true;
-      const r = await apiPost("/api/signoff-gate", { domain: g.cli_alias || g.alias || g.domain, scope: g.scope, gate: g.gate, expected_sha: g.pack_digest });
-      showToast(r.ok ? `已盖章放行 ${g.domain} ${g.gate}` : (r.message || "签批失败"));
-      await loadPending();
-      await loadDomainsOverview(state.selectedDomainId);
+      try {
+        const r = await apiPost("/api/signoff-gate", { domain: g.cli_alias || g.alias || g.domain, scope: g.scope, gate: g.gate, expected_sha: g.pack_digest, ...(g.package ? { package: g.package } : {}) });
+        showToast(r.ok ? `已盖章放行 ${g.domain} ${g.gate}` : (r.message || "签批失败"));
+        await loadPending();
+        await loadDomainsOverview(state.selectedDomainId);
+      } finally {
+        if (b1.isConnected) b1.disabled = false;
+      }
     };
     const b2 = document.createElement("button"); b2.className = "btn btn-sm"; b2.textContent = "进入任务 →";
     b2.onclick = () => { $("modal-pending").classList.add("hidden"); openTaskSideQuest(g.domain, g.scope, g.scope); };
@@ -99,15 +103,21 @@ async function loadPending() {
       const bg = document.createElement("div"); bg.className = "btn-group";
       const ba = document.createElement("button"); ba.className = "btn btn-sm btn-primary"; ba.textContent = "确认采纳";
       ba.onclick = async () => {
-        const r = await apiPost("/api/transition-card", { domain: domAlias, scope: q.scope || "", id: q.id, expected_sha: expSha, target_status: "confirmed" });
-        showToast(r.ok ? `已采纳 ${q.id}` : (r.message || r.error_code));
-        loadPending();
+        ba.disabled = true;
+        try {
+          const r = await apiPost("/api/transition-card", { domain: domAlias, scope: q.scope || "", id: q.id, expected_sha: expSha, target_status: "confirmed" });
+          showToast(r.ok ? `已采纳 ${q.id}` : (r.message || r.error_code));
+          await loadPending();
+        } finally { if (ba.isConnected) ba.disabled = false; }
       };
       const br = document.createElement("button"); br.className = "btn btn-sm btn-danger"; br.textContent = "退回修订";
       br.onclick = async () => {
-        const r = await apiPost("/api/transition-card", { domain: domAlias, scope: q.scope || "", id: q.id, expected_sha: expSha, target_status: "revising" });
-        showToast(r.ok ? `已退回 ${q.id}` : (r.message || r.error_code));
-        loadPending();
+        br.disabled = true;
+        try {
+          const r = await apiPost("/api/transition-card", { domain: domAlias, scope: q.scope || "", id: q.id, expected_sha: expSha, target_status: "revising" });
+          showToast(r.ok ? `已退回 ${q.id}` : (r.message || r.error_code));
+          await loadPending();
+        } finally { if (br.isConnected) br.disabled = false; }
       };
       bg.append(ba, br); c.appendChild(bg);
     }
@@ -123,9 +133,12 @@ async function loadPending() {
       btn.onclick = async () => {
         const ans = inp.value.trim();
         if (!ans) return;
-        const r = await apiPost("/api/resolve-question", { domain: domAlias, scope: q.scope || "", id: q.id, expected_sha: expSha, question_index: idx, answer: ans });
-        showToast(r.ok ? `已回写裁决至 ${q.id}` : (r.message || r.error_code));
-        loadPending();
+        btn.disabled = true;
+        try {
+          const r = await apiPost("/api/resolve-question", { domain: domAlias, scope: q.scope || "", id: q.id, expected_sha: expSha, question_index: idx, answer: ans });
+          showToast(r.ok ? `已回写裁决至 ${q.id}` : (r.message || r.error_code));
+          await loadPending();
+        } finally { if (btn.isConnected) btn.disabled = false; }
       };
       row.append(inp, btn); c.appendChild(row);
     });
@@ -275,26 +288,59 @@ function enhanceStitchSelect(sel) {
 
 function initStitchSelectEnhancer() {
   document.querySelectorAll("select").forEach((s) => enhanceStitchSelect(s));
-  const domObs = new MutationObserver((muts) => {
-    muts.forEach((m) => {
-      if (m.target && m.target.nodeType === 1 && m.target.closest("#chat-stream, .md-reader")) return;
-      m.addedNodes.forEach((n) => {
-        if (n.nodeType !== 1) return;
-        if (n.closest && n.closest("#chat-stream, .md-reader")) return;
-        if (n.tagName === "SELECT") enhanceStitchSelect(n);
-        else if (n.querySelectorAll) n.querySelectorAll("select").forEach((s) => enhanceStitchSelect(s));
-      });
-      m.removedNodes.forEach((n) => {
-        if (n.nodeType !== 1) return;
-        if (n.tagName === "SELECT" && n._stitchObs) { n._stitchObs.disconnect(); n._stitchObs = null; }
-        else if (n.querySelectorAll) {
-          n.querySelectorAll("select").forEach((s) => { if (s._stitchObs) { s._stitchObs.disconnect(); s._stitchObs = null; } });
-        }
-      });
+  const pendingAdd = new Set();
+  const pendingRem = new Set();
+  let rafId = 0;
+  const flushSelectObs = () => {
+    rafId = 0;
+    pendingAdd.forEach((n) => {
+      if (!n.isConnected) return;
+      if (n.tagName === "SELECT") enhanceStitchSelect(n);
+      else if (n.getElementsByTagName) {
+        const list = n.getElementsByTagName("select");
+        for (let i = 0; i < list.length; i++) enhanceStitchSelect(list[i]);
+      }
     });
+    pendingAdd.clear();
+    pendingRem.forEach((n) => {
+      if (n.isConnected) return; // moved, not detached
+      if (n.tagName === "SELECT" && n._stitchObs) { n._stitchObs.disconnect(); n._stitchObs = null; }
+      else if (n.getElementsByTagName) {
+        const list = n.getElementsByTagName("select");
+        for (let i = 0; i < list.length; i++) {
+          const s = list[i];
+          if (!s.isConnected && s._stitchObs) { s._stitchObs.disconnect(); s._stitchObs = null; }
+        }
+      }
+    });
+    pendingRem.clear();
     if (_openSelectMenu && _openSelectBtn && !_openSelectBtn.isConnected) {
       closeStitchSelectMenu();
     }
+  };
+  const domObs = new MutationObserver((muts) => {
+    let dirty = false;
+    for (let i = 0; i < muts.length; i++) {
+      const m = muts[i];
+      if (m.target && m.target.nodeType === 1 && m.target.closest("#chat-stream, .md-reader, #jrn-paper-scroll")) continue;
+      for (let j = 0; j < m.addedNodes.length; j++) {
+        const n = m.addedNodes[j];
+        if (n.nodeType !== 1) continue;
+        if (n.tagName === "SELECT" || n.childElementCount > 0) {
+          pendingAdd.add(n);
+          dirty = true;
+        }
+      }
+      for (let j = 0; j < m.removedNodes.length; j++) {
+        const n = m.removedNodes[j];
+        if (n.nodeType !== 1) continue;
+        if (n.tagName === "SELECT" || n.childElementCount > 0) {
+          pendingRem.add(n);
+          dirty = true;
+        }
+      }
+    }
+    if (dirty && !rafId) rafId = requestAnimationFrame(flushSelectObs);
   });
   domObs.observe(document.body, { childList: true, subtree: true });
 
@@ -515,9 +561,10 @@ function renderCmdPalette(query = "") {
     { ico: "🔔", title: "打开待我拍板中心", sub: "审批与裁决", run: () => openPendingModal() },
     { ico: "⚙️", title: "打开设置与引擎", sub: "⌘,", run: () => openSettingsModal() },
     { ico: "⌘", title: "切换本地终端", sub: "Ctrl+`", run: () => $("terminal-drawer")?.classList.toggle("hidden") },
-    { ico: "🏛️", title: "前往工作舱总览", sub: "WorkPods · 页面", run: () => goDomainsHome() },
-    { ico: "📋", title: "前往实时任务中心", sub: "页面", run: () => switchNav("tasks") },
+    { ico: ctx.viIconHtml ? ctx.viIconHtml("mono", 16) : "🏛️", title: "前往工作舱总览", sub: "WorkPods · 页面", run: () => goDomainsHome() },
+    { ico: "⚡", title: "前往实时任务中心", sub: "页面", run: () => switchNav("tasks") },
     { ico: "▤", title: "前往交付物（浏览数据卷）", sub: "页面", run: () => switchNav("deliverables") },
+    { ico: ctx.viIconHtml ? ctx.viIconHtml("chronicle", 16) : "📓", title: "前往工作日志（随手记录与主题文档）", sub: "页面", run: () => switchNav("journal") },
     { ico: "🌐", title: "前往协同广场", sub: "页面", run: () => switchNav("peer") },
   ].filter((x) => !q || x.title.toLowerCase().includes(q) || x.sub.toLowerCase().includes(q));
   if (actions.length) groups.push({ label: "快捷操作与页面", items: actions });
@@ -526,7 +573,7 @@ function renderCmdPalette(query = "") {
     .filter((d) => !q || (d.title || "").toLowerCase().includes(q) || (d.domain_id || "").toLowerCase().includes(q) || (d.story_summary || "").toLowerCase().includes(q))
     .slice(0, 8)
     .map((d) => ({
-      ico: domainIcon(d),
+      ico: ctx.domainIconHtml ? ctx.domainIconHtml(d, 16) : domainIcon(d),
       title: d.title || d.domain_id,
       sub: `${d.gate_count} 关 · ${(d.tasks_preview || []).length} 任务`,
       run: () => openDomainDetail(d.domain_id),
@@ -698,7 +745,7 @@ function renderDomainsOverview(container) {
   const inner = document.createElement("div");
   inner.className = "stage-inner";
 
-  const vm = ["grid", "compact", "expanded", "all"].includes(state.domViewMode) ? state.domViewMode : "expanded";
+  const vm = ["grid", "compact", "expanded", "all"].includes(state.domViewMode) ? state.domViewMode : "grid";
   const isAllView = vm === "all";
   const allDoms = state.domOverview || [];
   const visibleDoms = allDoms.filter((d) => isWorkPodVisibleInPrimary(d.domain_id));
@@ -741,20 +788,40 @@ function renderDomainsOverview(container) {
     state.domDrawerMode = (state.domDrawerMode === "import" ? "" : "import");
     renderDomainsOverview(container);
   };
-  hdr.querySelector("#ov-search").oninput = (e) => {
-    if (e.isComposing) return;
-    const pos = e.target.selectionStart ?? e.target.value.length;
-    state.domSearch = e.target.value;
-    renderDomainsOverview(container);
-    const nextIn = container.querySelector("#ov-search");
-    if (nextIn) { nextIn.focus(); nextIn.setSelectionRange(pos, pos); }
+  const listHost = document.createElement("div");
+  const isGridLayout = vm === "grid" || isAllView;
+  const renderFilteredCards = () => {
+    const q = state.domSearch.trim().toLowerCase();
+    const basePool = isAllView ? allDoms : visibleDoms;
+    const filtered = sortWorkPodsByPin(basePool.filter((d) => {
+      const mTxt = !q
+        || (d.title || "").toLowerCase().includes(q)
+        || (d.domain_id || "").toLowerCase().includes(q)
+        || (d.story_summary || "").toLowerCase().includes(q)
+        || (d.gates_summary || []).some((g) => (g.name || "").toLowerCase().includes(q) || fmtGateCode(g.id).toLowerCase().includes(q))
+        || (d.tasks_preview || []).some((t) =>
+          (t.title || t.scope || "").toLowerCase().includes(q)
+          || (t.summary || "").toLowerCase().includes(q)
+          || (t.tags || []).some((tg) => String(tg).toLowerCase().includes(q))
+        );
+      if (!mTxt) return false;
+      if (state.domFilter === "pending") return (d.pending_signoff_count || 0) > 0;
+      return true;
+    }));
+    const listWrap = document.createElement("div");
+    listWrap.className = isGridLayout ? "dom-cards-grid" : "dom-cards-stack";
+    _fillOverviewCardsList(listWrap, filtered, { isGridLayout, isAllView, allDoms, visibleDoms, vm, q, container });
+    listHost.replaceChildren(listWrap);
   };
-  hdr.querySelector("#ov-search").addEventListener("compositionend", (e) => {
-    const pos = e.target.selectionStart ?? e.target.value.length;
+  const ovSearchEl = hdr.querySelector("#ov-search");
+  ovSearchEl.oninput = (e) => {
+    if (e.isComposing) return;
     state.domSearch = e.target.value;
-    renderDomainsOverview(container);
-    const nextIn = container.querySelector("#ov-search");
-    if (nextIn) { nextIn.focus(); nextIn.setSelectionRange(pos, pos); }
+    renderFilteredCards();
+  };
+  ovSearchEl.addEventListener("compositionend", (e) => {
+    state.domSearch = e.target.value;
+    renderFilteredCards();
   });
   subbar.querySelectorAll("[data-flt]").forEach((b) => { b.onclick = () => { state.domFilter = b.dataset.flt; renderDomainsOverview(container); }; });
   subbar.querySelectorAll("[data-vm]").forEach((b) => {
@@ -788,27 +855,12 @@ function renderDomainsOverview(container) {
     inner.appendChild(allBar);
   }
 
-  const q = state.domSearch.trim().toLowerCase();
-  const basePool = isAllView ? allDoms : visibleDoms;
-  const filtered = sortWorkPodsByPin(basePool.filter((d) => {
-    const mTxt = !q
-      || (d.title || "").toLowerCase().includes(q)
-      || (d.domain_id || "").toLowerCase().includes(q)
-      || (d.story_summary || "").toLowerCase().includes(q)
-      || (d.gates_summary || []).some((g) => (g.name || "").toLowerCase().includes(q) || fmtGateCode(g.id).toLowerCase().includes(q))
-      || (d.tasks_preview || []).some((t) =>
-        (t.title || t.scope || "").toLowerCase().includes(q)
-        || (t.summary || "").toLowerCase().includes(q)
-        || (t.tags || []).some((tg) => String(tg).toLowerCase().includes(q))
-      );
-    if (!mTxt) return false;
-    if (state.domFilter === "pending") return (d.pending_signoff_count || 0) > 0;
-    return true;
-  }));
+  renderFilteredCards();
+  inner.appendChild(listHost);
+  container.appendChild(inner);
+}
 
-  const isGridLayout = vm === "grid" || isAllView;
-  const listWrap = document.createElement("div");
-  listWrap.className = isGridLayout ? "dom-cards-grid" : "dom-cards-stack";
+function _fillOverviewCardsList(listWrap, filtered, { isGridLayout, isAllView, allDoms, visibleDoms, vm, q, container }) {
 
   if (!filtered.length) {
     if (!isAllView && allDoms.length > 0 && visibleDoms.length === 0 && !q && state.domFilter === "all") {
@@ -992,9 +1044,6 @@ function renderDomainsOverview(container) {
       listWrap.appendChild(card);
     });
   }
-
-  inner.appendChild(listWrap);
-  container.appendChild(inner);
 }
 
   const _api = { applyTheme, autoGrowChatInput, bindTreeResizer, closeCmdPalette, closeRecentPopover, closeStitchSelectMenu, enhanceStitchSelect, handleCmdPaletteInput, handleCmdPaletteKeydown, initPaneResizer, initStitchSelectEnhancer, initVolTreeResizer, loadPending, openCmdPalette, openPendingModal, openStitchSelectMenu, renderCmdPalette, renderDomainsOverview, syncStitchSelect, toggleRecentPopover, toggleTheme };

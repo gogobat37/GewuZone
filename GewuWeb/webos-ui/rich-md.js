@@ -252,7 +252,8 @@ function renderTexFragment(src, depth = 0) {
       }
       if (cmd === "left" || cmd === "right") {
         const d = parseTexGroup(s, i); i = d.next;
-        const sym = d.content === "." ? "" : (d.content.startsWith("\\") ? (TEX_SYMBOLS[d.content.slice(1)] ?? d.content.slice(1)) : d.content);
+        const rawKey = d.content.startsWith("\\") ? d.content.slice(1) : "";
+        const sym = d.content === "." ? "" : (rawKey ? (Object.prototype.hasOwnProperty.call(TEX_SYMBOLS, rawKey) ? TEX_SYMBOLS[rawKey] : rawKey) : d.content);
         if (sym) out += `<span class="math-delim">${escapeHtml(sym)}</span>`;
         continue;
       }
@@ -260,9 +261,9 @@ function renderTexFragment(src, depth = 0) {
         out += `<span class="math-op">${escapeHtml(cmd)}</span>`;
         continue;
       }
-      if (cmd in TEX_SYMBOLS) {
+      if (Object.prototype.hasOwnProperty.call(TEX_SYMBOLS, cmd)) {
         const isBig = ["sum", "prod", "coprod", "int", "iint", "iiint", "oint", "bigcup", "bigcap"].includes(cmd);
-        out += isBig ? `<span class="math-bigop">${TEX_SYMBOLS[cmd]}</span>` : `<span class="math-sym">${TEX_SYMBOLS[cmd]}</span>`;
+        out += isBig ? `<span class="math-bigop">${escapeHtml(TEX_SYMBOLS[cmd])}</span>` : `<span class="math-sym">${escapeHtml(TEX_SYMBOLS[cmd])}</span>`;
         continue;
       }
       out += `<span class="math-rm">${escapeHtml(cmd)}</span>`;
@@ -735,7 +736,7 @@ function renderMermaidCardHtml(code) {
 function highlightCodeSafe(lang, code) {
   let s = escapeHtml(code);
   const l = String(lang || "").toLowerCase();
-  if (!l || l === "text" || l === "txt" || l === "plain") return s;
+  if (!l || l === "text" || l === "txt" || l === "plain" || s.length > 25000) return s;
 
   const slots = [];
   const hold = (cls, txt) => {
@@ -1246,7 +1247,9 @@ function transformCalloutsInDom(root) {
     if (!m) return;
     const rawType = m[1].toLowerCase();
     const fold = m[2] || "";
-    const cfg = CALLOUT_TYPES[rawType] || { fam: "note", ico: "📌", label: m[1] };
+    const cfg = Object.prototype.hasOwnProperty.call(CALLOUT_TYPES, rawType)
+      ? CALLOUT_TYPES[rawType]
+      : { fam: "note", ico: "📌", label: m[1] };
     const titleHtml = (m[3] || "").trim() || escapeHtml(cfg.label);
     const restInFirstP = (m[4] || "").trim();
 
@@ -1357,14 +1360,13 @@ export function renderRichMarkdown(bodyText, { streaming = false } = {}) {
     const lang = String(info || "").trim().split(/\s+/)[0] || "";
     const low = lang.toLowerCase();
     const html = low === "mermaid"
-      ? renderMermaidCardHtml(code)
+      ? (streaming ? renderCodeBlockHtml("mermaid", code) : renderMermaidCardHtml(code))
       : (low === "dataviewjs" ? renderDataviewJsCardHtml(code) : renderCodeBlockHtml(lang, code));
     return `${lead}${putBlock(html)}`;
   });
 
-  // B. Protect inline code (`...` including multi-backtick spans per CommonMark)
-  src = src.replace(/(`+)([\s\S]*?)\1/g, (m, _bt, inner) => {
-    if (inner.includes("\n")) return m;
+  // B. Protect inline code (`...` bounded per line so stray backticks during streaming never backtrack across the doc)
+  src = src.replace(/(`+)([^`\n]+?)\1/g, (_, _bt, inner) => {
     const clean = (inner.length >= 2 && inner.startsWith(" ") && inner.endsWith(" ") && inner.trim()) ? inner.slice(1, -1) : inner;
     return putInline(`<code>${escapeHtml(clean)}</code>`);
   });
@@ -1554,38 +1556,53 @@ export function renderRichMarkdown(bodyText, { streaming = false } = {}) {
   // Enhance text nodes: bare Gewu Card IDs & #tags (never inside code/pre/a/math/mermaid/headings)
   const cardAndTagRx = /\b((?:ART|SRC|ATM|MOC|INQ|PRJ|SYS|PROC|DLV|DEC|MSG|REQ|PG|STG|SCN|GRP|CMP|THM|DAT|PT|SPEC|FIG|SLP)-[0-9a-zA-Z]{4,16})\b|(^|[\s(（[【,;，；])#([A-Za-z\u4e00-\u9fa5][A-Za-z0-9_\u4e00-\u9fa5/-]{0,36})/g;
   const skipTags = new Set(["CODE", "PRE", "A", "SVG", "MARK", "H1", "H2", "H3", "H4", "H5", "H6"]);
-  const enhanceTextNodes = (node) => {
-    Array.from(node.childNodes).forEach((ch) => {
-      if (ch.nodeType === 1) {
-        if (skipTags.has(ch.tagName) || ch.classList?.contains("obs-math-inline") || ch.classList?.contains("obs-math-block") || ch.classList?.contains("obs-mermaid-card")) return;
-        enhanceTextNodes(ch);
-      } else if (ch.nodeType === 3 && ch.nodeValue && cardAndTagRx.test(ch.nodeValue)) {
-        cardAndTagRx.lastIndex = 0;
-        const frag = document.createDocumentFragment();
-        const txt = ch.nodeValue;
-        let last = 0, m;
-        while ((m = cardAndTagRx.exec(txt)) !== null) {
-          if (m.index > last) frag.appendChild(document.createTextNode(txt.slice(last, m.index)));
-          if (m[1]) {
-            const a = document.createElement("a");
-            a.className = "wikilink";
-            a.href = "javascript:void(0)";
-            a.dataset.card = m[1];
-            a.textContent = m[1];
-            frag.appendChild(a);
-          } else {
-            if (m[2]) frag.appendChild(document.createTextNode(m[2]));
-            const sp = document.createElement("span");
-            sp.className = "obs-tag";
-            sp.textContent = `#${m[3]}`;
-            frag.appendChild(sp);
-          }
-          last = cardAndTagRx.lastIndex;
+  const enhanceTextNodes = (rootNode) => {
+    const walker = document.createTreeWalker(rootNode, NodeFilter.SHOW_TEXT);
+    const toReplace = [];
+    let tn;
+    while ((tn = walker.nextNode())) {
+      const val = tn.nodeValue;
+      if (!val || (!val.includes("#") && !val.includes("-"))) continue;
+      let p = tn.parentElement;
+      let skip = false;
+      while (p && p !== rootNode) {
+        if (skipTags.has(p.tagName) || p.classList?.contains("obs-math-inline") || p.classList?.contains("obs-math-block") || p.classList?.contains("obs-mermaid-card")) {
+          skip = true;
+          break;
         }
-        if (last < txt.length) frag.appendChild(document.createTextNode(txt.slice(last)));
-        ch.replaceWith(frag);
+        p = p.parentElement;
       }
-    });
+      if (!skip) toReplace.push(tn);
+    }
+    for (let i = 0; i < toReplace.length; i++) {
+      const ch = toReplace[i];
+      const txt = ch.nodeValue || "";
+      cardAndTagRx.lastIndex = 0;
+      let m = cardAndTagRx.exec(txt);
+      if (!m) continue;
+      const frag = document.createDocumentFragment();
+      let last = 0;
+      do {
+        if (m.index > last) frag.appendChild(document.createTextNode(txt.slice(last, m.index)));
+        if (m[1]) {
+          const a = document.createElement("a");
+          a.className = "wikilink";
+          a.href = "javascript:void(0)";
+          a.dataset.card = m[1];
+          a.textContent = m[1];
+          frag.appendChild(a);
+        } else {
+          if (m[2]) frag.appendChild(document.createTextNode(m[2]));
+          const sp = document.createElement("span");
+          sp.className = "obs-tag";
+          sp.textContent = `#${m[3]}`;
+          frag.appendChild(sp);
+        }
+        last = cardAndTagRx.lastIndex;
+      } while ((m = cardAndTagRx.exec(txt)) !== null);
+      if (last < txt.length) frag.appendChild(document.createTextNode(txt.slice(last)));
+      ch.replaceWith(frag);
+    }
   };
   enhanceTextNodes(tpl.content);
 
@@ -1652,6 +1669,21 @@ export function scrollToMarkdownHeading(containerEl, headingText) {
   );
   if (hit) { hit.scrollIntoView({ behavior: "smooth", block: "start" }); return true; }
   return false;
+}
+
+const _CARD_RESOLVE_CACHE = new Map();
+const _CARD_RESOLVE_TTL_MS = 30000;
+async function _cachedResolveCard(apiGet, id, domain, activeFile) {
+  const key = `${domain}|${activeFile}|${id}`;
+  const now = Date.now();
+  const hit = _CARD_RESOLVE_CACHE.get(key);
+  if (hit && (now - hit.ts) < _CARD_RESOLVE_TTL_MS) return hit.val;
+  const r = await apiGet(`/api/cards/resolve?id=${encodeURIComponent(id)}&domain=${encodeURIComponent(domain)}&from=${encodeURIComponent(activeFile)}`);
+  if (_CARD_RESOLVE_CACHE.size >= 256) {
+    _CARD_RESOLVE_CACHE.delete(_CARD_RESOLVE_CACHE.keys().next().value);
+  }
+  _CARD_RESOLVE_CACHE.set(key, { ts: now, val: r });
+  return r;
 }
 
 export function hydrateMarkdownView(containerEl, { activeFile = "", domain = "", apiGet, onOpenFile, onOpenCard, depth = 0, allowDataviewJs = true } = {}) {
@@ -1771,7 +1803,7 @@ export function hydrateMarkdownView(containerEl, { activeFile = "", domain = "",
     containerEl.querySelectorAll("img[data-obs-asset]").forEach(async (img) => {
       const asset = img.dataset.obsAsset;
       if (!asset) return;
-      const r = await apiGet(`/api/cards/resolve?id=${encodeURIComponent(asset)}&domain=${encodeURIComponent(domain)}&from=${encodeURIComponent(activeFile)}`);
+      const r = await _cachedResolveCard(apiGet, asset, domain, activeFile);
       if (!img.isConnected) return;
       if (r && r.ok && r.rel_path) {
         img.src = `/api/volumes/raw?path=${encodeURIComponent(r.rel_path)}`;
@@ -1789,7 +1821,7 @@ export function hydrateMarkdownView(containerEl, { activeFile = "", domain = "",
       const heading = card.dataset.obsHeading || "";
       const bodyEl = card.querySelector(".obs-embed-body");
       if (!target || !bodyEl) return;
-      const r = await apiGet(`/api/cards/resolve?id=${encodeURIComponent(target)}&domain=${encodeURIComponent(domain)}&from=${encodeURIComponent(activeFile)}`);
+      const r = await _cachedResolveCard(apiGet, target, domain, activeFile);
       if (!card.isConnected || !bodyEl.isConnected) return;
       if (!r || !r.ok || !r.rel_path) {
         bodyEl.innerHTML = `<div class="muted-sm">未找到嵌入文档：${escapeHtml(target)}</div>`;

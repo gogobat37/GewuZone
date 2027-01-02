@@ -77,15 +77,10 @@ function clearEmptyChatHint() {
 function renderEmptyChatHint() {
   const stream = $("chat-stream");
   if (!stream || stream.children.length > 0) return;
+  const markHtml = ctx.viIconHtml ? ctx.viIconHtml("mark", 44, "copilot-vi-emblem") : "";
   stream.innerHTML = `
     <div class="copilot-empty">
-      <div class="stitch-emblem" aria-hidden="true">
-        <i></i><i class="off"></i><i class="off"></i><i class="off"></i><i></i>
-        <i></i><i class="off"></i><i></i><i class="off"></i><i></i>
-        <i></i><i></i><i></i><i></i><i></i>
-        <i></i><i class="off"></i><i></i><i class="off"></i><i></i>
-        <i></i><i class="off"></i><i class="off"></i><i class="off"></i><i></i>
-      </div>
+      <div class="copilot-emblem-vi" aria-hidden="true">${markHtml}</div>
       <div class="copilot-empty-title">随时开口，围绕当前视角协同推进</div>
       <div class="muted-sm">输入 <code>/</code> 调出技能与指令，输入 <code>@</code> 引用任务文件</div>
     </div>
@@ -320,7 +315,8 @@ function syncCopilotTaskChip() {
     ? state.activeTaskTitle
     : (hitCenter?.title || hitTree?.title || sc);
   const isArchived = hitCenter?.lifecycle === "archived";
-  chip.textContent = `${domainIcon(dom)} ${ttl}`;
+  const icoHtml = ctx.domainIconHtml ? ctx.domainIconHtml(dom, 15) : escapeHtml(domainIcon(dom));
+  chip.innerHTML = `${icoHtml}<span>${escapeHtml(ttl)}</span>`;
   chip.title = `当前绑定任务：${dom} / ${sc}${isArchived ? "（已归档）" : ""} · 点击打开任务工作台`;
   if (archBtn) {
     archBtn.classList.toggle("hidden", isArchived);
@@ -427,20 +423,26 @@ async function deleteCurrentCopilotSession() {
   showToast(`已删除「${label}」`);
 }
 
+let _syncCopilotSeq = 0;
+
 async function syncCopilotSessionForTask(domainId, scopeId, { forceNew = false, selectSid = "", forceReloadHistory = false } = {}) {
   const dom = domainId || state.activeTaskDomain || state.sessionDomain || state.selectedDomainId || "GewuResearch";
   const sc = scopeId || state.activeTaskScope || "default";
   if (selectSid) {
+    const seq = ++_syncCopilotSeq;
     state.bgStreamBubble = null;
     state.pinnedMentions = [];
     renderCopilotContext();
     const sr = await apiPost("/api/harness/sessions", { select_session_id: selectSid });
+    if (seq !== _syncCopilotSeq) return;
     if (sr.ok && sr.session) {
       state.sessionId = sr.session.session_id;
       state.sessionDomain = sr.session.domain || dom;
       state.sessionScope = sr.session.scope || sc;
       await refreshSessionListBar(state.sessionDomain, state.sessionScope);
+      if (seq !== _syncCopilotSeq) return;
       await loadAndRenderSessionHistory(state.sessionId);
+      if (seq !== _syncCopilotSeq) return;
       syncChatBusyForCurrentSession();
       renderQueueBar();
       restoreChatDraft();
@@ -451,6 +453,7 @@ async function syncCopilotSessionForTask(domainId, scopeId, { forceNew = false, 
   if (sameTaskAlreadyLoaded) {
     return;
   }
+  const seq = ++_syncCopilotSeq;
   const r = await apiPost("/api/harness/sessions", {
     engine: state.engine,
     domain: dom,
@@ -458,6 +461,7 @@ async function syncCopilotSessionForTask(domainId, scopeId, { forceNew = false, 
     project: (sc !== "default" && sc !== "0000-default") ? sc : "",
     force_new: !!forceNew,
   });
+  if (seq !== _syncCopilotSeq) return;
   if (r.ok && r.session) {
     const nextSid = r.session.session_id;
     const effSc = r.session.scope || r.effective_scope || sc;
@@ -467,6 +471,7 @@ async function syncCopilotSessionForTask(domainId, scopeId, { forceNew = false, 
     state.sessionScope = effSc;
     state.bgStreamBubble = null;
     await refreshSessionListBar(state.sessionDomain, state.sessionScope);
+    if (seq !== _syncCopilotSeq) return;
     if (forceNew) {
       $("chat-stream").innerHTML = "";
       state.runningSubagents = [];
@@ -475,6 +480,7 @@ async function syncCopilotSessionForTask(domainId, scopeId, { forceNew = false, 
       renderEmptyChatHint();
     } else if (sidChanged || forceReloadHistory || !$("chat-stream")?.children.length || $("chat-stream")?.querySelector(".copilot-empty")) {
       await loadAndRenderSessionHistory(state.sessionId);
+      if (seq !== _syncCopilotSeq) return;
     }
     syncChatBusyForCurrentSession();
     renderQueueBar();
@@ -984,6 +990,39 @@ function createStreamingAssistantBubble({ bannerLabel = "", userPromptForRetry =
   }
 
   let thinkCtrl = null, thinkBuf = "", textBuf = "", renderTimer = null, thinkStartedMs = 0, autoCollapsedThink = false, finalized = false;
+  let frozenLen = 0, frozenWrap = null, tailWrap = null;
+  // Find safe split offset at a top-level paragraph boundary (outside fenced code/math/tables)
+  const findSafeFreezeSplit = (src, fromIdx) => {
+    const norm = src.replace(/\r\n/g, "\n");
+    if (norm.length - fromIdx < 320) return fromIdx;
+    let inFence = false;
+    let fenceChar = "";
+    let fenceLen = 0;
+    let inMath = false;
+    let lastSafe = fromIdx;
+    let pos = 0;
+    const lines = norm.split("\n");
+    for (let i = 0; i < lines.length; i++) {
+      const ln = lines[i];
+      const nextPos = pos + ln.length + 1;
+      const fm = ln.match(/^([`~]{3,})/);
+      if (fm) {
+        if (!inFence) { inFence = true; fenceChar = fm[1][0]; fenceLen = fm[1].length; }
+        else if (fm[1][0] === fenceChar && fm[1].length >= fenceLen && ln.trim() === fm[1]) { inFence = false; }
+      } else if (!inFence && ln.trim() === "$$") {
+        inMath = !inMath;
+      }
+      if (!inFence && !inMath && ln === "" && pos > fromIdx) {
+        // Avoid splitting right before a table row or list continuation
+        const nxt = lines[i + 1] || "";
+        if (!/^\s*(?:\||[-*+]\s|\d+\.\s|>|\[\^)/.test(nxt)) {
+          lastSafe = nextPos;
+        }
+      }
+      pos = nextPos;
+    }
+    return lastSafe;
+  };
   const flushRender = () => {
     renderTimer = null;
     if (finalized || !div.isConnected) return;
@@ -996,8 +1035,32 @@ function createStreamingAssistantBubble({ bannerLabel = "", userPromptForRetry =
         thinkCtrl.det.open = false;
       }
     }
-    if (textBuf) body.innerHTML = renderMarkdownSafe(textBuf, { streaming: true }) + '<span class="stream-caret">▍</span>';
-    else if (thinkBuf) body.innerHTML = '<span class="stream-cursor">思考规划中…</span>';
+    if (textBuf) {
+      const normText = textBuf.replace(/\r\n/g, "\n");
+      if (!frozenWrap) {
+        body.innerHTML = "";
+        frozenWrap = document.createElement("div");
+        frozenWrap.className = "stream-frozen";
+        tailWrap = document.createElement("div");
+        tailWrap.className = "stream-tail";
+        body.append(frozenWrap, tailWrap);
+      }
+      const nextSplit = findSafeFreezeSplit(normText, frozenLen);
+      if (nextSplit > frozenLen) {
+        const stableSlice = normText.slice(frozenLen, nextSplit).trim();
+        if (stableSlice) {
+          const seg = document.createElement("div");
+          seg.className = "stream-seg";
+          seg.innerHTML = renderMarkdownSafe(stableSlice, { streaming: false });
+          frozenWrap.appendChild(seg);
+        }
+        frozenLen = nextSplit;
+      }
+      const tailSlice = normText.slice(frozenLen);
+      tailWrap.innerHTML = (tailSlice.trim() ? renderMarkdownSafe(tailSlice, { streaming: true }) : "") + '<span class="stream-caret">▍</span>';
+    } else if (thinkBuf) {
+      body.innerHTML = '<span class="stream-cursor">思考规划中…</span>';
+    }
     maybeScrollChatToBottom(stream);
   };
   const scheduleRender = () => {
@@ -1428,7 +1491,7 @@ async function sendChatTurn(queuedPrompt = "") {
     state.pinnedMentions = [];
     renderCopilotContext();
     const linkedDisplay = [];
-    if (state.linkActiveFile && (state.domSubView === "task" || state.domSubView === "deliverable" || state.activeNav === "deliverables") && state.activeFile) {
+    if (state.linkActiveFile && (state.domSubView === "task" || state.domSubView === "deliverable" || state.activeNav === "deliverables" || state.activeNav === "journal") && state.activeFile) {
       linkedDisplay.push(state.activeFile);
     }
     mentions.forEach((m) => { if (!linkedDisplay.includes(m.rel_path)) linkedDisplay.push(m.rel_path); });
@@ -1465,7 +1528,7 @@ async function sendChatTurn(queuedPrompt = "") {
         session_id: sid,
         engine: state.engine,
         prompt: effPrompt,
-        active_file: (state.domSubView === "task" || state.domSubView === "deliverable" || state.activeNav === "deliverables") ? state.activeFile : "",
+        active_file: (state.domSubView === "task" || state.domSubView === "deliverable" || state.activeNav === "deliverables" || state.activeNav === "journal") ? state.activeFile : "",
         model: state.selectedModel,
         thinking: state.selectedThinking,
         permission_mode: state.permissionMode,
@@ -1531,7 +1594,7 @@ async function sendChatTurn(queuedPrompt = "") {
     }
     const changed = Array.isArray(donePayload?.changed_files) ? donePayload.changed_files : [];
     if (changed.length) {
-      if ((state.domSubView === "deliverable" || state.domSubView === "task" || state.activeNav === "deliverables") && state.activeFile && changed.includes(state.activeFile)) {
+      if ((state.domSubView === "deliverable" || state.domSubView === "task" || state.activeNav === "deliverables" || state.activeNav === "journal") && state.activeFile && changed.includes(state.activeFile)) {
         await syncActiveFileFromDisk(state.activeFile);
       }
       await loadVaultTree();
@@ -1586,8 +1649,13 @@ function updateSubagentStatusInDom(childOcId, status, title = "") {
 }
 
 async function syncActiveFileFromDisk(relPath) {
+  if (!relPath || relPath !== state.activeFile) return;
+  if (relPath.startsWith("工作日志/") && typeof ctx.handleJournalExternalChange === "function") {
+    await ctx.handleJournalExternalChange({ rel_path: relPath, force_notify: true });
+    return;
+  }
   const ed = getActiveDocEl("studio-editor");
-  if (!relPath || relPath !== state.activeFile || !ed) return;
+  if (!ed) return;
   const fresh = await apiGet(`/api/cards/read?path=${encodeURIComponent(relPath)}`);
   if (!fresh.ok) return;
   if (fresh.content === ed.value && fresh.sha16 === state.activeFileSha16) return;

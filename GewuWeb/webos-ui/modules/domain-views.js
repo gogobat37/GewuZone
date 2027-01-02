@@ -97,6 +97,8 @@ function renderPanoramicGateCanvas(wrapEl, detail, { isDraft = false, liveTask =
     if (!liveTask) return null;
     const gs = gStates[gid] || {};
     const st = String(gs.status || "").toUpperCase();
+    if (gs.vacuous_bypass) return "pending";
+    if (gs.rolling_queue && gs.queue_pill_state) return String(gs.queue_pill_state);
     if (isGatePassedStatus(st) || liveTask.all_gates_passed) return "passed";
     if (st === "AWAITING_HUMAN_SIGNOFF" || st === "PENDING_SIGNOFF" || st === "READY_FOR_SIGNOFF") return "signoff";
     if (liveTask.current_gate === gid && !liveTask.all_gates_passed) return "current";
@@ -162,6 +164,7 @@ function renderPanoramicGateCanvas(wrapEl, detail, { isDraft = false, liveTask =
   const svg = document.createElementNS(svgNS, "svg");
   svg.setAttribute("class", "dag-svg");
   canvas.appendChild(svg);
+  const mkPfx = `dagm-${(++renderPanoramicGateCanvas._uid || (renderPanoramicGateCanvas._uid = 1))}-`;
 
   const redrawSvgAndBounds = () => {
     const isDark = document.documentElement.classList.contains("dark");
@@ -185,11 +188,11 @@ function renderPanoramicGateCanvas(wrapEl, detail, { isDraft = false, liveTask =
     svg.setAttribute("height", String(maxB));
     svg.innerHTML = `
       <defs>
-        <marker id="arr-main" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="${cMain}"/></marker>
-        <marker id="arr-passed" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="${cPassed}"/></marker>
-        <marker id="arr-branch" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="${cBranch}"/></marker>
-        <marker id="arr-join" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="${cJoin}"/></marker>
-        <marker id="arr-loop" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="${cLoop}"/></marker>
+        <marker id="${mkPfx}main" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="${cMain}"/></marker>
+        <marker id="${mkPfx}passed" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="${cPassed}"/></marker>
+        <marker id="${mkPfx}branch" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="${cBranch}"/></marker>
+        <marker id="${mkPfx}join" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="${cJoin}"/></marker>
+        <marker id="${mkPfx}loop" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="${cLoop}"/></marker>
       </defs>
     `;
 
@@ -218,9 +221,9 @@ function renderPanoramicGateCanvas(wrapEl, detail, { isDraft = false, liveTask =
       const path = document.createElementNS(svgNS, "path");
       path.setAttribute("d", dPath);
       path.setAttribute("fill", "none");
-      const fromPassed = liveTask && getTaskGateState(e.from, stepNumById[e.from] || 1) === "passed";
+      const fromPassed = liveTask && getTaskGateState(e.from, stepNumById[e.from] || 1) === "passed" && !(gStates[e.to] && gStates[e.to].vacuous_bypass);
       const stroke = fromPassed ? cPassed : (e.kind === "branch" ? cBranch : (e.kind === "join" ? cJoin : cMain));
-      const marker = fromPassed ? "url(#arr-passed)" : (e.kind === "branch" ? "url(#arr-branch)" : (e.kind === "join" ? "url(#arr-join)" : "url(#arr-main)"));
+      const marker = fromPassed ? `url(#${mkPfx}passed)` : (e.kind === "branch" ? `url(#${mkPfx}branch)` : (e.kind === "join" ? `url(#${mkPfx}join)` : `url(#${mkPfx}main)`));
       path.setAttribute("stroke", stroke);
       path.setAttribute("stroke-width", (e.kind === "mainline" || fromPassed) ? "2.3" : "1.8");
       if (e.kind === "branch" && !fromPassed) path.setAttribute("stroke-dasharray", "5,4");
@@ -249,7 +252,7 @@ function renderPanoramicGateCanvas(wrapEl, detail, { isDraft = false, liveTask =
       path.setAttribute("stroke", cLoop);
       path.setAttribute("stroke-width", "1.9");
       path.setAttribute("stroke-dasharray", "5,4");
-      path.setAttribute("marker-end", "url(#arr-loop)");
+      path.setAttribute("marker-end", `url(#${mkPfx}loop)`);
       svg.appendChild(path);
 
       const lblTxt = `↩ ${lp.label || `${fmtGateCode(lp.from)}→${fmtGateCode(lp.to)}`}`;
@@ -354,7 +357,10 @@ function renderPanoramicGateCanvas(wrapEl, detail, { isDraft = false, liveTask =
       const revMode = String(gsInfo.review_mode || "").toLowerCase();
       const lp = document.createElement("div");
       lp.className = `dag-live-pill ${liveSt || "pending"}`;
-      if (liveSt === "passed" && revMode === "self_checklist") {
+      if (gsInfo.rolling_queue && gsInfo.queue_pill_label) {
+        lp.textContent = gsInfo.queue_pill_label;
+        lp.title = gsInfo.queue_pill_hint || gsInfo.queue_pill_label;
+      } else if (liveSt === "passed" && revMode === "self_checklist") {
         lp.textContent = "✓ 自检通过";
         lp.title = "通过降级清单自检（self_checklist），尚未经独立盲审";
       } else if (liveSt === "current" && passCount >= 1) {
@@ -408,6 +414,7 @@ function renderPanoramicGateCanvas(wrapEl, detail, { isDraft = false, liveTask =
       const origX = p.x;
       const origY = p.y;
       let moved = false;
+      let dragRaf = 0;
 
       const onMove = (me) => {
         const dx = me.clientX - startX;
@@ -421,12 +428,22 @@ function renderPanoramicGateCanvas(wrapEl, detail, { isDraft = false, liveTask =
         p.y = Math.max(12, Math.round(origY + dy));
         node.style.left = `${p.x}px`;
         node.style.top = `${p.y}px`;
-        redrawSvgAndBounds();
+        if (!dragRaf) {
+          dragRaf = requestAnimationFrame(() => {
+            dragRaf = 0;
+            redrawSvgAndBounds();
+          });
+        }
       };
       const onUp = () => {
         window.removeEventListener("pointermove", onMove);
         window.removeEventListener("pointerup", onUp);
         window.removeEventListener("pointercancel", onUp);
+        if (dragRaf) {
+          cancelAnimationFrame(dragRaf);
+          dragRaf = 0;
+          redrawSvgAndBounds();
+        }
         if (moved) {
           node.classList.remove("dragging");
           suppressClick = true;
@@ -468,10 +485,10 @@ function renderPanoramicGateCanvas(wrapEl, detail, { isDraft = false, liveTask =
       });
     });
   }
-  wrapEl.addEventListener("scroll", () => {
+  wrapEl.onscroll = () => {
     if (restoringScroll) return;
     state.dagScrollByKey[scrollKey] = { left: wrapEl.scrollLeft, top: wrapEl.scrollTop };
-  }, { passive: true });
+  };
 }
 
 // ================= Strict 1:1 One-Gate-Per-Card Playbook (Zero Manual Forms!) =================
@@ -684,7 +701,7 @@ function renderDomainPanoramicDetail(container) {
   head.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap";
   head.innerHTML = `
     <div class="row-gap">
-      <span style="font-size:22px">${domainIcon(dm)}</span>
+      <span class="dom-detail-ico">${ctx.domainIconHtml ? ctx.domainIconHtml(dm, 26) : domainIcon(dm)}</span>
       <h1 class="stage-h1">${escapeHtml(dm.title || dm.domain_id)}</h1>
       <span class="badge ${dm.is_core ? "badge-info" : "badge-write"}">${dm.is_core ? "预置舱（可删改）" : "自定义"}</span>
     </div>
@@ -811,60 +828,71 @@ function renderDomainPanoramicDetail(container) {
       const sBar = document.createElement("div");
       sBar.style.cssText = "margin-bottom:12px;display:flex;align-items:center;gap:10px";
       sBar.innerHTML = `<div class="search-pill-wrap" style="width:320px"><span class="search-pill-ico" aria-hidden="true">⌕</span><input id="dom-task-search" class="search-pill-input" type="text" placeholder="按任务名称、介绍、标签或门禁筛选…" value="${escapeHtml(state.domTaskSearch)}" /></div>`;
+      const taskListWrap = document.createElement("div");
+      const renderFilteredTaskRows = () => {
+        const tq = state.domTaskSearch.trim().toLowerCase();
+        const shownTasks = liveTasks.filter((tk) => {
+          if (!tq) return true;
+          return (tk.title || "").toLowerCase().includes(tq)
+            || (tk.scope || "").toLowerCase().includes(tq)
+            || (tk.summary || "").toLowerCase().includes(tq)
+            || fmtGateCode(tk.current_gate || "").toLowerCase().includes(tq)
+            || (tk.tags || []).some((tg) => String(tg).toLowerCase().includes(tq));
+        });
+        const frag = document.createDocumentFragment();
+        if (!shownTasks.length) {
+          const emp = document.createElement("div");
+          emp.className = "muted-sm";
+          emp.style.padding = "12px 4px";
+          emp.textContent = "未找到匹配的任务";
+          frag.appendChild(emp);
+        } else {
+          shownTasks.forEach((tk) => {
+            const isWait = (tk.awaiting_signoff || []).length > 0;
+            const isDone = !!tk.all_gates_passed;
+            const stLabel = isDone ? "已通关" : (isWait ? `${fmtGateCode(tk.current_gate)} 待拍板` : fmtGateCode(tk.current_gate || "G01"));
+            const dTot = Number(tk.deliverable_total ?? tk.total_active_cards ?? 0);
+            const dPass = Number(tk.deliverable_passed ?? 0);
+            const tagsHtml = (tk.tags || []).slice(0, 4).map((tg) => `<span class="task-tag-chip">#${escapeHtml(tg)}</span>`).join("");
+            const row = document.createElement("div");
+            row.className = "card";
+            row.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;cursor:pointer;padding:15px 18px";
+            row.innerHTML = `
+              <div style="flex:1;min-width:220px;display:flex;flex-direction:column;gap:5px">
+                <div class="row-gap">
+                  <span class="task-dot ${isWait ? "warn" : (isDone ? "done" : "")}"></span>
+                  <strong class="task-row-title">${escapeHtml(tk.title || tk.scope)}</strong>
+                  <span class="badge ${isWait ? "badge-sealed" : (isDone ? "badge-write" : "mono")}">${escapeHtml(stLabel)}</span>
+                  <span class="metric-chip">生成交付 <strong>${dTot}</strong></span>
+                  <span class="metric-chip ok">过关交付 <strong>${dPass}</strong></span>
+                  ${tagsHtml}
+                </div>
+                ${tk.summary ? `<div class="muted-sm" style="padding-left:18px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(tk.summary)}</div>` : ""}
+              </div>
+              <div class="btn-group">
+                <button class="btn btn-sm ${isWait ? "btn-primary" : "btn-soft-accent"}" data-open="1">${isWait ? "✍️ 拍板 →" : "进入任务 →"}</button>
+                <button class="btn btn-sm btn-ghost-danger" data-del="1" title="删除任务">🗑</button>
+              </div>
+            `;
+            row.querySelector("[data-open]").onclick = (ev) => { ev.stopPropagation(); openTaskSideQuest(dm.domain_id, tk.scope, tk.title || tk.scope, { topic: tk.scope }); };
+            row.querySelector("[data-del]").onclick = (ev) => { ev.stopPropagation(); openDeleteTaskModal({ domainId: dm.domain_id, scope: tk.scope, title: tk.title || tk.short_title || tk.scope }); };
+            row.onclick = () => openTaskSideQuest(dm.domain_id, tk.scope, tk.title || tk.scope, { topic: tk.scope });
+            frag.appendChild(row);
+          });
+        }
+        taskListWrap.replaceChildren(frag);
+      };
       const taskSearchEl = sBar.querySelector("#dom-task-search");
       const onTaskSearch = (e) => {
         if (e.isComposing) return;
-        const pos = e.target.selectionStart ?? e.target.value.length;
         state.domTaskSearch = e.target.value;
-        renderDomainPanoramicDetail(container);
-        const nextIn = container.querySelector("#dom-task-search");
-        if (nextIn) { nextIn.focus(); nextIn.setSelectionRange(pos, pos); }
+        renderFilteredTaskRows();
       };
       taskSearchEl.oninput = onTaskSearch;
       taskSearchEl.addEventListener("compositionend", onTaskSearch);
       tabBody.appendChild(sBar);
-
-      const tq = state.domTaskSearch.trim().toLowerCase();
-      const shownTasks = liveTasks.filter((tk) => {
-        if (!tq) return true;
-        return (tk.title || "").toLowerCase().includes(tq)
-          || (tk.scope || "").toLowerCase().includes(tq)
-          || (tk.summary || "").toLowerCase().includes(tq)
-          || fmtGateCode(tk.current_gate || "").toLowerCase().includes(tq)
-          || (tk.tags || []).some((tg) => String(tg).toLowerCase().includes(tq));
-      });
-      shownTasks.forEach((tk) => {
-        const isWait = (tk.awaiting_signoff || []).length > 0;
-        const isDone = !!tk.all_gates_passed;
-        const stLabel = isDone ? "已通关" : (isWait ? `${fmtGateCode(tk.current_gate)} 待拍板` : fmtGateCode(tk.current_gate || "G01"));
-        const dTot = Number(tk.deliverable_total ?? tk.total_active_cards ?? 0);
-        const dPass = Number(tk.deliverable_passed ?? 0);
-        const tagsHtml = (tk.tags || []).slice(0, 4).map((tg) => `<span class="task-tag-chip">#${escapeHtml(tg)}</span>`).join("");
-        const row = document.createElement("div");
-        row.className = "card";
-        row.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;cursor:pointer;padding:15px 18px";
-        row.innerHTML = `
-          <div style="flex:1;min-width:220px;display:flex;flex-direction:column;gap:5px">
-            <div class="row-gap">
-              <span class="task-dot ${isWait ? "warn" : (isDone ? "done" : "")}"></span>
-              <strong class="task-row-title">${escapeHtml(tk.title || tk.scope)}</strong>
-              <span class="badge ${isWait ? "badge-sealed" : (isDone ? "badge-write" : "mono")}">${escapeHtml(stLabel)}</span>
-              <span class="metric-chip">生成交付 <strong>${dTot}</strong></span>
-              <span class="metric-chip ok">过关交付 <strong>${dPass}</strong></span>
-              ${tagsHtml}
-            </div>
-            ${tk.summary ? `<div class="muted-sm" style="padding-left:18px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(tk.summary)}</div>` : ""}
-          </div>
-          <div class="btn-group">
-            <button class="btn btn-sm ${isWait ? "btn-primary" : "btn-soft-accent"}" data-open="1">${isWait ? "✍️ 拍板 →" : "进入任务 →"}</button>
-            <button class="btn btn-sm btn-ghost-danger" data-del="1" title="删除任务">🗑</button>
-          </div>
-        `;
-        row.querySelector("[data-open]").onclick = (ev) => { ev.stopPropagation(); openTaskSideQuest(dm.domain_id, tk.scope, tk.title || tk.scope, { topic: tk.scope }); };
-        row.querySelector("[data-del]").onclick = (ev) => { ev.stopPropagation(); openDeleteTaskModal({ domainId: dm.domain_id, scope: tk.scope, title: tk.title || tk.short_title || tk.scope }); };
-        row.onclick = () => openTaskSideQuest(dm.domain_id, tk.scope, tk.title || tk.scope, { topic: tk.scope });
-        tabBody.appendChild(row);
-      });
+      renderFilteredTaskRows();
+      tabBody.appendChild(taskListWrap);
     }
   } else if (state.domTab === "playbook") {
     // Place Story Summary + Object Relay cleanly inside Playbook tab where users read rules!
@@ -1407,7 +1435,13 @@ function renderTaskSideQuest(container) {
     bSign.className = "btn btn-sm btn-primary";
     bSign.textContent = `✍️ 盖章 ${fmtGateCode(signGate)}`;
     bSign.onclick = async () => {
-      const r = await apiPost("/api/signoff-gate", { domain: dm.cli_alias, scope: state.activeTaskScope, gate: signGate, expected_sha: gs.pack_digest || "" });
+      const r = await apiPost("/api/signoff-gate", {
+        domain: dm.cli_alias,
+        scope: state.activeTaskScope,
+        gate: signGate,
+        expected_sha: gs.pack_digest || "",
+        ...(gs.package ? { package: gs.package } : {}),
+      });
       showToast(r.ok ? `已盖章放行 ${fmtGateCode(signGate)}` : (r.message || "签批失败"), 3500);
       await loadDomainsOverview(dm.domain_id);
       await loadDomainDetail(dm.domain_id);
@@ -1517,6 +1551,10 @@ function renderTaskSideQuest(container) {
         await Promise.all([loadVaultTree(), loadDomainDetail(dm.domain_id), loadDomainsOverview(dm.domain_id)]);
       }
     };
+    if (window._gewuDropzoneFocusHandler) {
+      window.removeEventListener("focus", window._gewuDropzoneFocusHandler);
+    }
+    window._gewuDropzoneFocusHandler = onReturnFocus;
     window.addEventListener("focus", onReturnFocus, { once: true });
   };
 
@@ -1854,6 +1892,191 @@ function renderTaskSideQuest(container) {
 
 // ================= Shared Document Viewer / Editor Shell (Used Inline in Task View & Full-Width in Deliverable View!) =================
 
+const DOC_SCROLL_STORAGE_KEY = "gewu:doc-scroll-pos:v1";
+const DOC_SCROLL_MAX_ENTRIES = 300;
+let _docScrollCache = null;
+let _docScrollPersistTimer = 0;
+
+function _loadDocScrollCache() {
+  if (_docScrollCache !== null) return _docScrollCache;
+  try {
+    const raw = localStorage.getItem(DOC_SCROLL_STORAGE_KEY);
+    const parsed = raw ? JSON.parse(raw) : {};
+    _docScrollCache = (parsed && typeof parsed === "object" && !Array.isArray(parsed)) ? parsed : {};
+  } catch (_) {
+    _docScrollCache = {};
+  }
+  return _docScrollCache;
+}
+
+function _flushDocScrollCache() {
+  clearTimeout(_docScrollPersistTimer);
+  _docScrollPersistTimer = 0;
+  if (!_docScrollCache) return;
+  try {
+    const entries = Object.entries(_docScrollCache);
+    if (entries.length > DOC_SCROLL_MAX_ENTRIES) {
+      entries.sort((a, b) => Number(b[1]?.ts || 0) - Number(a[1]?.ts || 0));
+      _docScrollCache = Object.fromEntries(entries.slice(0, DOC_SCROLL_MAX_ENTRIES));
+    }
+    localStorage.setItem(DOC_SCROLL_STORAGE_KEY, JSON.stringify(_docScrollCache));
+  } catch (_) {
+    // Ignore storage quota / private mode errors
+  }
+}
+
+function _scheduleDocScrollFlush() {
+  if (_docScrollPersistTimer) return;
+  _docScrollPersistTimer = setTimeout(_flushDocScrollCache, 250);
+}
+
+function saveDocScrollPos(relPath, el, slot = "read", { immediate = false } = {}) {
+  const p = String(relPath || "").trim();
+  if (!p || !el || !el.isConnected) return;
+  const top = Math.max(0, Math.round(el.scrollTop || 0));
+  const maxScroll = Math.max(0, (el.scrollHeight || 0) - (el.clientHeight || 0));
+  const ratio = maxScroll > 0 ? Number((top / maxScroll).toFixed(4)) : 0;
+  const cache = _loadDocScrollCache();
+  const prev = (cache[p] && typeof cache[p] === "object") ? cache[p] : {};
+  const next = { ...prev, ts: Date.now() };
+  if (slot === "edit") {
+    next.editTop = top;
+    next.editRatio = ratio;
+  } else {
+    next.readTop = top;
+    next.readRatio = ratio;
+  }
+  cache[p] = next;
+  if (immediate) _flushDocScrollCache();
+  else _scheduleDocScrollFlush();
+}
+
+function saveActiveDocScrollPos(rootEl = document) {
+  const p = String(state.activeFile || "").trim();
+  if (!p) return;
+  const rd = getActiveDocEl("studio-reader", rootEl);
+  if (rd && rd.isConnected && !rd.classList.contains("hidden")) {
+    saveDocScrollPos(p, rd, "read", { immediate: false });
+  }
+  const ed = getActiveDocEl("studio-editor", rootEl);
+  if (ed && ed.isConnected && !ed.classList.contains("hidden")) {
+    saveDocScrollPos(p, ed, "edit", { immediate: false });
+  }
+  const pv = document.querySelector("#vol-main-pane .vol-preview-doc, #vol-main-pane .vol-preview-stage");
+  if (pv && pv.isConnected && pv.scrollHeight > pv.clientHeight) {
+    saveDocScrollPos(p, pv, "read", { immediate: false });
+  }
+  _flushDocScrollCache();
+}
+
+function bindDocScrollMemory(el, relPath, slot = "read") {
+  const p = String(relPath || "").trim();
+  if (!el || !p) return;
+  el.dataset.scrollMemPath = p;
+  el.dataset.scrollMemSlot = slot;
+  if (el._docScrollMemBound) return;
+  el._docScrollMemBound = true;
+  let throttleTimer = 0;
+  el.addEventListener("scroll", () => {
+    if (el._docScrollRestoring) return;
+    const curPath = el.dataset.scrollMemPath || "";
+    const curSlot = el.dataset.scrollMemSlot || "read";
+    if (!curPath) return;
+    clearTimeout(throttleTimer);
+    throttleTimer = setTimeout(() => {
+      if (el.isConnected && !el._docScrollRestoring && el.dataset.scrollMemPath === curPath) {
+        saveDocScrollPos(curPath, el, curSlot, { immediate: false });
+      }
+    }, 100);
+  }, { passive: true });
+}
+
+function restoreDocScrollPos(el, relPath, slot = "read") {
+  const p = String(relPath || "").trim();
+  if (!el || !p) return;
+  if (typeof el._docScrollRestoreCleanup === "function") {
+    el._docScrollRestoreCleanup();
+    el._docScrollRestoreCleanup = null;
+  }
+  if (state._skipNextScrollRestorePath && state._skipNextScrollRestorePath === p) {
+    state._skipNextScrollRestorePath = "";
+    return;
+  }
+  const rec = _loadDocScrollCache()[p];
+  if (!rec || typeof rec !== "object") return;
+  const savedTop = Number(slot === "edit" ? rec.editTop : rec.readTop);
+  const savedRatio = Number(slot === "edit" ? rec.editRatio : rec.readRatio);
+  if (!(savedTop > 0 || savedRatio > 0)) return;
+
+  let cancelled = false;
+  let ro = null;
+  let stopTimer = 0;
+  let raf1 = 0;
+  let raf2 = 0;
+
+  const computeTarget = () => {
+    const maxScroll = Math.max(0, (el.scrollHeight || 0) - (el.clientHeight || 0));
+    if (savedTop > 0 && savedTop <= maxScroll) return savedTop;
+    if (savedTop > 0 && maxScroll > 0) {
+      return savedRatio > 0 ? Math.min(maxScroll, Math.round(savedRatio * maxScroll)) : maxScroll;
+    }
+    if (savedRatio > 0 && maxScroll > 0) return Math.round(savedRatio * maxScroll);
+    return 0;
+  };
+
+  const applyOnce = () => {
+    if (cancelled || !el.isConnected || el.dataset.scrollMemPath !== p) return;
+    const target = computeTarget();
+    if (target <= 0) return;
+    el._docScrollRestoring = true;
+    el.scrollTop = target;
+    requestAnimationFrame(() => { el._docScrollRestoring = false; });
+  };
+
+  const cancelOnUserInteract = () => {
+    cancelled = true;
+    cleanup();
+  };
+
+  const cleanup = () => {
+    if (raf1) cancelAnimationFrame(raf1);
+    if (raf2) cancelAnimationFrame(raf2);
+    if (stopTimer) clearTimeout(stopTimer);
+    if (ro) { try { ro.disconnect(); } catch (_) {} ro = null; }
+    el.removeEventListener("wheel", cancelOnUserInteract);
+    el.removeEventListener("pointerdown", cancelOnUserInteract);
+    el.removeEventListener("touchstart", cancelOnUserInteract);
+    el.removeEventListener("keydown", cancelOnUserInteract);
+    if (el._docScrollRestoreCleanup === cleanup) el._docScrollRestoreCleanup = null;
+  };
+
+  el._docScrollRestoreCleanup = cleanup;
+  el.addEventListener("wheel", cancelOnUserInteract, { passive: true });
+  el.addEventListener("pointerdown", cancelOnUserInteract, { passive: true });
+  el.addEventListener("touchstart", cancelOnUserInteract, { passive: true });
+  el.addEventListener("keydown", cancelOnUserInteract, { passive: true });
+
+  applyOnce();
+  raf1 = requestAnimationFrame(() => {
+    applyOnce();
+    raf2 = requestAnimationFrame(applyOnce);
+  });
+
+  if (typeof ResizeObserver === "function") {
+    ro = new ResizeObserver(() => { applyOnce(); });
+    ro.observe(el);
+    if (el.firstElementChild) ro.observe(el.firstElementChild);
+  }
+  stopTimer = setTimeout(cleanup, 750);
+}
+
+if (!window._gewuDocScrollUnloadBound) {
+  window._gewuDocScrollUnloadBound = true;
+  window.addEventListener("beforeunload", () => {
+    try { saveActiveDocScrollPos(); } catch (_) {}
+  });
+}
+
 function recordDocNavHistory(relPath) {
   const p = String(relPath || "").trim();
   if (!p) return;
@@ -1870,6 +2093,7 @@ async function navigateDocHistory(delta) {
   if (targetIdx < 0 || targetIdx >= state.docNavHistory.length) return;
   const targetPath = state.docNavHistory[targetIdx];
   if (!targetPath) return;
+  saveActiveDocScrollPos();
   state.docNavIndex = targetIdx;
   if (state.activeNav === "deliverables") {
     await openVolumeBrowserFile(
@@ -1881,7 +2105,7 @@ async function navigateDocHistory(delta) {
   }
 }
 
-function mountDocShell(parentEl, { files, fullHeight = false, gateHint = "", onEnterDeliverable = null } = {}) {
+function mountDocShell(parentEl, { files, fullHeight = false, gateHint = "", onEnterDeliverable = null, onDeleteFile = null } = {}) {
   const activeFileRec = (files?.all || []).find((f) => f.rel_path === state.activeFile) || null;
   const reviewBy = state.activeFileReviewBy || activeFileRec?.review_by || "";
   const isSigned = !!(reviewBy || (activeFileRec && activeFileRec.signed));
@@ -1892,20 +2116,16 @@ function mountDocShell(parentEl, { files, fullHeight = false, gateHint = "", onE
   const prevName = canBack ? (state.docNavHistory[state.docNavIndex - 1].split("/").pop() || "") : "";
   const nextName = canFwd ? (state.docNavHistory[state.docNavIndex + 1].split("/").pop() || "") : "";
 
+  const showInlinePath = !state.activeFile || state.activeNav !== "deliverables";
   const docShell = document.createElement("div");
   docShell.className = "doc-shell" + (fullHeight ? " doc-shell-full" : "");
   docShell.innerHTML = `
-    <div class="doc-toolbar">
-      <div class="row-gap" style="min-width:0">
+    <div class="doc-toolbar" title="${escapeHtml(state.activeFile || "")}">
+      <div class="doc-toolbar-actions btn-group">
         <div class="doc-nav-btns" role="group" aria-label="文档历史导航">
           <button data-doc-role="btn-doc-back" type="button" class="icon-btn-circle sm" title="${canBack ? `返回上一页：${escapeHtml(prevName)}` : "暂无上一页"}" ${canBack ? "" : "disabled"}>←</button>
           <button data-doc-role="btn-doc-forward" type="button" class="icon-btn-circle sm" title="${canFwd ? `前进：${escapeHtml(nextName)}` : "暂无下一页"}" ${canFwd ? "" : "disabled"}>→</button>
         </div>
-        <span data-doc-role="studio-file-path" class="mono muted-sm" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(state.activeFile || "点击左侧文件查看或编辑")}</span>
-        <span data-doc-role="studio-lock-badge" class="badge ${state.activeFileWritable ? "badge-write" : (state.activeFileUnlocked ? "badge-sealed" : "")}">${state.activeFile ? (state.activeFileWritable ? "可写" : (state.activeFileUnlocked ? "已解锁" : "0444")) : "空"}</span>
-        ${isSigned ? `<span class="badge badge-write" title="已读与审批标记（已写入文档 review_by）">👁 ${escapeHtml(reviewBy || "已读/已审")}</span>` : ""}
-      </div>
-      <div class="btn-group">
         <div data-doc-role="studio-view-seg" class="segmented ${state.activeFile ? "" : "hidden"}">
           <button type="button" class="seg-btn ${state.studioViewMode === "read" ? "active" : ""}" data-svm="read">阅读</button>
           <button type="button" class="seg-btn ${state.studioViewMode === "edit" ? "active" : ""}" data-svm="edit">${canEdit ? "源码/编辑" : "源码"}</button>
@@ -1916,8 +2136,11 @@ function mountDocShell(parentEl, { files, fullHeight = false, gateHint = "", onE
         <button data-doc-role="btn-seal-card" class="btn btn-sm btn-primary ${state.activeFileUnlocked ? "" : "hidden"}">🔒 保存并重锁</button>
         <button data-doc-role="btn-save-draft" class="btn btn-sm ${(state.activeFileWritable || state.activeFileUnlocked) ? (state.activeFileUnlocked ? "" : "btn-primary") : "hidden"}">保存</button>
         ${state.activeFile ? `<a class="btn btn-sm" style="text-decoration:none" href="/api/volumes/raw?path=${encodeURIComponent(state.activeFile)}&download=1" download title="下载到本地">⬇️ 下载</a>` : ""}
+        ${(state.activeFile && onDeleteFile) ? `<button data-doc-role="btn-delete-file" type="button" class="btn btn-sm btn-danger" title="永久删除当前文件">${ctx.viIconHtml ? ctx.viIconHtml("trash", 14) : "🗑️"}<span>删除</span></button>` : ""}
         ${onEnterDeliverable ? `<button data-doc-role="btn-doc-enter-deliv" class="btn btn-sm" title="切换到交付物全屏模式">↗ 全屏</button>` : ""}
+        ${isSigned ? `<span class="badge badge-write" title="已读与审批标记（已写入文档 review_by）">👁 ${escapeHtml(reviewBy || "已读/已审")}</span>` : ""}
       </div>
+      ${showInlinePath ? `<div class="doc-toolbar-meta row-gap" style="min-width:0"><span data-doc-role="studio-file-path" class="mono muted-sm" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(state.activeFile || "点击左侧文件查看或编辑")}</span></div>` : ""}
     </div>
     <details data-doc-role="studio-yaml-bar" class="yaml-bar hidden"></details>
     <div data-doc-role="diff-merge-bar" class="merge-banner ${state.pendingRemoteText !== null ? "" : "hidden"}">
@@ -1939,10 +2162,15 @@ function mountDocShell(parentEl, { files, fullHeight = false, gateHint = "", onE
     : (state.lastSavedText || "");
   ed.value = restored;
   ed.readOnly = !canEdit;
+  if (state.activeFile) {
+    bindDocScrollMemory(rd, state.activeFile, "read");
+    bindDocScrollMemory(ed, state.activeFile, "edit");
+  }
   applyStudioView(docShell);
 
   docShell.querySelectorAll("[data-svm]").forEach((b) => {
     b.onclick = () => {
+      saveActiveDocScrollPos(docShell);
       state.studioViewMode = b.dataset.svm;
       docShell.querySelectorAll("[data-svm]").forEach((x) => x.classList.toggle("active", x.dataset.svm === state.studioViewMode));
       applyStudioView(docShell);
@@ -1956,10 +2184,16 @@ function mountDocShell(parentEl, { files, fullHeight = false, gateHint = "", onE
   docShell.querySelector('[data-doc-role="btn-unlock-card"]').onclick = unlockActiveCard;
   docShell.querySelector('[data-doc-role="btn-signoff-deliv"]').onclick = () => signoffActiveDeliverable(isSigned, activeFileRec?.gate_id || gateHint || "");
   docShell.querySelector('[data-doc-role="btn-seal-card"]').onclick = sealActiveCard;
+  const bDelFile = docShell.querySelector('[data-doc-role="btn-delete-file"]');
+  if (bDelFile && onDeleteFile) bDelFile.onclick = () => onDeleteFile(state.activeFile);
   const bJump = docShell.querySelector('[data-doc-role="btn-doc-enter-deliv"]');
-  if (bJump && onEnterDeliverable) bJump.onclick = onEnterDeliverable;
+  if (bJump && onEnterDeliverable) bJump.onclick = () => {
+    saveActiveDocScrollPos(docShell);
+    onEnterDeliverable();
+  };
   docShell.querySelector('[data-doc-role="btn-merge-accept"]').onclick = () => {
     if (state.pendingRemoteText !== null) {
+      saveActiveDocScrollPos(docShell);
       ed.value = state.pendingRemoteText;
       state.lastSavedText = state.pendingRemoteText;
       state.dirtyEditorPath = "";
@@ -1973,6 +2207,7 @@ function mountDocShell(parentEl, { files, fullHeight = false, gateHint = "", onE
     state.pendingRemoteText = null;
     docShell.querySelector('[data-doc-role="diff-merge-bar"]').classList.add("hidden");
   };
+  let splitPreviewTimer = 0;
   ed.addEventListener("input", () => {
     if (state.activeFile && ed.value !== state.lastSavedText) {
       state.dirtyEditorPath = state.activeFile;
@@ -1981,7 +2216,16 @@ function mountDocShell(parentEl, { files, fullHeight = false, gateHint = "", onE
       state.dirtyEditorPath = "";
       state.dirtyEditorText = null;
     }
-    if (state.studioViewMode === "split") applyStudioView(docShell);
+    if (state.studioViewMode === "split") {
+      clearTimeout(splitPreviewTimer);
+      splitPreviewTimer = setTimeout(() => {
+        if (docShell.isConnected && state.studioViewMode === "split") {
+          const prevRdTop = rd.scrollTop;
+          applyStudioView(docShell, { skipScrollRestore: true });
+          rd.scrollTop = prevRdTop;
+        }
+      }, 200);
+    }
   });
   ed.addEventListener("mouseup", captureStudioSelection);
   ed.addEventListener("keyup", captureStudioSelection);
@@ -2026,10 +2270,42 @@ function renderDeliverableDocStage(container) {
   const mainPane = document.createElement("div");
   mainPane.className = "deliv-main-pane";
   const files = collectFilesForActiveTask();
+  const canDelActive = Boolean(
+    state.activeFile
+    && !state.activeFile.startsWith("_peer-mounts/")
+    && !state.activeFile.startsWith("_nas-shared/")
+    && !state.activeFile.startsWith("分享给我/")
+    && !state.activeFile.toLowerCase().startsWith("gewuticket-data/")
+  );
   mountDocShell(mainPane, {
     files,
     fullHeight: true,
     gateHint: state.delivGateFilter || "",
+    onDeleteFile: canDelActive ? async (relPath) => {
+      const nm = String(relPath || "").split("/").pop() || relPath;
+      const ok = await uiConfirm({
+        title: `删除文件「${nm}」？`,
+        description: `将永久删除文件「${relPath}」。此操作不可撤销。`,
+        confirmText: "确认删除",
+        danger: true,
+      });
+      if (!ok) return;
+      const r = await apiPost("/api/volumes/delete-entry", { path: relPath, kind: "file" });
+      if (!r || !r.ok) {
+        showToast(r?.message || r?.error_code || "删除失败", 4200);
+        return;
+      }
+      if (state.dirtyEditorPath === relPath) {
+        state.dirtyEditorPath = "";
+        state.dirtyEditorText = null;
+      }
+      state.activeFile = "";
+      state.lastSavedText = "";
+      state.pendingRemoteText = null;
+      await loadVaultTree();
+      renderDeliverableDocStage();
+      showToast(`已删除文件：${r.name || nm}`, 2600);
+    } : null,
   });
   split.appendChild(mainPane);
 
@@ -2262,7 +2538,8 @@ function renderJsonViewerInto(container, rawText, isJsonl = false) {
 
     const det = document.createElement("details");
     det.className = "json-branch";
-    if (depth < 2) det.open = true;
+    const autoOpen = depth < 2;
+    if (autoOpen) det.open = true;
     const sum = document.createElement("summary");
     sum.className = "json-sum";
     const metaLbl = isArr ? `[${entries.length}]` : `{${entries.length}}`;
@@ -2271,9 +2548,21 @@ function renderJsonViewerInto(container, rawText, isJsonl = false) {
 
     const childrenBox = document.createElement("div");
     childrenBox.className = "json-children";
-    entries.forEach(([k, v]) => {
-      if (nodeBudget > 0) childrenBox.appendChild(buildNode(v, isArr ? `[${k}]` : k, depth + 1));
-    });
+    let populated = false;
+    const populateChildren = () => {
+      if (populated) return;
+      populated = true;
+      entries.forEach(([k, v]) => {
+        if (nodeBudget > 0) childrenBox.appendChild(buildNode(v, isArr ? `[${k}]` : k, depth + 1));
+      });
+    };
+    if (autoOpen) {
+      populateChildren();
+    } else {
+      det.addEventListener("toggle", () => {
+        if (det.open) populateChildren();
+      });
+    }
     det.appendChild(childrenBox);
     return det;
   };
@@ -2394,7 +2683,7 @@ function renderOfficePreviewInto(hostEl, data) {
       card.className = "ppt-slide-card";
       const hd = document.createElement("div");
       hd.className = "ppt-slide-head";
-      hd.innerHTML = `<span class="badge badge-info mono">#${sl.index}</span><h3 class="ppt-slide-title">${escapeHtml(sl.title || `第 ${sl.index} 页`)}</h3>`;
+      hd.innerHTML = `<span class="badge badge-info mono">#${Number(sl.index || 0)}</span><h3 class="ppt-slide-title">${escapeHtml(sl.title || `第 ${Number(sl.index || 0)} 页`)}</h3>`;
       card.appendChild(hd);
       if (Array.isArray(sl.lines) && sl.lines.length) {
         const ul = document.createElement("ul");
@@ -2472,7 +2761,7 @@ function renderOfficePreviewInto(hostEl, data) {
   }
 }
 
-function applyStudioView(rootEl = document) {
+function applyStudioView(rootEl = document, { skipScrollRestore = false } = {}) {
   const editor = getActiveDocEl("studio-editor", rootEl);
   const reader = getActiveDocEl("studio-reader", rootEl);
   const seg = getActiveDocEl("studio-view-seg", rootEl);
@@ -2526,16 +2815,22 @@ function applyStudioView(rootEl = document) {
     editor.classList.add("hidden");
     reader.classList.remove("hidden");
     renderReaderContent();
+    if (!skipScrollRestore) restoreDocScrollPos(reader, state.activeFile, "read");
   } else if (state.studioViewMode === "split") {
     bodyWrap.classList.add("split-preview");
     editor.classList.remove("hidden");
     reader.classList.remove("hidden");
     renderReaderContent();
+    if (!skipScrollRestore) {
+      restoreDocScrollPos(reader, state.activeFile, "read");
+      restoreDocScrollPos(editor, state.activeFile, "edit");
+    }
   } else {
     bodyWrap.classList.remove("split-preview");
     reader.classList.remove("doc-reader-fullframe");
     reader.classList.add("hidden");
     editor.classList.remove("hidden");
+    if (!skipScrollRestore) restoreDocScrollPos(editor, state.activeFile, "edit");
   }
   if (seg) {
     seg.classList.remove("hidden");
@@ -2546,6 +2841,7 @@ function applyStudioView(rootEl = document) {
 let _sideQuestFileReqSeq = 0;
 
 async function openFileInTaskSideQuest(relPath, { silent = false, preserveViewMode = false, fromHistory = false } = {}) {
+  saveActiveDocScrollPos();
   const extLow = "." + (String(relPath || "").split(".").pop() || "").toLowerCase();
   if (isPreviewableImageExt(extLow) || isPreviewablePdfExt(extLow) || isPreviewableOfficeExt(extLow)) {
     switchNav("deliverables");
@@ -2603,17 +2899,34 @@ async function handleWikilinkClick(cardId, heading = "", readerEl = null) {
     if (!scrolled) showToast(`未在当前文档找到锚点：${hd}`);
     return;
   }
+  if (/^\d{4}-\d{2}-\d{2}$/.test(cid) && typeof ctx.openJournalTarget === "function") {
+    showToast(`打开工作日志：${cid}`);
+    await ctx.openJournalTarget(cid, { kind: "journal" });
+    return;
+  }
   const parsed = state.activeFile ? parseDomainScopeFromRelPath(state.activeFile) : { domId: "" };
   const dom = parsed.domId || state.activeTaskDomain || state.selectedDomainId || "GewuResearch";
   const r = await apiGet(`/api/cards/resolve?id=${encodeURIComponent(cid)}&domain=${encodeURIComponent(dom)}&from=${encodeURIComponent(state.activeFile || "")}`);
   if (r.ok && r.rel_path) {
+    saveActiveDocScrollPos();
     showToast(`双链跳转：${cid}${hd ? ` › ${hd}` : ""}`);
+    if ((r.rel_path.startsWith("工作日志/journals/") || r.rel_path.startsWith("工作日志/pages/")) && typeof ctx.openJournalTarget === "function") {
+      await ctx.openJournalTarget(r.rel_path);
+      return;
+    }
+    if (hd) state._skipNextScrollRestorePath = r.rel_path;
     if (state.activeNav === "deliverables") {
       await openVolumeBrowserFile({ rel_path: r.rel_path, name: r.rel_path.split("/").pop(), ext: "." + (r.rel_path.split(".").pop() || "") });
     } else {
       await openDeliverableView(dom, state.activeTaskScope || "default", state.activeTaskTitle || cid, r.rel_path, { skipDiscard: true });
     }
-    if (hd) setTimeout(() => scrollToMarkdownHeading(getActiveDocEl("studio-reader"), hd), 90);
+    if (hd) setTimeout(() => {
+      const targetRd = getActiveDocEl("studio-reader");
+      scrollToMarkdownHeading(targetRd, hd);
+      if (targetRd) saveDocScrollPos(r.rel_path, targetRd, "read", { immediate: true });
+    }, 90);
+  } else if (state.activeNav === "journal" && typeof ctx.openJournalTarget === "function") {
+    await ctx.openJournalTarget(cid);
   } else {
     showToast(r.message || `未找到双链卡片 ${cid}`);
   }
@@ -2780,10 +3093,12 @@ function buildImportDomainForm(box, onClose) {
     if (!f) { showToast("请先选择导出的 .zip 文件"); return; }
     const buf = await f.arrayBuffer();
     const bytes = new Uint8Array(buf);
-    let bin = "";
-    for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    const chunks = [];
+    for (let i = 0; i < bytes.length; i += 0x8000) {
+      chunks.push(String.fromCharCode(...bytes.subarray(i, i + 0x8000)));
+    }
     const r = await apiPost("/api/domains/import", {
-      zip_base64: btoa(bin),
+      zip_base64: btoa(chunks.join("")),
       override_domain_id: box.querySelector("#imp-dom-id").value.trim(),
       override_alias: box.querySelector("#imp-dom-alias").value.trim().toLowerCase(),
       override_title: box.querySelector("#imp-dom-title").value.trim(),
@@ -2801,7 +3116,7 @@ function buildImportDomainForm(box, onClose) {
 }
 
 
-  const _api = { applyStudioView, buildImportDomainForm, buildStartHeroCard, captureStudioSelection, clearDagCustomLayout, collectFilesForActiveTask, filterFilesForGate, getDagLayoutStorageKey, handleWikilinkClick, loadDagCustomLayout, loadDomainDetail, mountDocShell, navigateDocHistory, openFileInTaskSideQuest, parseDelimitedRows, promptCreateTaskDraft, recordDocNavHistory, renderDeliverableDocStage, renderDomainPanoramicDetail, renderDomainShareTab, renderFullCanvasCreateDomain, renderHtmlSandboxInto, renderJsonViewerInto, renderOfficePreviewInto, renderOneToOnePlaybook, renderPanoramicGateCanvas, renderSpreadsheetTable, renderTaskSideQuest, renderYamlBar, saveDagCustomLayout, saveWorkbenchDraft, sealActiveCard, signoffActiveDeliverable, unlockActiveCard };
+  const _api = { applyStudioView, bindDocScrollMemory, buildImportDomainForm, buildStartHeroCard, captureStudioSelection, clearDagCustomLayout, collectFilesForActiveTask, filterFilesForGate, getDagLayoutStorageKey, handleWikilinkClick, loadDagCustomLayout, loadDomainDetail, mountDocShell, navigateDocHistory, openFileInTaskSideQuest, parseDelimitedRows, promptCreateTaskDraft, recordDocNavHistory, renderDeliverableDocStage, renderDomainPanoramicDetail, renderDomainShareTab, renderFullCanvasCreateDomain, renderHtmlSandboxInto, renderJsonViewerInto, renderOfficePreviewInto, renderOneToOnePlaybook, renderPanoramicGateCanvas, renderSpreadsheetTable, renderTaskSideQuest, renderYamlBar, restoreDocScrollPos, saveActiveDocScrollPos, saveDagCustomLayout, saveDocScrollPos, saveWorkbenchDraft, sealActiveCard, signoffActiveDeliverable, unlockActiveCard };
   Object.assign(ctx, _api);
   ctx["_ready_domain_views"] = true;
   return _api;

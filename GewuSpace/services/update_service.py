@@ -93,6 +93,8 @@ def _validate_repo_url(url: str) -> str:
         raise ValueError("E_INVALID_UPDATE_URL: 升级服务器 URL 包含非法控制字符")
     if u.startswith("-"):
         raise ValueError("E_INVALID_UPDATE_URL: 升级服务器 URL 不可为选项参数")
+    if u.startswith("http://") and not u.startswith(("http://127.0.0.1", "http://localhost")):
+        raise ValueError("E_INSECURE_UPDATE_URL: 远端升级源禁止明文 http://，请使用 https:// / ssh:// / git@")
     if u.startswith(_SAFE_URL_PREFIXES):
         return u
     # Allow explicit existing local directory path for offline/air-gapped git mirror
@@ -1021,8 +1023,8 @@ class UpdateService:
             if sp and sp.loader:
                 cm = _ilu.module_from_spec(sp)
                 sp.loader.exec_module(cm)
-                if hasattr(cm, "seal_domain_controlled_assets"):
-                    seal_res = cm.seal_domain_controlled_assets(self.ws_root, dom_id)
+                if hasattr(cm, "write_domain_assets_seal"):
+                    seal_res = cm.write_domain_assets_seal(self.ws_root, self.ws_root / dom_id, dom_id)
                     if isinstance(seal_res, Mapping) and seal_res.get("assets_files_sha16"):
                         merged["assets_files_sha16"] = str(seal_res["assets_files_sha16"])
                         merged["assets_sealed_at"] = str(seal_res.get("sealed_at") or _utc_now())

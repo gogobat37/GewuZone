@@ -18,11 +18,86 @@ export function mount(ctx) {
   const renderOfficePreviewInto = (...a) => ctx.renderOfficePreviewInto(...a);
   const showToast = (...a) => ctx.showToast(...a);
   const toggleCopilot = (...a) => ctx.toggleCopilot(...a);
+  const uiConfirm = (...a) => ctx.uiConfirm(...a);
   const uiPrompt = (...a) => ctx.uiPrompt(...a);
 
 function isReadonlySharePath(relPath) {
   const s = String(relPath || "").replace(/^\/+/, "");
   return s === "分享给我" || s.startsWith("分享给我/") || s === "_peer-mounts" || s.startsWith("_peer-mounts/") || s === "_nas-shared" || s.startsWith("_nas-shared/");
+}
+
+function canDeleteVolumePath(relPath, kind = "file") {
+  const clean = String(relPath || "").replace(/^\/+|\/+$/g, "");
+  if (!clean) return false;
+  if (isReadonlySharePath(clean)) return false;
+  const segs = clean.split("/").filter(Boolean);
+  if (!segs.length) return false;
+  if (segs[0].toLowerCase() === "gewuticket-data") return false;
+  if (segs.some((p) => ["90-system", "s10-system", ".git", ".obsidian"].includes(p.toLowerCase()) || p.startsWith("."))) return false;
+  if (kind === "dir" && segs.length === 1 && (segs[0].endsWith("-data") || segs[0] === "工作日志")) return false;
+  return true;
+}
+
+async function promptDeleteVolumeEntry(relPath, kind = "file", { fileCount = 0 } = {}) {
+  const clean = String(relPath || "").replace(/^\/+|\/+$/g, "");
+  if (!clean || !canDeleteVolumePath(clean, kind)) {
+    showToast("该路径受系统或只读保护，禁止删除", 3200);
+    return false;
+  }
+  const isDir = kind === "dir";
+  const segs = clean.split("/").filter(Boolean);
+  const name = segs[segs.length - 1] || clean;
+  const isTaskDir = isDir && segs.length === 2 && segs[0].endsWith("-data");
+  const desc = isDir
+    ? `将永久删除目录「${clean}」及其下全部内容${fileCount > 0 ? `（共约 ${fileCount} 个文件）` : ""}${isTaskDir ? "，并同步移除对应任务记录与会话" : ""}。此操作不可撤销。`
+    : `将永久删除文件「${clean}」。此操作不可撤销。`;
+  const ok = await uiConfirm({
+    title: isDir ? `删除目录「${name}」？` : `删除文件「${name}」？`,
+    description: desc,
+    confirmText: "确认删除",
+    danger: true,
+  });
+  if (!ok) return false;
+  const r = await apiPost("/api/volumes/delete-entry", { path: clean, kind: isDir ? "dir" : "file" });
+  if (!r || !r.ok) {
+    showToast(r?.message || r?.error_code || "删除失败", 4200);
+    return false;
+  }
+  const pfx = `${clean}/`;
+  if (state.dirtyEditorPath && (state.dirtyEditorPath === clean || (isDir && state.dirtyEditorPath.startsWith(pfx)))) {
+    state.dirtyEditorPath = "";
+    state.dirtyEditorText = null;
+  }
+  if (state.activeFile && (state.activeFile === clean || (isDir && state.activeFile.startsWith(pfx)))) {
+    state.activeFile = "";
+    state.lastSavedText = "";
+    state.pendingRemoteText = null;
+  }
+  if (isDir) {
+    for (const d of Array.from(state.volExpandedDirs || [])) {
+      if (d === clean || d.startsWith(pfx)) state.volExpandedDirs.delete(d);
+    }
+    const pins = _loadVolPinnedDirs();
+    let pinDirty = false;
+    for (const pk of Object.keys(pins)) {
+      if (pk === clean || pk.startsWith(pfx)) {
+        delete pins[pk];
+        pinDirty = true;
+      }
+    }
+    if (pinDirty) _saveVolPinnedDirs();
+  }
+  const parentRel = r.parent_rel || (segs.length > 1 ? segs.slice(0, -1).join("/") : "");
+  state.volSelectedPath = parentRel;
+  state.volSelectedType = parentRel ? "dir" : "";
+  state.volSelectedFileMeta = null;
+  await loadVolumeBrowser({ silent: true, full: true });
+  await selectVolumeDir(parentRel);
+  if (isTaskDir && typeof ctx.loadDomainsOverview === "function") {
+    ctx.loadDomainsOverview({ silent: true });
+  }
+  showToast(`已删除${isDir ? "目录" : "文件"}：${r.name || name}`, 2600);
+  return true;
 }
 
 function handoffPathToCopilot(relPath, promptHint = "") {
@@ -59,7 +134,7 @@ async function promptCreateVolumeEntry(kind = "md", parentRelOverride = null) {
   }
   const isDir = kind === "dir";
   const raw = await uiPrompt({
-    title: isDir ? "📁 新建目录" : "📝 新建 Markdown 文档",
+    title: isDir ? "新建目录" : "新建 Markdown 文档",
     description: parentRel
       ? `将创建在目录「${parentRel}」下${isDir ? "（不在工作舱标准 layout 中的目录仅在巡检时发出提醒）" : ""}`
       : "将创建在数据卷根目录下",
@@ -91,6 +166,86 @@ async function promptCreateVolumeEntry(kind = "md", parentRelOverride = null) {
 }
 
 // ================= Top-Level Deliverables Volume Browser (Directory & File Explorer) =================
+
+const VOL_PINNED_DIRS_KEY = "gewu:vol-pinned-dirs:v1";
+const _VOL_PIN_SYSTEM_SKIP = new Set(["90-system", "S10-system", "_inactive", "00-index"]);
+let _volPinnedDirsCache = null;
+
+function _loadVolPinnedDirs() {
+  if (_volPinnedDirsCache !== null) return _volPinnedDirsCache;
+  try {
+    const raw = localStorage.getItem(VOL_PINNED_DIRS_KEY);
+    const obj = raw ? JSON.parse(raw) : {};
+    _volPinnedDirsCache = (obj && typeof obj === "object" && !Array.isArray(obj)) ? obj : {};
+  } catch (_) {
+    _volPinnedDirsCache = {};
+  }
+  return _volPinnedDirsCache;
+}
+
+function _saveVolPinnedDirs() {
+  if (!_volPinnedDirsCache) return;
+  try {
+    localStorage.setItem(VOL_PINNED_DIRS_KEY, JSON.stringify(_volPinnedDirsCache));
+  } catch (_) {
+    // Ignore storage quota errors
+  }
+}
+
+function isVolDirPinned(relPath) {
+  const p = String(relPath || "").trim();
+  if (!p) return false;
+  return Number(_loadVolPinnedDirs()[p] || 0) > 0;
+}
+
+function isPinnableVolDir(node, depth) {
+  if (!node || node.type !== "dir") return false;
+  if (depth === 0) return true;
+  if (depth === 1) {
+    const nm = String(node.name || "");
+    return Boolean(nm) && !nm.startsWith(".") && !_VOL_PIN_SYSTEM_SKIP.has(nm);
+  }
+  return false;
+}
+
+function sortVolumeNodesWithPins(nodes, depth) {
+  const list = Array.isArray(nodes) ? nodes : [];
+  if ((depth !== 0 && depth !== 1) || list.length <= 1) return list;
+  const pins = _loadVolPinnedDirs();
+  const hasAnyPin = list.some((n) => n && n.type === "dir" && Number(pins[n.rel_path] || 0) > 0);
+  if (!hasAnyPin) return list;
+  return list
+    .map((n, idx) => ({ n, idx, ts: (n && n.type === "dir") ? Number(pins[n.rel_path] || 0) : 0 }))
+    .sort((a, b) => {
+      if ((a.ts > 0) !== (b.ts > 0)) return a.ts > 0 ? -1 : 1;
+      if (a.ts !== b.ts) return b.ts - a.ts;
+      return a.idx - b.idx;
+    })
+    .map((x) => x.n);
+}
+
+function _volPinIconSvg(pinned) {
+  return `<svg class="vol-pin-svg" viewBox="0 0 24 24" width="13" height="13" fill="${pinned ? "currentColor" : "none"}" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>`;
+}
+
+function toggleVolDirPin(relPath, name = "", depth = 0) {
+  const p = String(relPath || "").trim();
+  if (!p) return;
+  const pins = _loadVolPinnedDirs();
+  const nextPinned = !(Number(pins[p] || 0) > 0);
+  if (nextPinned) {
+    pins[p] = Date.now();
+  } else {
+    delete pins[p];
+  }
+  _saveVolPinnedDirs();
+  renderVolumeTree({ revealSelected: false });
+  if (state.volSelectedType !== "file") {
+    renderVolumeBrowserMain();
+  }
+  const scopeHint = depth === 0 ? "工作舱目录" : "任务目录";
+  showToast(nextPinned ? `已置顶${scopeHint}：${name || p}` : `已取消置顶：${name || p}`, 1800);
+}
 
 function fmtBytes(n) {
   const b = Number(n || 0);
@@ -128,7 +283,7 @@ function volumeFileIcon(node) {
   if ([".csv", ".tsv", ".xlsx", ".xls"].includes(ext)) return "📊";
   if ([".json", ".jsonl", ".yaml", ".yml", ".toml"].includes(ext)) return "⚙️";
   if ([".zip", ".tar", ".gz"].includes(ext)) return "🗜️";
-  return node.writable ? "✏️" : (node.unlocked ? "🔓" : "📄");
+  return node.unlocked ? "🔓" : "📄";
 }
 
 function findVolumeNode(nodes, targetPath) {
@@ -237,6 +392,7 @@ async function expandLazyVolumeDir(dirNode) {
 }
 
 async function selectVolumeDir(relPath) {
+  if (typeof ctx.confirmDiscardDirtyDoc === "function" && !(await ctx.confirmDiscardDirtyDoc())) return;
   state.volSelectedPath = relPath || "";
   state.volSelectedType = relPath ? "dir" : "";
   state.volSelectedFileMeta = null;
@@ -258,6 +414,8 @@ let _officePreviewReqSeq = 0;
 
 async function openVolumeBrowserFile(fileNode, { fromHistory = false, fromTree = false } = {}) {
   if (!fileNode || !fileNode.rel_path) return;
+  if (typeof ctx.saveActiveDocScrollPos === "function") ctx.saveActiveDocScrollPos();
+  if (typeof ctx.confirmDiscardDirtyDoc === "function" && !(await ctx.confirmDiscardDirtyDoc(fileNode.rel_path))) return;
   const resolvedMeta = findVolumeNode(state.volRoots, fileNode.rel_path) || fileNode;
   state.volSelectedPath = resolvedMeta.rel_path;
   state.volSelectedType = "file";
@@ -289,29 +447,48 @@ function renderVolumeTree({ revealSelected = false } = {}) {
 
   const frag = document.createDocumentFragment();
   const renderNodes = (nodes, depth) => {
-    nodes.forEach((n) => {
-      const row = document.createElement("button");
-      row.type = "button";
+    const ordered = sortVolumeNodesWithPins(nodes, depth);
+    ordered.forEach((n) => {
+      const row = document.createElement("div");
+      row.setAttribute("role", "button");
+      row.tabIndex = 0;
       const isSelected = state.volSelectedPath === n.rel_path;
       const isOpen = n.type === "dir" && (n._forceOpen || state.volExpandedDirs.has(n.rel_path));
-      row.className = "vol-tree-row" + (depth === 0 ? " is-root" : "") + (isSelected ? " active" : "");
+      const canPin = isPinnableVolDir(n, depth);
+      const pinned = canPin && isVolDirPinned(n.rel_path);
+      row.className = "vol-tree-row" + (depth === 0 ? " is-root" : "") + (pinned ? " is-pinned" : "") + (isSelected ? " active" : "");
       row.style.paddingLeft = `${10 + depth * 16}px`;
       row.title = n.rel_path;
 
       if (n.type === "dir") {
         const hasKids = Boolean(n.lazy || n.has_children || (n.children || []).length > 0);
+        const isPodRoot = depth === 0 && String(n.name || "").endsWith("-data");
         const ico = (n.name === "分享给我" || n.rel_path === "分享给我")
           ? "📥"
-          : (n.name === "_inbox" ? "📬" : (depth === 0 ? domainIcon(n.domain) : (isOpen ? "📂" : "📁")));
+          : (n.name === "_inbox" ? "📬" : (n.name === "工作日志" ? (ctx.viIconHtml ? ctx.viIconHtml("chronicle", 15) : "📓") : (isPodRoot ? (ctx.domainIconHtml ? ctx.domainIconHtml(n.domain, 15) : domainIcon(n.domain)) : (isOpen ? "📂" : "📁"))));
         const roTag = (depth === 0 && n.readonly_mount) ? `<span class="badge" style="font-size:10px;padding:1px 5px">只读</span>` : "";
+        const pinTip = pinned
+          ? "取消置顶"
+          : (depth === 0 ? "置顶此工作舱目录" : "在一级目录下置顶此任务目录");
+        const pinHtml = canPin
+          ? `<button type="button" class="vol-tree-pin${pinned ? " pinned" : ""}" data-vol-pin="1" title="${pinTip}" aria-label="${pinTip}">${_volPinIconSvg(pinned)}</button>`
+          : "";
         row.innerHTML = `
           <span class="vol-tree-chev ${isOpen ? "open" : ""}" style="${hasKids ? "" : "opacity:0.2"}">▸</span>
           <span class="vol-tree-ico">${ico}</span>
           <span class="vol-tree-name">${escapeHtml(n.name)}</span>
           ${roTag}
+          ${pinHtml}
           ${n.file_count > 0 ? `<span class="vol-tree-cnt">${n.file_count}</span>` : (n.lazy ? `<span class="vol-tree-cnt">…</span>` : "")}
         `;
-        row.onclick = async () => {
+        const pinBtn = row.querySelector("[data-vol-pin]");
+        if (pinBtn) {
+          pinBtn.onclick = (ev) => {
+            ev.stopPropagation();
+            toggleVolDirPin(n.rel_path, n.name, depth);
+          };
+        }
+        const activateDir = async () => {
           const willOpen = !(state.volExpandedDirs.has(n.rel_path) && state.volSelectedPath === n.rel_path);
           if (willOpen) {
             state.volExpandedDirs.add(n.rel_path);
@@ -329,6 +506,13 @@ function renderVolumeTree({ revealSelected = false } = {}) {
           renderChrome();
           renderCopilotContext();
         };
+        row.onclick = activateDir;
+        row.onkeydown = (ev) => {
+          if (ev.key === "Enter" || ev.key === " ") {
+            ev.preventDefault();
+            activateDir();
+          }
+        };
         frag.appendChild(row);
         if (isOpen && (n.children || []).length > 0) {
           renderNodes(n.children, depth + 1);
@@ -340,6 +524,12 @@ function renderVolumeTree({ revealSelected = false } = {}) {
           <span class="vol-tree-name">${escapeHtml(n.name)}</span>
         `;
         row.onclick = () => openVolumeBrowserFile(n, { fromTree: true });
+        row.onkeydown = (ev) => {
+          if (ev.key === "Enter" || ev.key === " ") {
+            ev.preventDefault();
+            openVolumeBrowserFile(n, { fromTree: true });
+          }
+        };
         frag.appendChild(row);
       }
     });
@@ -390,10 +580,13 @@ function renderVolumeBrowserMain() {
           <div class="btn-group">
             ${isSvg ? `<button type="button" class="btn btn-sm" data-svg-source-btn="1">📄 查看源码</button>` : ""}
             <a class="btn btn-sm btn-primary" style="text-decoration:none" href="${rawUrl}&download=1" download>⬇️ 下载原图</a>
+            ${canDeleteVolumePath(meta.rel_path, "file") ? `<button type="button" class="btn btn-sm btn-danger" data-vol-del-file="1" title="永久删除当前文件">${ctx.viIconHtml ? ctx.viIconHtml("trash", 14) : "🗑️"}<span>删除</span></button>` : ""}
           </div>
         </div>
         <div class="vol-img-frame" ${isSvg ? 'style="background:#ffffff;width:100%;min-height:220px"' : ""}><img src="${rawUrl}" alt="${escapeHtml(meta.name)}" ${isSvg ? 'style="min-width:min(480px,100%);width:auto;height:auto"' : ""} /></div>
       `;
+      const bDelImg = stage.querySelector("[data-vol-del-file]");
+      if (bDelImg) bDelImg.onclick = () => promptDeleteVolumeEntry(meta.rel_path, "file");
       if (isSvg) {
         const srcBtn = stage.querySelector("[data-svg-source-btn]");
         const frameEl = stage.querySelector(".vol-img-frame");
@@ -439,10 +632,13 @@ function renderVolumeBrowserMain() {
           <div class="btn-group">
             <a class="btn btn-sm" style="text-decoration:none" href="${pvUrl}" target="_blank" rel="noopener noreferrer">↗ 新窗口打开</a>
             <a class="btn btn-sm btn-primary" style="text-decoration:none" href="${dlUrl}" download>⬇️ 下载 PDF</a>
+            ${canDeleteVolumePath(meta.rel_path, "file") ? `<button type="button" class="btn btn-sm btn-danger" data-vol-del-file="1" title="永久删除当前文件">${ctx.viIconHtml ? ctx.viIconHtml("trash", 14) : "🗑️"}<span>删除</span></button>` : ""}
           </div>
         </div>
         <iframe class="vol-pdf-frame" src="${pvUrl}" title="${escapeHtml(meta.name)}"></iframe>
       `;
+      const bDelPdf = stage.querySelector("[data-vol-del-file]");
+      if (bDelPdf) bDelPdf.onclick = () => promptDeleteVolumeEntry(meta.rel_path, "file");
       pane.appendChild(stage);
       return;
     }
@@ -458,16 +654,21 @@ function renderVolumeBrowserMain() {
           </div>
           <div class="btn-group">
             <a class="btn btn-sm btn-primary" style="text-decoration:none" href="${dlUrl}" download>⬇️ 下载原件</a>
+            ${canDeleteVolumePath(meta.rel_path, "file") ? `<button type="button" class="btn btn-sm btn-danger" data-vol-del-file="1" title="永久删除当前文件">${ctx.viIconHtml ? ctx.viIconHtml("trash", 14) : "🗑️"}<span>删除</span></button>` : ""}
           </div>
         </div>
         <div class="office-preview-host"><div class="muted-sm" style="padding:20px">正在离线解析文档内容…</div></div>
       `;
+      const bDelOff = stage.querySelector("[data-vol-del-file]");
+      if (bDelOff) bDelOff.onclick = () => promptDeleteVolumeEntry(meta.rel_path, "file");
       pane.appendChild(stage);
+      if (typeof ctx.bindDocScrollMemory === "function") ctx.bindDocScrollMemory(stage, meta.rel_path, "read");
       const host = stage.querySelector(".office-preview-host");
       const reqSeq = ++_officePreviewReqSeq;
       apiGet(`/api/volumes/preview-doc?path=${encodeURIComponent(meta.rel_path)}`).then((pl) => {
         if (reqSeq !== _officePreviewReqSeq || !host.isConnected) return;
         renderOfficePreviewInto(host, pl);
+        if (typeof ctx.restoreDocScrollPos === "function") ctx.restoreDocScrollPos(stage, meta.rel_path, "read");
       });
       return;
     }
@@ -487,23 +688,32 @@ function renderVolumeBrowserMain() {
           </div>
           <div class="btn-group" style="margin-top:8px;justify-content:center">
             <a class="btn btn-primary" style="text-decoration:none" href="${dlUrl}" download>⬇️ 下载到本地查看</a>
+            ${canDeleteVolumePath(meta.rel_path, "file") ? `<button type="button" class="btn btn-danger" data-vol-del-file="1" title="永久删除当前文件">${ctx.viIconHtml ? ctx.viIconHtml("trash", 14) : "🗑️"}<span>删除</span></button>` : ""}
             <button type="button" class="btn" data-handoff-copilot="1">✨ 交给副驾处理</button>
           </div>
         </div>
       `;
+      const bDelBin = stage.querySelector("[data-vol-del-file]");
+      if (bDelBin) bDelBin.onclick = () => promptDeleteVolumeEntry(meta.rel_path, "file");
       const bHo = stage.querySelector("[data-handoff-copilot]");
       if (bHo) bHo.onclick = () => handoffPathToCopilot(meta.rel_path, `请帮我查看并处理压缩包/附件 @${meta.rel_path} （如需解包或导入工作舱，请先说明内容并询问我）`);
       pane.appendChild(stage);
       return;
     }
     // Text / Markdown / Code file -> reuse rich Stitch doc shell!
-    mountDocShell(pane, { files: { all: [] }, fullHeight: true });
+    mountDocShell(pane, {
+      files: { all: [] },
+      fullHeight: true,
+      onDeleteFile: canDeleteVolumePath(meta.rel_path, "file") ? () => promptDeleteVolumeEntry(meta.rel_path, "file") : null,
+    });
     return;
   }
 
   // Case 2: Selected a directory (or Volume Root Overview)
   const dirNode = state.volSelectedPath ? findVolumeNode(state.volRoots, state.volSelectedPath) : null;
-  const entries = dirNode ? (dirNode.children || []) : state.volRoots;
+  const childDepth = dirNode ? String(dirNode.rel_path || "").split("/").filter(Boolean).length : 0;
+  const rawEntries = dirNode ? (dirNode.children || []) : state.volRoots;
+  const entries = sortVolumeNodesWithPins(rawEntries, childDepth);
   const dirs = entries.filter((x) => x.type === "dir");
   const files = entries.filter((x) => x.type === "file");
 
@@ -511,15 +721,15 @@ function renderVolumeBrowserMain() {
   stage.className = "vol-folder-stage";
 
   const head = document.createElement("div");
-  head.className = "vol-folder-head";
+  head.className = "vol-folder-head is-dir-head";
   const titleTxt = dirNode ? dirNode.name : "数据卷交付物总览";
   const subTxt = dirNode
     ? `${dirNode.rel_path} · ${dirs.length} 个子目录 · ${files.length} 个当前层文件（共含 ${dirNode.file_count} 个文件）`
     : `全部数据卷 · ${state.volRoots.length} 个根目录 · 共 ${state.volTotalDirs} 个目录 / ${state.volTotalFiles} 个文件${state.volTruncated ? "（已截断展示前 2500 项）" : ""}`;
 
   head.innerHTML = `
-    <div style="min-width:0;flex:1">
-      <h1 class="stage-h1" style="font-size:24px">${dirNode ? `${volumeFileIcon(dirNode)} ` : "▤ "}${escapeHtml(titleTxt)}</h1>
+    <div style="min-width:0">
+      <h1 class="stage-h1" style="font-size:22px">${dirNode ? `${volumeFileIcon(dirNode)} ` : "▤ "}${escapeHtml(titleTxt)}</h1>
       <div class="muted-sm mono" style="margin-top:5px">${escapeHtml(subTxt)}</div>
     </div>
   `;
@@ -551,11 +761,11 @@ function renderVolumeBrowserMain() {
   if (!isRoDir) {
     const bNewDir = document.createElement("button");
     bNewDir.className = "btn btn-sm";
-    bNewDir.textContent = "📁 新建目录";
+    bNewDir.innerHTML = `${ctx.viIconHtml ? ctx.viIconHtml("folder-plus", 14) : "＋"}<span>新建目录</span>`;
     bNewDir.onclick = () => promptCreateVolumeEntry("dir", dirNode ? dirNode.rel_path : "");
     const bNewMd = document.createElement("button");
     bNewMd.className = "btn btn-sm btn-primary";
-    bNewMd.textContent = "📝 新建 MD";
+    bNewMd.innerHTML = `${ctx.viIconHtml ? ctx.viIconHtml("file-plus", 14) : "＋"}<span>新建 MD</span>`;
     bNewMd.onclick = () => promptCreateVolumeEntry("md", dirNode ? dirNode.rel_path : "");
     hActs.append(bNewDir, bNewMd);
   } else {
@@ -567,7 +777,7 @@ function renderVolumeBrowserMain() {
   }
   const bLoc = document.createElement("button");
   bLoc.className = "btn btn-sm";
-  bLoc.textContent = "📂 打开所在位置";
+  bLoc.innerHTML = `${ctx.viIconHtml ? ctx.viIconHtml("folder-open", 14) : "📂"}<span>打开所在位置</span>`;
   bLoc.title = dirNode ? `在访达 / 文件资源管理器中打开 ${dirNode.rel_path}` : "在访达 / 文件资源管理器中打开数据卷根目录";
   bLoc.onclick = async () => {
     const r = await apiPost("/api/volumes/open-location", { path: dirNode ? dirNode.rel_path : "" });
@@ -575,6 +785,14 @@ function renderVolumeBrowserMain() {
     else showToast(r.message || "打开所在位置失败");
   };
   hActs.appendChild(bLoc);
+  if (dirNode && canDeleteVolumePath(dirNode.rel_path, "dir")) {
+    const bDelDir = document.createElement("button");
+    bDelDir.className = "btn btn-sm btn-danger";
+    bDelDir.innerHTML = `${ctx.viIconHtml ? ctx.viIconHtml("trash", 14) : "🗑️"}<span>删除</span>`;
+    bDelDir.title = `永久删除目录 ${dirNode.rel_path}`;
+    bDelDir.onclick = () => promptDeleteVolumeEntry(dirNode.rel_path, "dir", { fileCount: dirNode.file_count });
+    hActs.appendChild(bDelDir);
+  }
   head.appendChild(hActs);
   stage.appendChild(head);
 
@@ -602,7 +820,10 @@ function renderVolumeBrowserMain() {
     const row = document.createElement("div");
     row.className = "vol-entry-row";
     if (ent.type === "dir") {
-      const ico = !dirNode ? domainIcon(ent.domain) : "📁";
+      const isPodRoot = !dirNode && String(ent.name || "").endsWith("-data");
+      const ico = !dirNode
+        ? (ent.name === "分享给我" ? "📥" : (ent.name === "工作日志" ? (ctx.viIconHtml ? ctx.viIconHtml("chronicle", 18) : "📓") : (isPodRoot ? (ctx.domainIconHtml ? ctx.domainIconHtml(ent.domain, 18) : domainIcon(ent.domain)) : "📁")))
+        : "📁";
       row.innerHTML = `
         <div class="vol-entry-main">
           <span style="font-size:18px">${ico}</span>
@@ -643,7 +864,7 @@ function renderVolumeBrowser() {
 }
 
 
-  const _api = { collectAllDirPaths, expandAncestorsForPath, expandLazyVolumeDir, filterVolumeNodes, findVolumeNode, fmtBytes, fmtMtime, handoffPathToCopilot, isReadonlySharePath, loadVolumeBrowser, openVolumeBrowserFile, promptCreateVolumeEntry, renderVolumeBrowser, renderVolumeBrowserMain, renderVolumeTree, selectVolumeDir, volumeFileIcon };
+  const _api = { canDeleteVolumePath, collectAllDirPaths, expandAncestorsForPath, expandLazyVolumeDir, filterVolumeNodes, findVolumeNode, fmtBytes, fmtMtime, handoffPathToCopilot, isReadonlySharePath, loadVolumeBrowser, openVolumeBrowserFile, promptCreateVolumeEntry, promptDeleteVolumeEntry, renderVolumeBrowser, renderVolumeBrowserMain, renderVolumeTree, selectVolumeDir, volumeFileIcon };
   Object.assign(ctx, _api);
   ctx["_ready_volume_browser"] = true;
   return _api;

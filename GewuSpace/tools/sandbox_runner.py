@@ -338,7 +338,7 @@ def run_pack_sandboxed(
     is_container = str(os.environ.get("GEWU_RUNTIME_MODE") or "").strip().lower() == "container" or Path("/.dockerenv").is_file()
     sandbox_mode = "ring3_bwrap" if is_container else "l1_audithook"
 
-    wb_tmp = Path(tempfile.mkdtemp(prefix=f"gewu-wb-{run_id}-", dir="/tmp"))
+    wb_tmp = Path(tempfile.mkdtemp(prefix=f"gewu-wb-{run_id}-"))
     in_dir = wb_tmp / "in"
     out_dir = wb_tmp / "out"
     in_dir.mkdir(mode=0o755)

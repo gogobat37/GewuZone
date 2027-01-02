@@ -676,14 +676,26 @@ def _call_mcp_tool(state: Mapping[str, Any], name: str, arguments: Mapping[str, 
         if arguments.get("limit"):
             cmd.extend(["--limit", str(arguments["limit"])])
     elif name == "gewu_put":
+        norm_fields: List[Tuple[str, Any]] = []
         if isinstance(arguments.get("fields"), Mapping):
-            prs_v = str(arguments["fields"].get("pre_review_status") or "").strip().lower()
-            if prs_v in ("approved", "rejected"):
-                return False, {
-                    "ok": False,
-                    "error_code": "E_HUMAN_SIGNOFF_REQUIRED",
-                    "message": "MCP 通道禁止代办工单前置人工审阅（pre_review_status=approved/rejected），请由人类在审批台或终端确认",
-                }
+            for raw_fk, fv in arguments["fields"].items():
+                fk_s = str(raw_fk).strip()
+                if not fk_s or fk_s.startswith("-"):
+                    return False, {"ok": False, "error_code": "E_INVALID_FIELD_NAME", "message": f"非法字段名：{raw_fk!r}"}
+                fv_low = str(fv or "").strip().lower()
+                if fk_s == "pre_review_status" and fv_low in ("approved", "rejected"):
+                    return False, {
+                        "ok": False,
+                        "error_code": "E_HUMAN_SIGNOFF_REQUIRED",
+                        "message": "MCP 通道禁止代办工单前置人工审阅（pre_review_status=approved/rejected），请由人类在审批台或终端确认",
+                    }
+                if fk_s == "created_by" and fv_low in ("user", "human", "admin", "superadmin", "owner", "root"):
+                    return False, {
+                        "ok": False,
+                        "error_code": "E_HUMAN_SIGNOFF_REQUIRED",
+                        "message": "MCP 通道禁止伪造人类建单身份（created_by=User）",
+                    }
+                norm_fields.append((fk_s, fv))
         cmd = [dom_tok, "put", *common_tail]
         if arguments.get("object_type"):
             cmd.extend(["--type", str(arguments["object_type"])])
@@ -691,10 +703,9 @@ def _call_mcp_tool(state: Mapping[str, Any], name: str, arguments: Mapping[str, 
             cmd.extend(["--id", str(arguments["id"])])
         if arguments.get("expected_sha"):
             cmd.extend(["--expected-sha", str(arguments["expected_sha"])])
-        if isinstance(arguments.get("fields"), Mapping):
-            for fk, fv in arguments["fields"].items():
-                val_s = json.dumps(fv, ensure_ascii=False) if isinstance(fv, (list, dict, bool)) else str(fv)
-                cmd.extend(["--set", f"{fk}={val_s}"])
+        for fk_s, fv in norm_fields:
+            val_s = json.dumps(fv, ensure_ascii=False) if isinstance(fv, (list, dict, bool)) else str(fv)
+            cmd.extend(["--set", f"{fk_s}={val_s}"])
         if arguments.get("body") is not None:
             cmd.extend(["--body", str(arguments["body"])])
     elif name == "gewu_trash":

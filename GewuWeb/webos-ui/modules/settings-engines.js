@@ -21,7 +21,14 @@ export function mount(ctx) {
   const switchActiveEngine = (...a) => ctx.switchActiveEngine(...a);
   const syncCopilotSessionForTask = (...a) => ctx.syncCopilotSessionForTask(...a);
 
+let _enginesStageSeq = 0;
+
 async function loadEnginesStage({ isRetry = false } = {}) {
+  const modalEl = $("modal-settings");
+  if (isRetry && (!modalEl || modalEl.classList.contains("hidden"))) return;
+  const activeBefore = document.activeElement;
+  if (isRetry && activeBefore && activeBefore.closest?.("#modal-settings") && /^(INPUT|TEXTAREA|SELECT)$/.test(activeBefore.tagName)) return;
+  const seq = ++_enginesStageSeq;
   const [d, cat, stRes, peerRes, updRes] = await Promise.all([
     apiGet("/api/harness/engines"),
     apiGet("/api/harness/catalog"),
@@ -29,6 +36,7 @@ async function loadEnginesStage({ isRetry = false } = {}) {
     apiGet("/api/peer/roster?probe=0"),
     apiGet("/api/update/status").catch(() => null),
   ]);
+  if (seq !== _enginesStageSeq) return;
   if (peerRes && peerRes.ok) {
     state.peerRoster = peerRes;
     renderPeerSelfChips(peerRes.self || null);
@@ -46,11 +54,16 @@ async function loadEnginesStage({ isRetry = false } = {}) {
   if (!isRetry && state.engine === "opencode" && (!cat?.opencode_online || !(cat?.models || []).length)) {
     if (state._catalogRetryTimer) clearTimeout(state._catalogRetryTimer);
     state._catalogRetryTimer = setTimeout(() => {
+      state._catalogRetryTimer = null;
+      const mEl = $("modal-settings");
+      if (!mEl || mEl.classList.contains("hidden")) return;
       const activeEl = document.activeElement;
-      if (activeEl && activeEl.closest?.("#engines-stage-box")) return;
+      if (activeEl && activeEl.closest?.("#modal-settings")) return;
       loadEnginesStage({ isRetry: true });
     }, 1800);
   }
+  const activeNow = document.activeElement;
+  if (isRetry && activeNow && activeNow.closest?.("#modal-settings") && /^(INPUT|TEXTAREA|SELECT)$/.test(activeNow.tagName)) return;
   const box = $("engines-stage-box");
   const wsSlot = $("workspace-settings-slot");
   const sel = $("engine-select");

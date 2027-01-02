@@ -109,27 +109,37 @@ def _safe_resolve_under(root: Path, rel_path: str, *, forbid_hidden: bool = True
     return resolved
 
 
+_IMPORT_LOCK = threading.Lock()
+
+
 def _load_sibling(cache_name: str, filename: str) -> Any:
     if cache_name in sys.modules:
         return sys.modules[cache_name]
-    here = Path(__file__).resolve().parent
-    ws_r = here.parent
-    cands = (
-        here / filename,
-        ws_r / "GewuWeb" / filename,
-        ws_r / "GewuSpace/services" / filename,
-        ws_r / "GewuSpace/tools" / filename,
-    )
-    p = next((c for c in cands if c.is_file() and not c.is_symlink()), None)
-    if p is None:
-        return None
-    sp = importlib.util.spec_from_file_location(cache_name, str(p))
-    if sp is None or sp.loader is None:
-        return None
-    mod = importlib.util.module_from_spec(sp)
-    sys.modules[cache_name] = mod
-    sp.loader.exec_module(mod)
-    return mod
+    with _IMPORT_LOCK:
+        if cache_name in sys.modules:
+            return sys.modules[cache_name]
+        here = Path(__file__).resolve().parent
+        ws_r = here.parent
+        cands = (
+            here / filename,
+            ws_r / "GewuWeb" / filename,
+            ws_r / "GewuSpace/services" / filename,
+            ws_r / "GewuSpace/tools" / filename,
+        )
+        p = next((c for c in cands if c.is_file() and not c.is_symlink()), None)
+        if p is None:
+            return None
+        sp = importlib.util.spec_from_file_location(cache_name, str(p))
+        if sp is None or sp.loader is None:
+            return None
+        mod = importlib.util.module_from_spec(sp)
+        try:
+            sys.modules[cache_name] = mod
+            sp.loader.exec_module(mod)
+        except Exception:
+            sys.modules.pop(cache_name, None)
+            raise
+        return mod
 
 
 def _runtime_python(ws_root: Path) -> str:
@@ -163,10 +173,15 @@ def _run_gw_json(ws_root: Path, env: Mapping[str, str], args: List[str], *, admi
     }
     if os.name == "nt":
         run_kw["creationflags"] = 0x08000000  # CREATE_NO_WINDOW
-    proc = subprocess.run(
-        [_runtime_python(ws_root), "-I", "-X", "utf8", "-B", str(ws_root / "gewu"), *args],
-        **run_kw,
-    )
+    try:
+        proc = subprocess.run(
+            [_runtime_python(ws_root), "-I", "-X", "utf8", "-B", str(ws_root / "gewu"), *args],
+            **run_kw,
+        )
+    except subprocess.TimeoutExpired:
+        return 124, {"ok": False, "error_code": "E_CMD_TIMEOUT", "message": "本地网关命令执行超时（60s）"}
+    except OSError as exc:
+        return 127, {"ok": False, "error_code": "E_CMD_EXEC_FAILED", "message": f"本地网关命令启动失败：{exc}"}
     raw = (proc.stdout or proc.stderr or "").strip()
     try:
         j_pos = raw.index("{") if "{" in raw else -1
@@ -209,42 +224,45 @@ def _get_inproc_kernel_codec(ws_root: Path) -> Tuple[Any, Any]:
     global _KERNEL_CODEC_CACHE
     if _KERNEL_CODEC_CACHE is not None:
         return _KERNEL_CODEC_CACHE
-    cands: List[Path] = [ws_root / "GewuForge/runtime", Path(__file__).resolve().parents[1] / "GewuForge/runtime"]
-    if ws_root.is_dir():
-        for ch in sorted(ws_root.iterdir()):
-            if ch.is_dir() and not ch.is_symlink() and (ch / "runtime/kernel/codec.py").is_file():
-                cands.append(ch / "runtime")
-                break
-    rt_dir = next((c for c in cands if (c / "kernel/codec.py").is_file()), None)
-    if rt_dir is None:
-        return None, None
-    try:
-        pkg_name = "_gewu_ro_rt_pkg"
-        k_dir = rt_dir / "kernel"
-        if pkg_name not in sys.modules:
-            p_sp = importlib.util.spec_from_file_location(pkg_name, str(k_dir / "__init__.py"), submodule_search_locations=[str(k_dir)])
-            if p_sp and p_sp.loader:
-                p_mod = importlib.util.module_from_spec(p_sp)
-                sys.modules[pkg_name] = p_mod
-                p_sp.loader.exec_module(p_mod)
-        def _ld_sub(sub: str) -> Any:
-            full = f"{pkg_name}.{sub}"
-            if full in sys.modules:
-                return sys.modules[full]
-            sp = importlib.util.spec_from_file_location(full, str(k_dir / f"{sub}.py"))
-            if sp is None or sp.loader is None:
-                return None
-            m = importlib.util.module_from_spec(sp)
-            sys.modules[full] = m
-            sp.loader.exec_module(m)
-            return m
-        _kcodec = _ld_sub("codec")
-        _ld_sub("expr")
-        _kschema = _ld_sub("schema")
-        _KERNEL_CODEC_CACHE = (_kcodec, _kschema)
-        return _KERNEL_CODEC_CACHE
-    except Exception:  # noqa: BLE001
-        return None, None
+    with _IMPORT_LOCK:
+        if _KERNEL_CODEC_CACHE is not None:
+            return _KERNEL_CODEC_CACHE
+        cands: List[Path] = [ws_root / "GewuForge/runtime", Path(__file__).resolve().parents[1] / "GewuForge/runtime"]
+        if ws_root.is_dir():
+            for ch in sorted(ws_root.iterdir()):
+                if ch.is_dir() and not ch.is_symlink() and (ch / "runtime/kernel/codec.py").is_file():
+                    cands.append(ch / "runtime")
+                    break
+        rt_dir = next((c for c in cands if (c / "kernel/codec.py").is_file()), None)
+        if rt_dir is None:
+            return None, None
+        try:
+            pkg_name = "_gewu_ro_rt_pkg"
+            k_dir = rt_dir / "kernel"
+            if pkg_name not in sys.modules:
+                p_sp = importlib.util.spec_from_file_location(pkg_name, str(k_dir / "__init__.py"), submodule_search_locations=[str(k_dir)])
+                if p_sp and p_sp.loader:
+                    p_mod = importlib.util.module_from_spec(p_sp)
+                    sys.modules[pkg_name] = p_mod
+                    p_sp.loader.exec_module(p_mod)
+            def _ld_sub(sub: str) -> Any:
+                full = f"{pkg_name}.{sub}"
+                if full in sys.modules:
+                    return sys.modules[full]
+                sp = importlib.util.spec_from_file_location(full, str(k_dir / f"{sub}.py"))
+                if sp is None or sp.loader is None:
+                    return None
+                m = importlib.util.module_from_spec(sp)
+                sys.modules[full] = m
+                sp.loader.exec_module(m)
+                return m
+            _kcodec = _ld_sub("codec")
+            _ld_sub("expr")
+            _kschema = _ld_sub("schema")
+            _KERNEL_CODEC_CACHE = (_kcodec, _kschema)
+            return _KERNEL_CODEC_CACHE
+        except Exception:  # noqa: BLE001
+            return None, None
 
 
 def _discover_domains_fast(ws_root: Path, env: Optional[Mapping[str, str]] = None) -> List[Dict[str, Any]]:
@@ -526,7 +544,7 @@ def _scan_scope_pending_inproc(
                 break
             try:
                 with fp.open("rb") as fobj:
-                    head_b = fobj.read(4096)
+                    head_b = fobj.read(65536)
             except OSError:
                 continue
             if not head_b.startswith((b"---\n", b"---\r\n", b"\xef\xbb\xbf---\n", b"\xef\xbb\xbf---\r\n")):
@@ -693,12 +711,16 @@ def collect_pending_approvals(ws_root: Path, env: Mapping[str, str], *, domain_f
 
 
 def _render_console_html(csrf_token: str) -> str:
+    safe_csrf_js = json.dumps(csrf_token).replace("</", "<\\/")
     return f"""<!doctype html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>格物本地审批台 (127.0.0.1)</title>
+<link rel="icon" type="image/svg+xml" href="/webos/assets/vi/favicon.svg">
+<link rel="icon" type="image/x-icon" href="/favicon.ico">
+<link rel="apple-touch-icon" sizes="180x180" href="/webos/assets/vi/apple-touch-icon.png">
 <style>
 * {{ box-sizing: border-box; }}
 body {{ font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Segoe UI", sans-serif; margin: 0; padding: 36px 24px 64px; color: #111827; background: #f6f7f9; font-size: 15px; line-height: 1.6; -webkit-font-smoothing: antialiased; }}
@@ -735,7 +757,7 @@ pre {{ background: #ffffff; border: 1px solid rgba(15, 23, 42, 0.08); padding: 1
 <div id="list"></div>
 </div>
 <script>
-const CSRF = {json.dumps(csrf_token)};
+const CSRF = {safe_csrf_js};
 function postHeaders() {{
   const h = {{'Content-Type': 'application/json', 'X-Gewu-CSRF': CSRF}};
   const adm = (document.getElementById('admin-token').value || '').trim();

@@ -87,8 +87,12 @@ async function openTicketCopilotSession(sessionId) {
   showToast("已在右侧副驾切换到该工单执行会话");
 }
 
+let _peerStageSeq = 0;
+
 async function loadPeerStage({ probe = true, preserveInput = false } = {}) {
+  const seq = ++_peerStageSeq;
   const d = await apiGet(`/api/peer/roster?probe=${probe ? "1" : "0"}`);
+  if (seq !== _peerStageSeq) return;
   state.peerRoster = d;
   updatePeerDockBadge(d);
   renderPeerSelfChips(d?.self || null);
@@ -102,7 +106,9 @@ async function loadPeerStage({ probe = true, preserveInput = false } = {}) {
     state.selectedPeerId = peers[0].node_id;
   }
   if (state.selectedPeerId) {
-    const conv = await apiGet(`/api/peer/conversation?peer=${encodeURIComponent(state.selectedPeerId)}`);
+    const selPid = state.selectedPeerId;
+    const conv = await apiGet(`/api/peer/conversation?peer=${encodeURIComponent(selPid)}`);
+    if (seq !== _peerStageSeq || state.selectedPeerId !== selPid) return;
     state.peerConv = conv?.ok ? conv : null;
   } else {
     state.peerConv = null;
@@ -114,10 +120,12 @@ async function loadPeerStage({ probe = true, preserveInput = false } = {}) {
 }
 
 async function selectPeerFriend(nodeId) {
+  const seq = ++_peerStageSeq;
   state.selectedPeerId = nodeId;
   state.peerActionMode = "";
   state.peerOpenReplyTicketId = "";
   const conv = await apiGet(`/api/peer/conversation?peer=${encodeURIComponent(nodeId)}`);
+  if (seq !== _peerStageSeq || state.selectedPeerId !== nodeId) return;
   state.peerConv = conv?.ok ? conv : null;
   renderPeerWorkspace();
 }
@@ -203,17 +211,23 @@ function renderPeerWorkspace({ preserveInput = false } = {}) {
       ba.className = "btn btn-xs btn-primary";
       ba.textContent = "同意";
       ba.onclick = async () => {
-        const res = await apiPost("/api/peer/friend-respond", { node_id: rq.node_id, action: "accept" });
-        showToast(res.ok ? `已添加好友 ${rq.alias || rq.node_id}` : (res.message || res.error_code));
-        if (res.ok) state.selectedPeerId = rq.node_id;
-        await loadPeerStage({ probe: true });
+        ba.disabled = true; br.disabled = true;
+        try {
+          const res = await apiPost("/api/peer/friend-respond", { node_id: rq.node_id, action: "accept" });
+          showToast(res.ok ? `已添加好友 ${rq.alias || rq.node_id}` : (res.message || res.error_code));
+          if (res.ok) state.selectedPeerId = rq.node_id;
+          await loadPeerStage({ probe: true });
+        } finally { if (ba.isConnected) ba.disabled = false; if (br.isConnected) br.disabled = false; }
       };
       const br = document.createElement("button");
       br.className = "btn btn-xs";
       br.textContent = "拒绝";
       br.onclick = async () => {
-        await apiPost("/api/peer/friend-respond", { node_id: rq.node_id, action: "reject" });
-        await loadPeerStage({ probe: false });
+        ba.disabled = true; br.disabled = true;
+        try {
+          await apiPost("/api/peer/friend-respond", { node_id: rq.node_id, action: "reject" });
+          await loadPeerStage({ probe: false });
+        } finally { if (ba.isConnected) ba.disabled = false; if (br.isConnected) br.disabled = false; }
       };
       g.append(ba, br);
       rc.appendChild(g);
@@ -562,10 +576,13 @@ function renderPeerChatPaneInto(pane, draftChat = "") {
               bm.className = "btn btn-xs btn-primary";
               bm.textContent = "📚 只读挂载参考";
               bm.onclick = async () => {
-                const r = await apiPost("/api/peer/accept", { tx_id: txId, mode: "mount" });
-                showToast(r.ok ? `已只读挂载至 ${r.mount_rel}` : (r.message || r.error_code));
-                await loadPeerStage({ probe: false, preserveInput: true });
-                loadVaultTree();
+                bm.disabled = true;
+                try {
+                  const r = await apiPost("/api/peer/accept", { tx_id: txId, mode: "mount" });
+                  showToast(r.ok ? `已只读挂载至 ${r.mount_rel}` : (r.message || r.error_code));
+                  await loadPeerStage({ probe: false, preserveInput: true });
+                  loadVaultTree();
+                } finally { if (bm.isConnected) bm.disabled = false; }
               };
               acts.appendChild(bm);
             } else {
@@ -575,19 +592,25 @@ function renderPeerChatPaneInto(pane, draftChat = "") {
             bc.className = "btn btn-xs";
             bc.textContent = "🧬 克隆为我的新任务";
             bc.onclick = async () => {
-              const r = await apiPost("/api/peer/accept", { tx_id: txId, mode: "clone" });
-              showToast(r.ok ? `已克隆为独立任务：${r.domain_id}/${r.scope}` : (r.message || r.error_code), 4500);
-              await loadPeerStage({ probe: false, preserveInput: true });
-              loadVaultTree();
-              loadDomainsOverview();
+              bc.disabled = true; br.disabled = true;
+              try {
+                const r = await apiPost("/api/peer/accept", { tx_id: txId, mode: "clone" });
+                showToast(r.ok ? `已克隆为独立任务：${r.domain_id}/${r.scope}` : (r.message || r.error_code), 4500);
+                await loadPeerStage({ probe: false, preserveInput: true });
+                loadVaultTree();
+                loadDomainsOverview();
+              } finally { if (bc.isConnected) bc.disabled = false; if (br.isConnected) br.disabled = false; }
             };
             const br = document.createElement("button");
             br.className = "btn btn-xs btn-danger";
             br.textContent = "拒绝";
             br.onclick = async () => {
-              await apiPost("/api/peer/reject", { tx_id: txId });
-              showToast("已拒绝并销毁暂存包裹");
-              await loadPeerStage({ probe: false, preserveInput: true });
+              bc.disabled = true; br.disabled = true;
+              try {
+                await apiPost("/api/peer/reject", { tx_id: txId });
+                showToast("已拒绝并销毁暂存包裹");
+                await loadPeerStage({ probe: false, preserveInput: true });
+              } finally { if (bc.isConnected) bc.disabled = false; if (br.isConnected) br.disabled = false; }
             };
             acts.append(bc, br);
           } else {
@@ -595,18 +618,24 @@ function renderPeerChatPaneInto(pane, draftChat = "") {
             ba.className = "btn btn-xs btn-primary";
             ba.textContent = "🏛️ 体检并安装上线";
             ba.onclick = async () => {
-              const r = await apiPost("/api/peer/accept", { tx_id: txId, domains: ["*"] });
-              showToast(r.ok ? `已安装业务域「${m.title || m.domain_id}」` : (r.message || r.error_code), 4500);
-              await loadPeerStage({ probe: false, preserveInput: true });
-              loadDomainsOverview();
+              ba.disabled = true; br.disabled = true;
+              try {
+                const r = await apiPost("/api/peer/accept", { tx_id: txId, domains: ["*"] });
+                showToast(r.ok ? `已安装业务域「${m.title || m.domain_id}」` : (r.message || r.error_code), 4500);
+                await loadPeerStage({ probe: false, preserveInput: true });
+                loadDomainsOverview();
+              } finally { if (ba.isConnected) ba.disabled = false; if (br.isConnected) br.disabled = false; }
             };
             const br = document.createElement("button");
             br.className = "btn btn-xs btn-danger";
             br.textContent = "拒绝";
             br.onclick = async () => {
-              await apiPost("/api/peer/reject", { tx_id: txId });
-              showToast("已拒绝该业务域包");
-              await loadPeerStage({ probe: false, preserveInput: true });
+              ba.disabled = true; br.disabled = true;
+              try {
+                await apiPost("/api/peer/reject", { tx_id: txId });
+                showToast("已拒绝该业务域包");
+                await loadPeerStage({ probe: false, preserveInput: true });
+              } finally { if (ba.isConnected) ba.disabled = false; if (br.isConnected) br.disabled = false; }
             };
             acts.append(ba, br);
           }
@@ -877,7 +906,7 @@ async function loadPacks() {
   if (!packs.length) { box.innerHTML = "<div class='card-meta'>尚未导入第三方 Skill 包；可直接拖拽 .zip 到上方体检区。</div>"; return; }
   packs.forEach((p) => {
     const c = document.createElement("div"); c.className = "card";
-    const p0 = p.audit?.counts?.P0 || 0;
+    const p0 = Number(p.audit?.counts?.P0 || 0);
     const badgeCls = p.status === "approved" ? "badge-write" : (p.status === "quarantined" ? "badge-danger" : "badge-sealed");
     c.innerHTML = `<div class="card-title"><span>${escapeHtml(p.pack_id)} v${escapeHtml(p.version)} (${escapeHtml(p.track)})</span><span class="badge ${badgeCls}">${escapeHtml(p.status)} · P0=${p0}</span></div><div class="card-meta">${escapeHtml(p.summary || "")}</div>`;
     const g = document.createElement("div"); g.className = "btn-group";
@@ -899,9 +928,11 @@ async function uploadPackZip(file) {
   $("pack-import-msg").textContent = `正在上传并执行双面安全体检：${file.name}…`;
   const buf = await file.arrayBuffer();
   const bytes = new Uint8Array(buf);
-  let bin = "";
-  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
-  const r = await apiPost("/api/packs/import", { filename: file.name, zip_base64: btoa(bin) });
+  const chunks = [];
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    chunks.push(String.fromCharCode(...bytes.subarray(i, i + 0x8000)));
+  }
+  const r = await apiPost("/api/packs/import", { filename: file.name, zip_base64: btoa(chunks.join("")) });
   $("pack-import-msg").textContent = r.ok ? `导入完成：${r.pack_id}（状态=${r.status}，P0=${r.audit?.counts?.P0 || 0}）` : `导入失败：${r.message || r.error_code}`;
   loadPacks();
 }

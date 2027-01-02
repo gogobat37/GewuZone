@@ -1009,6 +1009,8 @@ class GewuDaemonEngine:
             return _escalate("E_HUMAN_SIGNOFF_REQUIRED", "超管提权与应急覆写（--admin-override/--admin-token）禁止经 :18765 CLI RPC 通道执行", f"{cmd0} {cmd1}".strip())
         if flags.get("has_human_pre_review"):
             return _escalate("E_HUMAN_SIGNOFF_REQUIRED", "工单前置人工审阅（pre_review_status=approved/rejected）禁止经 :18765 CLI RPC 通道执行", f"{cmd0} {cmd1}".strip())
+        if any(re.search(r"(?i)^(?:--set=)?created_by\s*=\s*[\"']?(?:user|human|admin|superadmin|owner|root)[\"']?$", str(t).strip()) for t in argv):
+            return _escalate("E_HUMAN_SIGNOFF_REQUIRED", "禁止经 :18765 CLI RPC 通道伪造人类建单字段（created_by=User）", f"{cmd0} {cmd1}".strip())
 
         is_help = bool(flags.get("help")) or cmd0 in ("-h", "--help", "help") or cmd1 in ("-h", "--help", "help")
         if not is_help:
@@ -1168,8 +1170,9 @@ class GewuDaemonEngine:
                     sub_rel = rp.split("/", 1)[1] if (policy.get("scope_mode") != "singleton" and "/" in rp) else rp
                     return _match_writable_rel(sub_rel, policy) or (sub_rel.split("/", 1)[0] in (policy.get("output_dirs") or ()))
 
-                to_restore = sorted(p for p in ls_tgt if not _is_protected_from_rollback(p))
-                to_remove = sorted(p for p in (ls_cur - ls_tgt) if not _is_protected_from_rollback(p))
+                sc_prefix = f"{scope.strip('/')}/" if (scope and policy.get("scope_mode") != "singleton") else ""
+                to_restore = sorted(p for p in ls_tgt if (not sc_prefix or p.startswith(sc_prefix)) and not _is_protected_from_rollback(p))
+                to_remove = sorted(p for p in (ls_cur - ls_tgt) if (not sc_prefix or p.startswith(sc_prefix)) and not _is_protected_from_rollback(p))
                 if to_restore:
                     co = _git_vol(dom_vol, "checkout", target_sha, "--", *to_restore, base_env=self._base_env)
                     if co.returncode != 0:

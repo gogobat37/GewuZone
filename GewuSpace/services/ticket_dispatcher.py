@@ -185,6 +185,8 @@ _DOMAIN_ALIAS_TO_VOL = {
     "gewuaudit": "GewuAudit-data",
     "forge": "GewuForge-data",
     "gewuforge": "GewuForge-data",
+    "semc": "GewuCompile-data",
+    "gewucompile": "GewuCompile-data",
 }
 _APPROVE_STDIN_OR_ARG_RE = re.compile(
     r"pre_review_status[\"']?\s*(?:=|:)\s*[\"']?(?:approved|rejected)\b",
@@ -192,6 +194,10 @@ _APPROVE_STDIN_OR_ARG_RE = re.compile(
 )
 _RESERVED_HUMAN_ACTOR_RE = re.compile(
     r"(?:--actor|--by)(?:\s+|=)[\"']?(?:user|human|admin|owner|root)\b",
+    re.IGNORECASE,
+)
+_FORGED_CREATED_BY_RE = re.compile(
+    r"created_by[\"']?\s*(?:=|:)\s*[\"']?(?:user|human|admin|superadmin|owner|root)\b",
     re.IGNORECASE,
 )
 
@@ -265,8 +271,9 @@ def verify_scoped_token_action(
 
     str_argv = [str(a) for a in argv]
     clean_args = [a.strip() for a in str_argv if a.strip()]
-    if clean_args and clean_args[0].lower() in _FORBIDDEN_SCOPED_ROOT_CMDS:
-        return False, "E_TOKEN_SCOPE_DENIED", f"受限工单令牌禁止调用高权控制面指令：{clean_args[0]}"
+    pos_args = [a for a in clean_args if not a.startswith("-")]
+    if pos_args and pos_args[0].lower() in _FORBIDDEN_SCOPED_ROOT_CMDS:
+        return False, "E_TOKEN_SCOPE_DENIED", f"受限工单令牌禁止调用高权控制面指令：{pos_args[0]}"
 
     # Iron law 3: never allow approving tickets, signing gates, or spoofing human actors via argv or stdin
     joined_raw = " ".join(str_argv)
@@ -278,8 +285,9 @@ def verify_scoped_token_action(
         or "--admin-override" in joined_low
         or "--admin-token" in joined_low
         or _APPROVE_STDIN_OR_ARG_RE.search(combined_payload)
+        or _FORGED_CREATED_BY_RE.search(combined_payload)
         or _RESERVED_HUMAN_ACTOR_RE.search(joined_raw)
-        or (len(clean_args) >= 3 and clean_args[1].lower() == "gate" and clean_args[2].lower() in ("signoff", "approve", "human-signoff"))
+        or (len(pos_args) >= 3 and pos_args[1].lower() == "gate" and pos_args[2].lower() in ("signoff", "approve", "human-signoff"))
     ):
         return False, "E_SCOPED_TOKEN_APPROVE_FORBIDDEN", "后台自治 Agent 临时令牌禁止审批工单、签批门禁或冒用人类超管身份（防自我裂变铁律）"
 
@@ -325,18 +333,18 @@ def verify_scoped_token_action(
             return False, "E_TOKEN_SCOPE_DENIED", f"越出工单 {rec.get('ticket_id')} 授权 write_scope（允许：{allowed}，目标：{clean_tp}）"
 
     # Enforce write_scope on mutating domain commands even when no file path flag was supplied
-    if clean_args:
-        if len(clean_args) >= 2 and not clean_args[0].startswith("-") and clean_args[0].lower() not in _READONLY_SCOPED_SUBCMDS:
-            dom_key = clean_args[0].lower()
-            sub_cmd = clean_args[1].lower()
+    if pos_args:
+        if len(pos_args) >= 2 and pos_args[0].lower() not in _READONLY_SCOPED_SUBCMDS:
+            dom_key = pos_args[0].lower()
+            sub_cmd = pos_args[1].lower()
         else:
             dom_key = ""
-            sub_cmd = clean_args[0].lower()
+            sub_cmd = pos_args[0].lower()
         if sub_cmd not in _READONLY_SCOPED_SUBCMDS:
             dom_vol = _DOMAIN_ALIAS_TO_VOL.get(dom_key, "")
             if not dom_vol and dom_key:
-                dom_vol = f"{clean_args[0]}-data" if not clean_args[0].endswith("-data") else clean_args[0]
-            eff_scopes = [s for s in scope_vals if s] or ([] if checked_nonempty_target else ["default"])
+                dom_vol = f"{pos_args[0]}-data" if not pos_args[0].endswith("-data") else pos_args[0]
+            eff_scopes = [s for s in scope_vals if s] or ["default"]
             for sc_raw in eff_scopes:
                 sc_norm = sc_raw.replace("\\", "/").strip("/")
                 if not sc_norm or ".." in sc_norm.split("/"):
@@ -360,7 +368,7 @@ def verify_scoped_token_action(
                         break
                     for cand in cands:
                         c_low = cand.lower()
-                        if c_low == al_low or c_low.startswith(al_low + "/") or (dom_vol and al_low.startswith(c_low + "/")):
+                        if c_low == al_low or c_low.startswith(al_low + "/"):
                             matched_scope = True
                             break
                     if matched_scope:

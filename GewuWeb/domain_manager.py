@@ -29,16 +29,19 @@ import stat
 import sys
 import tempfile
 import threading
+import time
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Set, Tuple
 import zipfile
 
 _DM_CACHE_LOCK = threading.Lock()
 _GATE_LEDGER_LOCK = threading.Lock()
+_GATE_SIGNOFF_LOCK = threading.Lock()
 _DISCOVER_DOMAINS_CACHE: Dict[Tuple[str, str], Tuple[Tuple[Any, ...], Tuple[Tuple[str, int], ...], List[Dict[str, Any]]]] = {}
 _DOMAIN_SCHEMA_CACHE: Dict[Tuple[str, str], Tuple[Tuple[Any, ...], Dict[str, Any]]] = {}
 _SCOPE_LIST_CACHE: Dict[Tuple[str, str], Tuple[Tuple[Any, ...], Tuple[int, Dict[str, Any]]]] = {}
 _SCOPE_STATUS_CACHE: Dict[Tuple[str, str, str], Tuple[Tuple[Any, ...], Tuple[int, Dict[str, Any]]]] = {}
 _SCOPE_TREC_CACHE: Dict[Tuple[str, str, str], Tuple[Tuple[Any, ...], Dict[str, Any]]] = {}
+_OVERVIEW_TTL_CACHE: Dict[Tuple[str, str, str], Tuple[float, Dict[str, Any]]] = {}
 _MAX_DM_CACHE = 256
 _SCOPE_SIG_SKIP_DIRS = frozenset({
     ".git", "__pycache__", "G03-slices", "21-slices", "30-slices", "slices",
@@ -54,6 +57,7 @@ def clear_caches() -> None:
         _SCOPE_LIST_CACHE.clear()
         _SCOPE_STATUS_CACHE.clear()
         _SCOPE_TREC_CACHE.clear()
+        _OVERVIEW_TTL_CACHE.clear()
 
 
 def _stat_mt(path: Optional[Path]) -> int:
@@ -152,7 +156,7 @@ _MAX_IMPORT_ZIP_BYTES = 10 * 1024 * 1024
 _MAX_IMPORT_UNCOMPRESSED_BYTES = 20 * 1024 * 1024
 _MAX_IMPORT_FILES = 200
 
-_CORE_BUILTIN_DOMAINS = frozenset({"gewuresearch", "gewuatlas", "gewuproduct", "gewuticket", "gewuaudit", "gewuforge", "gewuspace"})
+_CORE_BUILTIN_DOMAINS = frozenset({"gewuresearch", "gewuatlas", "gewuproduct", "gewuticket", "gewuaudit", "gewuforge", "gewucompile", "gewuspace"})
 
 
 def _utc_iso() -> str:
@@ -1562,18 +1566,20 @@ def apply_deliverable_signoffs_to_gates(
             st["status"] = "PASSED"
             st["human_signoff"] = True
             st["passed_by_deliverables"] = True
+            st.pop("vacuous_bypass", None)
         if _is_gate_passed_status(st["status"]):
             passed_ids.append(gid)
         elif st["status"] in ("AWAITING_HUMAN_SIGNOFF", "PENDING_SIGNOFF", "READY_FOR_SIGNOFF"):
             awaiting_ids.append(gid)
         merged.append(st)
 
-    all_passed = bool(merged) and len(passed_ids) == len(merged)
+    active_gates = [st for st in merged if not st.get("vacuous_bypass")]
+    all_passed = bool(active_gates) and all(_is_gate_passed_status(st["status"]) for st in active_gates)
     cur_gate = ""
     if all_passed:
-        cur_gate = merged[-1]["id"]
+        cur_gate = active_gates[-1]["id"]
     else:
-        for st in merged:
+        for st in active_gates:
             if not _is_gate_passed_status(st["status"]):
                 cur_gate = st["id"]
                 break
@@ -1959,7 +1965,7 @@ def discover_all_domains(ws_root: Path, overlay_root: Optional[Path], env: Optio
                     "domain_tier": str(fm.get("domain_tier") or "assisted"),
                     "path": ch.resolve(),
                     "is_overlay": False,
-                    "editable": True,
+                    "editable": False,
                     "is_core": did.casefold() in _CORE_BUILTIN_DOMAINS,
                     "is_preset": did.casefold() in _CORE_BUILTIN_DOMAINS,
                 })
@@ -2364,6 +2370,176 @@ def _save_gate_history_ledger(overlay_root: Optional[Path], tasks_map: Mapping[s
         pass
 
 
+def _collect_ticket_gate_passes(sc_dir: Path) -> Tuple[Dict[str, int], Dict[str, str], Dict[str, Dict[str, Any]]]:
+    """Compute per-gate rolling-queue metrics for GewuTicket (excluding MSG).
+
+    - MSG tickets are lightweight notifications and excluded from workflow gate counts.
+    - Same-agent open/done tickets never enter 'review/recheck' state; only cross-agent `in_review`
+      or SYS `pre_review_status == pending` surfaces as awaiting confirmation/pre-review.
+    - G1: SYS pre-review (`pre_review_status == approved` passes; `pending` -> awaiting pre-review).
+    - G2: SYS/PROC/DEC execution closeout (`done`/`frozen`/archived passes; active -> in-progress or cross-agent review).
+    - G3: DLV delivery signoff (`done`/`frozen`/archived passes; active -> awaiting signoff).
+    """
+    passes: Dict[str, int] = {"G1": 0, "G2": 0, "G3": 0}
+    last_ts: Dict[str, str] = {}
+    g1_pending_pre = 0
+    g2_active = 0
+    g2_cross_review = 0
+    g3_active = 0
+
+    def _bump(gid: str, ts_val: str) -> None:
+        passes[gid] = passes.get(gid, 0) + 1
+        if ts_val and ts_val > last_ts.get(gid, ""):
+            last_ts[gid] = ts_val
+
+    def _read_fm(fp: Path) -> Dict[str, str]:
+        fm: Dict[str, str] = {}
+        try:
+            with fp.open("r", encoding="utf-8", errors="replace") as fh:
+                first = fh.readline()
+                if first.strip() != "---":
+                    return fm
+                for _ in range(80):
+                    ln = fh.readline()
+                    if not ln or ln.strip() == "---":
+                        break
+                    if ":" not in ln or ln.startswith((" ", "\t", "-")):
+                        continue
+                    k, v = ln.split(":", 1)
+                    ks = k.strip()
+                    vs = v.strip().strip('"').strip("'")
+                    if ks in ("status", "pre_review_status", "review_status", "created_by", "picked_by", "to_agent", "updated_at", "created_at", "object_type"):
+                        fm[ks] = vs
+        except OSError:
+            return {}
+        return fm
+
+    buckets = ("active", "closed", "archive")
+    for kind in ("SYS", "PROC", "DEC", "DLV"):
+        kdir = sc_dir / kind
+        if not kdir.is_dir() or _is_link(kdir):
+            continue
+        for bkt in buckets:
+            bdir = kdir / bkt
+            if not bdir.is_dir() or _is_link(bdir):
+                continue
+            for fp in sorted(bdir.glob("*.md")):
+                if _is_link(fp) or not fp.is_file():
+                    continue
+                fm = _read_fm(fp)
+                if not fm:
+                    continue
+                st = str(fm.get("status") or "").strip().lower()
+                pr = str(fm.get("pre_review_status") or "").strip().lower()
+                ts_val = str(fm.get("updated_at") or fm.get("created_at") or "").strip()
+                if st in ("cancelled", "offline", "retired"):
+                    continue
+                is_done = st in ("done", "frozen") or (bkt == "archive" and st == "archived")
+                is_active = bkt == "active" and st in ("open", "in_progress", "in_review", "returned")
+
+                cby = str(fm.get("created_by") or "").strip().casefold()
+                doer = str(fm.get("picked_by") or fm.get("to_agent") or "").strip().casefold()
+                is_cross_review = bool(
+                    is_active
+                    and st == "in_review"
+                    and doer
+                    and doer != "all"
+                    and cby
+                    and doer != cby
+                )
+
+                if kind == "SYS":
+                    if pr == "approved":
+                        _bump("G1", ts_val)
+                    elif is_active and pr == "pending":
+                        g1_pending_pre += 1
+                    if is_done:
+                        _bump("G2", ts_val)
+                    elif is_active and pr != "pending":
+                        g2_active += 1
+                        if is_cross_review:
+                            g2_cross_review += 1
+                elif kind in ("PROC", "DEC"):
+                    if is_done:
+                        _bump("G2", ts_val)
+                    elif is_active:
+                        g2_active += 1
+                        if is_cross_review:
+                            g2_cross_review += 1
+                elif kind == "DLV":
+                    if is_done:
+                        _bump("G3", ts_val)
+                    elif is_active:
+                        g3_active += 1
+
+    meta: Dict[str, Dict[str, Any]] = {}
+    if g1_pending_pre > 0:
+        meta["G1"] = {
+            "pill_state": "signoff",
+            "pill_label": f"🔔 {g1_pending_pre} 待预审",
+            "pill_hint": f"当前有 {g1_pending_pre} 张 SYS 系统变更单待人类预审（历史累计通过 {passes['G1']} 次）",
+        }
+    elif passes["G1"] > 0:
+        meta["G1"] = {
+            "pill_state": "passed",
+            "pill_label": "✓ 无待预审",
+            "pill_hint": f"在途 SYS 单均已完成预审（历史累计通过 {passes['G1']} 次）",
+        }
+    else:
+        meta["G1"] = {
+            "pill_state": "pending",
+            "pill_label": "○ 暂无变更单",
+            "pill_hint": "当前暂无待预审的 SYS 系统变更单",
+        }
+
+    if g2_cross_review > 0:
+        other_act = max(0, g2_active - g2_cross_review)
+        meta["G2"] = {
+            "pill_state": "signoff",
+            "pill_label": f"🔔 {g2_cross_review} 待确认",
+            "pill_hint": f"当前有 {g2_cross_review} 张跨主体工单待对方确认" + (f"（另有 {other_act} 张进行中）" if other_act else "") + "；同主体自开自结无需复核，MSG 不计入",
+        }
+    elif g2_active > 0:
+        meta["G2"] = {
+            "pill_state": "current",
+            "pill_label": f"● {g2_active} 进行中",
+            "pill_hint": f"当前有 {g2_active} 张 SYS/PROC/DEC 工单执行中（同主体自开自结无需复核，MSG 不计入；累计结单 {passes['G2']} 次）",
+        }
+    elif passes["G2"] > 0:
+        meta["G2"] = {
+            "pill_state": "passed",
+            "pill_label": "✓ 队列清空",
+            "pill_hint": f"SYS/PROC/DEC 执行队列已清空（累计结单 {passes['G2']} 次，MSG 不计入）",
+        }
+    else:
+        meta["G2"] = {
+            "pill_state": "pending",
+            "pill_label": "○ 暂无执行单",
+            "pill_hint": "当前暂无在途 SYS/PROC/DEC 执行工单（MSG 不计入）",
+        }
+
+    if g3_active > 0:
+        meta["G3"] = {
+            "pill_state": "current",
+            "pill_label": f"● {g3_active} 待签收",
+            "pill_hint": f"当前有 {g3_active} 个 DLV 交付包待签收归档（累计签收 {passes['G3']} 次）",
+        }
+    elif passes["G3"] > 0:
+        meta["G3"] = {
+            "pill_state": "passed",
+            "pill_label": "✓ 已签收",
+            "pill_hint": f"在途 DLV 交付包均已签收（累计签收 {passes['G3']} 次）",
+        }
+    else:
+        meta["G3"] = {
+            "pill_state": "pending",
+            "pill_label": "○ 暂无交付",
+            "pill_hint": "当前暂无 DLV 成果交付包",
+        }
+
+    return passes, last_ts, meta
+
+
 def _enrich_gate_pass_telemetry(
     sc_dir: Path,
     did: str,
@@ -2379,6 +2555,12 @@ def _enrich_gate_pass_telemetry(
     review_passes: Dict[str, int] = {}
     review_last_ts: Dict[str, str] = {}
     review_seen: Dict[str, Set[Tuple[str, str]]] = {}
+    ticket_passes: Dict[str, int] = {}
+    ticket_last_ts: Dict[str, str] = {}
+    ticket_meta: Dict[str, Dict[str, Any]] = {}
+    is_rolling_ticket = str(did or "").strip().casefold() == "gewuticket"
+    if is_rolling_ticket and sc_dir.is_dir():
+        ticket_passes, ticket_last_ts, ticket_meta = _collect_ticket_gate_passes(sc_dir)
     sys_dirs = [sc_dir / SPECIAL_SYSTEM_DIR, sc_dir / "90-system"]
     for sdir in sys_dirs:
         rdir = sdir / "state" / "reviews"
@@ -2491,7 +2673,12 @@ def _enrich_gate_pass_telemetry(
 
             prev = prev_task.get(gid) if isinstance(prev_task.get(gid), Mapping) else None
             prev_cnt = int((prev or {}).get("pass_count") or 0)
-            vol_floor = max(review_passes.get(gid, 0), devlog_passes.get(gid, 0), 1 if is_passed else 0)
+            vol_floor = max(
+                review_passes.get(gid, 0),
+                devlog_passes.get(gid, 0),
+                ticket_passes.get(gid, 0),
+                1 if is_passed else 0,
+            )
             if awaiting_initial_gates and gid in awaiting_initial_gates and vol_floor == 0:
                 # Self-heal vacuous G01 pass recorded before any document/card existed
                 prev_cnt = 0
@@ -2500,6 +2687,7 @@ def _enrich_gate_pass_telemetry(
                 str((prev or {}).get("last_passed_at") or ""),
                 review_last_ts.get(gid, ""),
                 devlog_last_ts.get(gid, ""),
+                ticket_last_ts.get(gid, ""),
             )
 
             if is_passed:
@@ -2516,11 +2704,18 @@ def _enrich_gate_pass_telemetry(
                     last_ts = now_iso
 
             ever_passed = cnt >= 1
-            needs_recheck = ever_passed and (not is_passed)
+            needs_recheck = (False if is_rolling_ticket else (ever_passed and (not is_passed)))
             st["pass_count"] = cnt
             st["ever_passed"] = ever_passed
             st["needs_recheck"] = needs_recheck
             st["last_passed_at"] = last_ts
+            if is_rolling_ticket:
+                st["rolling_queue"] = True
+                tm = ticket_meta.get(gid) or {}
+                if tm:
+                    st["queue_pill_state"] = str(tm.get("pill_state") or "pending")
+                    st["queue_pill_label"] = str(tm.get("pill_label") or "")
+                    st["queue_pill_hint"] = str(tm.get("pill_hint") or "")
 
             total_passes += cnt
             if cnt > max_passes:
@@ -2725,6 +2920,40 @@ def collect_domain_live_tasks(
         eff_gates = dom_gates or gate_states
         if eff_gates:
             s_stats = compute_task_deliverable_signoffs(sc_dir, did, eff_gates, dom_objs, mf, data_root)
+            # Reconcile unexecuted conditional branch gates (e.g. G04/G05 when fast-track G04F is taken,
+            # or G02/G03 in GewuCompile O0) so vacuous kernel PASS displays as initial PENDING state.
+            dom_gates_by_id = {str(g.get("id") or ""): g for g in dom_gates if isinstance(g, Mapping) and str(g.get("id") or "")}
+            for gs in gate_states:
+                gid = str(gs.get("id") or "")
+                if not gid or not _is_gate_passed_status(gs.get("status")):
+                    continue
+                g_spec = dom_gates_by_id.get(gid)
+                if not isinstance(g_spec, Mapping):
+                    continue
+                if g_spec.get("required_objects") or not g_spec.get("conditional_checks"):
+                    continue
+                cond_obj_types: Set[str] = set()
+                for ot in (g_spec.get("target_types") or []):
+                    ots = str(ot or "").strip()
+                    if ots:
+                        cond_obj_types.add(ots)
+                for cc in (g_spec.get("conditional_checks") or []):
+                    if isinstance(cc, Mapping):
+                        for ot in (cc.get("required_objects") or []):
+                            ots = str(ot or "").strip()
+                            if ots:
+                                cond_obj_types.add(ots)
+                if not cond_obj_types:
+                    continue
+                has_cond_cards = any(int(card_counts.get(ot) or 0) > 0 for ot in cond_obj_types)
+                ss_g = s_stats.get(gid) or {}
+                has_cond_signoff = bool(ss_g.get("all_signed")) or int(ss_g.get("signed") or 0) > 0
+                if not has_cond_cards and not has_cond_signoff:
+                    gs["status"] = "PENDING"
+                    gs["raw_status"] = "PENDING"
+                    gs["vacuous_bypass"] = True
+                    gs["reason"] = "未走该条件分支（当前路径未启用此门禁，保持初始未完成状态）"
+                    awaiting_initial_gates.add(gid)
             gate_states, anchor_gate, passed_gates, awaiting_signoff, all_passed = apply_deliverable_signoffs_to_gates(gate_states, eff_gates, s_stats)
         else:
             s_stats = {}
@@ -2738,6 +2967,11 @@ def collect_domain_live_tasks(
         total_gate_passes, max_gate_passes, recheck_gates = _enrich_gate_pass_telemetry(
             sc_dir, did, sid, gate_states, s_stats, overlay_root, awaiting_initial_gates=awaiting_initial_gates
         )
+        if str(did or "").strip().casefold() == "gewuticket":
+            awaiting_signoff = [
+                str(gs["id"]) for gs in gate_states
+                if str(gs.get("queue_pill_state") or "") == "signoff"
+            ]
 
         disp_title = mf.get("short_title") or mf.get("title") or ttl
         if mf.get("title") and mf.get("title") != sid:
@@ -2854,6 +3088,12 @@ def list_domains_overview(
     gw_runner: Callable[[List[str]], Tuple[int, Dict[str, Any]]],
     env: Optional[Mapping[str, str]] = None,
 ) -> Dict[str, Any]:
+    ov_key = (str(ws_root.resolve()), str(overlay_root.resolve()), str(data_root.resolve()))
+    now_m = time.monotonic()
+    with _DM_CACHE_LOCK:
+        hit_ov = _OVERVIEW_TTL_CACHE.get(ov_key)
+        if hit_ov is not None and (now_m - hit_ov[0]) < 2.0:
+            return hit_ov[1]
     doms = discover_all_domains(ws_root, overlay_root, env)
     h_keys = _load_hidden_task_keys(overlay_root)
 
@@ -2911,7 +3151,7 @@ def list_domains_overview(
             out = list(pool.map(_build_one, doms))
     else:
         out = [_build_one(d) for d in doms]
-    return {
+    res_ov = {
         "schema": DOMAIN_MGR_SCHEMA,
         "ok": True,
         "action": "overview",
@@ -2922,6 +3162,11 @@ def list_domains_overview(
             for k, v in DOMAIN_TEMPLATES.items()
         ],
     }
+    with _DM_CACHE_LOCK:
+        if len(_OVERVIEW_TTL_CACHE) >= 16:
+            _OVERVIEW_TTL_CACHE.clear()
+        _OVERVIEW_TTL_CACHE[ov_key] = (time.monotonic(), res_ov)
+    return res_ov
 
 
 def _build_story_summary(dom_dir: Path, dom: Mapping[str, Any], sch: Mapping[str, Any]) -> str:
@@ -3503,6 +3748,7 @@ def _update_workspace_preset_domain_files(
 ) -> None:
     """Update mutable specification files of an installed workspace WorkPod without touching runtime/."""
     dmd_p = dom_dir / "DOMAIN.md"
+    next_md: Optional[str] = None
     if dmd_p.is_file():
         raw_md = dmd_p.read_text("utf-8-sig")
         next_md = _rewrite_domain_md_identity(raw_md, domain_id=domain_id, cli_alias=cli_alias, title=title)
@@ -3521,11 +3767,12 @@ def _update_workspace_preset_domain_files(
             if not seen_ss and story_summary:
                 out_l.append(f"story_summary: {json.dumps(story_summary, ensure_ascii=False)}")
             next_md = "---\n" + "\n".join(out_l) + "\n---\n" + body
-        _atomic_write_text(dmd_p, next_md)
-
+    # Stage & parse existing schema files BEFORE mutating DOMAIN.md to avoid partial writes on error
+    staged_meta_p: Optional[Path] = None
+    staged_meta_txt = ""
     if objects is not None:
         meta_p = dom_dir / "schema/meta.yaml"
-        existing_meta = load_yaml_file(meta_p) if meta_p.is_file() else {}
+        existing_meta = _parse_yaml(meta_p.read_text("utf-8-sig", errors="replace")) if meta_p.is_file() else {}
         if not isinstance(existing_meta, dict):
             existing_meta = {}
         meta_objs: Dict[str, Any] = {}
@@ -3533,11 +3780,14 @@ def _update_workspace_preset_domain_files(
             if isinstance(sp, Mapping):
                 meta_objs[str(ot)] = {k: v for k, v in sp.items() if k != "dir"}
         existing_meta["objects"] = meta_objs
-        _atomic_write_text(meta_p, dump_yaml(existing_meta) + "\n")
+        staged_meta_p = meta_p
+        staged_meta_txt = dump_yaml(existing_meta) + "\n"
 
+    staged_gates_p: Optional[Path] = None
+    staged_gates_txt = ""
     if gates is not None or review_policy is not None:
         gates_p = dom_dir / "schema/gates.yaml"
-        existing_gates = load_yaml_file(gates_p) if gates_p.is_file() else {}
+        existing_gates = _parse_yaml(gates_p.read_text("utf-8-sig", errors="replace")) if gates_p.is_file() else {}
         if not isinstance(existing_gates, dict):
             existing_gates = {}
         if review_policy is not None:
@@ -3546,7 +3796,15 @@ def _update_workspace_preset_domain_files(
                     existing_gates[rk] = review_policy[rk]
         if gates is not None:
             existing_gates["gates"] = [normalize_gate(g) for g in gates]
-        _atomic_write_text(gates_p, dump_yaml(existing_gates) + "\n")
+        staged_gates_p = gates_p
+        staged_gates_txt = dump_yaml(existing_gates) + "\n"
+
+    if next_md is not None:
+        _atomic_write_text(dmd_p, next_md)
+    if staged_meta_p is not None:
+        _atomic_write_text(staged_meta_p, staged_meta_txt)
+    if staged_gates_p is not None:
+        _atomic_write_text(staged_gates_p, staged_gates_txt)
 
     if rubrics:
         for r_rel, r_txt in rubrics.items():
@@ -3607,17 +3865,12 @@ def update_overlay_domain(
         )
         register_overlay_domain_from_disk(overlay_root, dom["domain_id"])
     else:
-        _update_workspace_preset_domain_files(
-            dom_dir,
-            domain_id=dom["domain_id"],
-            cli_alias=dom["cli_alias"],
-            title=title,
-            objects=objects if has_objs else None,
-            gates=gates if has_gates else None,
-            review_policy=review_policy if has_rp else None,
-            rubrics=patched_rubrics or None,
-            story_summary=(story_sum if patch.get("story_summary") is not None else None),
-        )
+        return {
+            "schema": DOMAIN_MGR_SCHEMA,
+            "ok": False,
+            "error_code": "E_BUILTIN_DOMAIN_SEALED",
+            "message": f"出厂受控工作舱 '{dom['domain_id']}' 契约受封存保护，禁止直接原位覆写；请先点击「克隆为自定义工作舱」后再自由调整门禁与字段",
+        }
     clear_caches()
     return {
         "schema": DOMAIN_MGR_SCHEMA,
@@ -3769,6 +4022,7 @@ _PRESET_CN_SYNONYMS: Dict[str, str] = {
     "安全审计": "GewuAudit", "审计": "GewuAudit", "合规": "GewuAudit", "audit": "GewuAudit",
     "协同工单": "GewuTicket", "工单": "GewuTicket", "ticket": "GewuTicket",
     "造域母机": "GewuForge", "造域": "GewuForge", "母机": "GewuForge", "forge": "GewuForge",
+    "语义编译": "GewuCompile", "编译": "GewuCompile", "compile": "GewuCompile", "semc": "GewuCompile",
 }
 
 
@@ -3913,6 +4167,9 @@ def delete_workpod_domain(
         return res
 
     ws_res = ws_root.resolve()
+    _PROTECTED_CONTROL_DOMAINS = {"gewuticket", "gewuforge", "gewuspace", "gewuaudit"}
+    if did.casefold() in _PROTECTED_CONTROL_DOMAINS:
+        return {"schema": DOMAIN_MGR_SCHEMA, "ok": False, "error_code": "E_CORE_CONTROL_DOMAIN_PROTECTED", "message": f"核心控制面工作舱 '{did}' 受系统保护，禁止在 WebOS 中物理删除"}
     dom_dir = (ws_res / did).resolve()
     if ws_res not in dom_dir.parents or not dom_dir.is_dir() or not (dom_dir / "DOMAIN.md").is_file():
         return {"schema": DOMAIN_MGR_SCHEMA, "ok": False, "error_code": "E_DOMAIN_NOT_FOUND", "message": f"未找到工作舱 '{did}'"}
@@ -3972,7 +4229,7 @@ def restore_preset_workpod(
                 "action": "noop",
                 "restored": [],
                 "skipped": [p["domain_id"] for p in presets],
-                "message": "全部 5 个预置工作舱均已安装（如需强制重置为出厂版，请使用 `/restore-pod <名称>` 或 `/restore-pod all --force`）。",
+                "message": f"全部 {len(presets)} 个预置工作舱均已安装（如需强制重置为出厂版，请使用 `/restore-pod <名称>` 或 `/restore-pod all --force`）。",
             }
     else:
         mapped = _PRESET_CN_SYNONYMS.get(tok_l, tok)
@@ -4044,13 +4301,25 @@ def restore_preset_workpod(
                     extracted += 1
             linked = _link_domain_skills(ws_res, did)
             fm, _ = _read_frontmatter(dom_dir / "DOMAIN.md")
+            fw_sha = ""
+            mf_p = dom_dir / "runtime/substrate-manifest.json"
+            if mf_p.is_file() and not mf_p.is_symlink():
+                try:
+                    mf_obj = json.loads(mf_p.read_text("utf-8-sig"))
+                    fmap = mf_obj.get("files") if isinstance(mf_obj, Mapping) else None
+                    if isinstance(fmap, Mapping) and fmap:
+                        fw_sha = _sha16(json.dumps({k: str(v)[:16] for k, v in fmap.items()}, sort_keys=True))
+                except (OSError, json.JSONDecodeError):
+                    fw_sha = ""
             _sync_space_registry_domain(ws_res, did, entry={
                 "domain_id": did,
                 "cli_alias": str(fm.get("cli_alias") or p.get("cli_alias") or did.lower()),
                 "version": str(p.get("version") or "v1"),
                 "status": "active",
+                "archived_zip": f"GewuSpace/packages/presets/{zp.name}",
                 "restored_from": f"GewuSpace/packages/presets/{zp.name}",
                 "pack_sha256_16": act_sha,
+                **({"firmware_files_sha16": fw_sha, "sealed_release": True} if fw_sha else {}),
                 "restored_at": _utc_iso(),
                 "substrate_version": "3.0.0",
             })
@@ -4220,15 +4489,20 @@ def import_overlay_domain_zip(
             parts = PurePosixPath(rel).parts
             if not parts or any(pt.startswith(".") for pt in parts):
                 continue
-            if "runtime" in parts or "hooks" in parts or "tools" in parts:
+            lower_parts = {pt.lower() for pt in parts}
+            if lower_parts & {"runtime", "hooks", "tools", ".git"}:
                 return {"schema": DOMAIN_MGR_SCHEMA, "ok": False, "error_code": "E_DECLARATIVE_ONLY", "message": f"安全拦截：导入域须为纯声明式，禁止携带代码/固件目录 ({rel})"}
             ext = Path(rel).suffix.lower()
             if ext not in _ALLOWED_IMPORT_EXTS:
                 return {"schema": DOMAIN_MGR_SCHEMA, "ok": False, "error_code": "E_FORBIDDEN_FILE_TYPE", "message": f"安全拦截：声明式域包禁止包含 '{ext}' 文件 ({rel})"}
-            data = zf.read(info)
-            total_size += len(data)
-            if total_size > _MAX_IMPORT_UNCOMPRESSED_BYTES:
+            rem_budget = _MAX_IMPORT_UNCOMPRESSED_BYTES - total_size
+            if info.file_size > rem_budget:
                 return {"schema": DOMAIN_MGR_SCHEMA, "ok": False, "error_code": "E_ZIP_BOMB", "message": "解压体积超过 20MB 安全上限"}
+            with zf.open(info, "r") as zfp:
+                data = zfp.read(rem_budget + 1)
+            if len(data) > rem_budget:
+                return {"schema": DOMAIN_MGR_SCHEMA, "ok": False, "error_code": "E_ZIP_BOMB", "message": "解压体积超过 20MB 安全上限"}
+            total_size += len(data)
             extracted[rel] = data
 
     if "DOMAIN.md" not in extracted or "schema/gates.yaml" not in extracted or "schema/meta.yaml" not in extracted:
@@ -4355,7 +4629,9 @@ def _scan_scope_cards(scope_dir: Path, sch: Mapping[str, Any]) -> Tuple[List[Dic
 
 def _evaluate_overlay_gates(scope_dir: Path, sch: Mapping[str, Any]) -> Dict[str, Any]:
     cards, counts = _scan_scope_cards(scope_dir, sch)
-    signoffs_p = scope_dir / "90-system/state/gate-signoffs.json"
+    lay_sys = str(((sch.get("layout") or {}).get("system_dir")) or "90-system").strip() or "90-system"
+    signoff_cands = [scope_dir / lay_sys / "state/gate-signoffs.json", scope_dir / "90-system/state/gate-signoffs.json", scope_dir / "S10-system/state/gate-signoffs.json"]
+    signoffs_p = next((p for p in signoff_cands if p.is_file() and not _is_link(p)), signoff_cands[0])
     signoffs: Dict[str, Any] = {}
     if signoffs_p.is_file() and not _is_link(signoffs_p):
         try:
@@ -4616,19 +4892,20 @@ def run_overlay_kernel_cmd(
                     "message": f"门禁签批摘要不匹配：期望 {hit_g['pack_digest']}，收到 {exp_sha}",
                 }
             sp = sc_dir / "90-system/state/gate-signoffs.json"
-            cur_s: Dict[str, Any] = {}
-            if sp.is_file() and not _is_link(sp):
-                try:
-                    cur_s = json.loads(sp.read_text("utf-8"))
-                except (OSError, json.JSONDecodeError):
-                    cur_s = {}
-            cur_s[hit_g["id"]] = {
-                "by": req_by or (req_actor if req_actor else "User"),
-                "note": _parse_flag(rest, "--note", ""),
-                "pack_digest": hit_g["pack_digest"],
-                "ts": _utc_iso(),
-            }
-            _atomic_write_text(sp, json.dumps(cur_s, ensure_ascii=False, indent=2) + "\n")
+            with _GATE_SIGNOFF_LOCK:
+                cur_s: Dict[str, Any] = {}
+                if sp.is_file() and not _is_link(sp):
+                    try:
+                        cur_s = json.loads(sp.read_text("utf-8"))
+                    except (OSError, json.JSONDecodeError):
+                        cur_s = {}
+                cur_s[hit_g["id"]] = {
+                    "by": req_by or (req_actor if req_actor else "User"),
+                    "note": _parse_flag(rest, "--note", ""),
+                    "pack_digest": hit_g["pack_digest"],
+                    "ts": _utc_iso(),
+                }
+                _atomic_write_text(sp, json.dumps(cur_s, ensure_ascii=False, indent=2) + "\n")
             return 0, {"ok": True, "domain": did, "scope": sc or "default", "gate": hit_g["id"], "status": "PASSED", "pack_digest": hit_g["pack_digest"], "capsule": {"summary": f"门禁 {hit_g['id']} 已完成人工签批"}}
         passed = hit_g["status"] == "PASSED"
         return (0 if passed else 2), {

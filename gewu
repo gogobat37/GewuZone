@@ -1174,12 +1174,16 @@ def _dispatch_domain_command(domain: Dict[str, Any], args: List[str], domains: O
     ws_root = Path(domain.get("workspace_root") or domain["path"].parent).resolve()
     dom_id, is_trial_m = str(domain.get("domain_id") or domain["directory"]), bool(domain.get("is_trial_mount"))
     if domain.get("is_kernel_domain"):
-        fw_err = _verify_space_registry_firmware(ws_root, domain["path"], dom_id, is_trial_mount=is_trial_m, expected_fw_sha16=str(domain.get("trial_expected_fw_sha16") or ""))
+        ov_rt = domain.get("overlay_runtime_path")
+        is_ov_dom = bool(domain.get("is_overlay") and ov_rt)
+        fw_dom_dir = Path(ov_rt).parent if is_ov_dom else domain["path"]
+        fw_dom_id = fw_dom_dir.name if is_ov_dom else dom_id
+        fw_err = _verify_space_registry_firmware(ws_root, fw_dom_dir, fw_dom_id, is_trial_mount=is_trial_m, expected_fw_sha16=str(domain.get("trial_expected_fw_sha16") or ""))
         if fw_err is not None:
             err_c, err_detail = fw_err
             return _guard_error(err_c, f"封存 runtime/ 固件或注册表校验失败：{err_detail}" if err_c != "E_FIRMWARE_TAMPERED" else f"封存 runtime/ 固件哈希校验失败：{err_detail}", trace_ctx=(domain, args), **({"tampered_files": [err_detail]} if err_c == "E_FIRMWARE_TAMPERED" else {}))
         cm_dfg = _load_common_module(ws_root)
-        if not is_trial_m and raw_cmd != "test" and cm_dfg is not None and hasattr(cm_dfg, "read_space_governance") and hasattr(cm_dfg, "verify_domain_controlled_assets"):
+        if not is_trial_m and not is_ov_dom and raw_cmd != "test" and cm_dfg is not None and hasattr(cm_dfg, "read_space_governance") and hasattr(cm_dfg, "verify_domain_controlled_assets"):
             try:
                 dfg_mode = str(cm_dfg.read_space_governance(ws_root).get("domain_files_guard") or "off").strip().lower()
             except RuntimeError as exc:
@@ -1238,11 +1242,12 @@ def _dispatch_domain_command(domain: Dict[str, Any], args: List[str], domains: O
         env["GEWU_VOLUME_MAP"] = json.dumps({dom_id: str(Path(domain["trial_volume_root"]).resolve())}, ensure_ascii=False)
 
     id_decision: Dict[str, Any] = {"allow": True, "cleaned_rest": list(rest), "inject_env": {}, "inject_argv": [], "need_notice": False, "notice": None, "skip_capture": False}
+    eff_script_root = Path(domain["overlay_runtime_path"]).parent if (domain.get("is_overlay") and domain.get("overlay_runtime_path")) else domain["path"]
     if raw_cmd == "capabilities" and domain.get("is_kernel_domain") and domain.get("facade_delegate"):
         if id_mod is not None:
             id_decision = id_mod.inspect_domain_dispatch(ws_root, env, domain["cli_alias"], "capabilities", [], domain_id=dom_id)
             env.update(id_decision.get("inject_env") or {})
-        target = _safe_domain_script(domain["path"], str(domain["facade_delegate"]))
+        target = _safe_domain_script(eff_script_root, str(domain["facade_delegate"]))
         env["GEWU_CARTRIDGE_PATH"], env["GEWU_WORKSPACE_ROOT"] = str(domain["path"]), str(ws_root)
         ro_cap = (str(env.get("GEWU_MOUNT_MODE") or "").strip().lower() == "ro") or (str(env.get("GEWU_WORKSPACE_RO") or "").strip() == "1")
         is_cap_compact = _has_compact_flag(rest)
@@ -1298,10 +1303,10 @@ def _dispatch_domain_command(domain: Dict[str, Any], args: List[str], domains: O
     if raw_cmd == "tool":
         return _dispatch_domain_tool(ws_root, domain, eff_rest, env, id_decision=id_decision, orig_args=args)
     if use_delegate and domain.get("facade_delegate"):
-        target, forwarded = _safe_domain_script(domain["path"], str(domain["facade_delegate"])), eff_rest
+        target, forwarded = _safe_domain_script(eff_script_root, str(domain["facade_delegate"])), eff_rest
     else:
         route = domain["routes"][raw_cmd]
-        target = _safe_domain_script(domain["path"], route["script"])
+        target = _safe_domain_script(eff_script_root, route["script"])
         forwarded = [raw_cmd, *eff_rest] if route.get("pass_cmd") else eff_rest
 
     raw_mf = os.environ.get("GEWU_MOUNTS_FILE", "").strip()
@@ -1531,10 +1536,10 @@ def main(argv: Optional[List[str]] = None) -> int:
             if pk_mod is None or sb_mod is None:
                 return _guard_error("E_PACK_MODULE_MISSING", "缺少 GewuSpace/tools/pack_registry.py 或 sandbox_runner.py")
             env_pk, raw_p_rest = _sanitized_env(), list(args[1:])
-            raw_sub_pk = str(raw_p_rest[0]).strip().lower() if raw_p_rest else "help"
+            req_pack_human = any(str(t).strip().lower() in ("approve", "revoke", "grant", "grant-domains") for t in raw_p_rest)
             id_mod_pk = _load_identity_module(workspace_root)
             if id_mod_pk is not None and hasattr(id_mod_pk, "inspect_space_tool_dispatch"):
-                dec_pk = id_mod_pk.inspect_space_tool_dispatch(workspace_root, env_pk, "pack", raw_p_rest, require_human_or_admin=(raw_sub_pk in ("approve", "revoke", "grant", "grant-domains")))
+                dec_pk = id_mod_pk.inspect_space_tool_dispatch(workspace_root, env_pk, "pack", raw_p_rest, require_human_or_admin=req_pack_human)
                 if not dec_pk.get("allow", True):
                     return _guard_error(str(dec_pk.get("block_code") or "E_PACK_GUARD_BLOCKED"), str(dec_pk.get("block_message") or "第三方技能包控制面操作被治理守卫拦截"), recovery=dec_pk.get("block_recovery"))
                 p_rest = list(dec_pk.get("cleaned_args") or raw_p_rest)

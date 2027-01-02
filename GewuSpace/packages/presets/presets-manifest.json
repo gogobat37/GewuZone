@@ -41,10 +41,19 @@
       "domain_id": "GewuForge",
       "cli_alias": "forge",
       "title": "格物微内核造舱母机与包管理工作舱",
-      "version": "v63",
+      "version": "v64",
       "zip_file": "GewuForge.zip",
-      "sha256_16": "5280483509eed408",
-      "bytes": 1738910
+      "sha256_16": "54ccd7cf566a9f81",
+      "bytes": 1765572
+    },
+    {
+      "domain_id": "GewuCompile",
+      "cli_alias": "semc",
+      "title": "格物神经符号语义编译工作舱",
+      "version": "v3",
+      "zip_file": "GewuCompile.zip",
+      "sha256_16": "832cc1df2eb89082",
+      "bytes": 409283
     }
   ]
 }

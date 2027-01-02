@@ -204,12 +204,16 @@ async function runTaskLifecycleAction(domain, scope, action, { title = "" } = {}
   return true;
 }
 
+let _tasksCenterReqSeq = 0;
+
 async function loadTasksCenter({ silent = false } = {}) {
+  const seq = ++_tasksCenterReqSeq;
   try {
     const [d, sRes] = await Promise.all([
       apiGet("/api/tasks/runs?include_archived=1"),
       apiGet("/api/harness/sessions?all=1"),
     ]);
+    if (seq !== _tasksCenterReqSeq) return;
     if (!d || !d.ok) {
       if (!silent) showToast(d?.message || "加载实时任务失败");
       return;
@@ -728,7 +732,7 @@ function _buildConversationCard(s, { selected = false, checked = false, onToggle
     <div class="task-run-head">
       <div class="task-run-title">
         <label class="task-card-check" title="勾选此对话（支持 Shift 连选）"><input type="checkbox" class="task-card-chk" data-batch-chk="1" ${checked ? "checked" : ""} /></label>
-        <span>${isPinned ? "📌" : (isSubagent ? "🤖" : (isFree ? "💬" : domainIcon(s.domain)))}</span>
+        <span>${isPinned ? "📌" : (isSubagent ? "🤖" : (isFree ? "💬" : (ctx.domainIconHtml ? ctx.domainIconHtml(s.domain, 16) : domainIcon(s.domain))))}</span>
         <span class="task-run-title-txt">${escapeHtml(title)}</span>
       </div>
       <div class="btn-group" style="gap:5px;flex-shrink:0;flex-wrap:wrap">
@@ -841,7 +845,7 @@ function renderConversationDetailPanel(s) {
   panel.innerHTML = `
     <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px">
       <div style="min-width:0">
-        <div style="font-weight:700;font-size:14px">${isPinned ? "📌 " : ""}${isFree ? "💬" : domainIcon(s.domain)} ${escapeHtml(title)}</div>
+        <div style="font-weight:700;font-size:14px;display:flex;align-items:center;gap:6px">${isPinned ? "📌" : ""}${isFree ? "💬" : (ctx.domainIconHtml ? ctx.domainIconHtml(s.domain, 17) : domainIcon(s.domain))}<span>${escapeHtml(title)}</span></div>
         <div class="muted-sm mono" style="margin-top:2px">${escapeHtml(s.session_id)}</div>
       </div>
       <span class="task-status-pill ${isBusy ? "st-running" : "st-idle"}">${isBusy ? '<span class="task-pulse-dot"></span>生成中' : "空闲"}</span>
@@ -947,7 +951,7 @@ function _buildTaskCard(t, { selected = false, checked = false, onToggleCheck = 
   if (!isStanding) {
     tags.push(`<span class="task-cap-chip">${cfg.allow_background ? "🌙 后台" : "⚡ 前台"}</span>`);
   }
-  if (sch.enabled && !isArch) tags.push(`<span class="task-cap-chip">⏱ ${sch.mode === "cron" ? escapeHtml(sch.cron_expr) : `每 ${sch.interval_min} 分钟`}</span>`);
+  if (sch.enabled && !isArch) tags.push(`<span class="task-cap-chip">⏱ ${sch.mode === "cron" ? escapeHtml(sch.cron_expr) : `每 ${Number(sch.interval_min || 0)} 分钟`}</span>`);
   if (tt.enabled && !isArch) tags.push(`<span class="task-cap-chip">🎫 工单(${escapeHtml((tt.allowed_types || []).join("/"))} · ${tt.source_mode === "allow_domains" ? "允许跨域" : "仅人类"})</span>`);
   if (!isStanding && !isArch && Number(cfg.idle_archive_days ?? 7) > 0) {
     tags.push(`<span class="task-cap-chip">闲置 ${Number(cfg.idle_archive_days ?? 7)} 天自动归档</span>`);
@@ -990,7 +994,7 @@ function _buildTaskCard(t, { selected = false, checked = false, onToggleCheck = 
     <div class="task-run-head">
       <div class="task-run-title">
         <label class="task-card-check" title="勾选此任务（支持 Shift 连选）"><input type="checkbox" class="task-card-chk" data-batch-chk="1" ${checked ? "checked" : ""} /></label>
-        <span>${domainIcon(t.domain)}</span>
+        <span>${ctx.domainIconHtml ? ctx.domainIconHtml(t.domain, 16) : domainIcon(t.domain)}</span>
         <span class="task-run-title-txt">${escapeHtml(t.title || t.scope)}</span>
       </div>
       <div class="btn-group" style="gap:5px;flex-shrink:0;flex-wrap:wrap">
@@ -1170,11 +1174,15 @@ function renderTasksCenter() {
     }
   });
 
-  if (state.selectedCenterKind === "session") {
-    const selConv = shownConvs.find((x) => x.session_id === state.selectedConversationId) || shownConvs[0] || null;
-    renderConversationDetailPanel(selConv);
-  } else {
-    renderTaskSettingsPanel();
+  const panelEl = $("tasks-settings-panel");
+  const focusInSettings = !!(panelEl && document.activeElement && panelEl.contains(document.activeElement) && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName));
+  if (!focusInSettings) {
+    if (state.selectedCenterKind === "session") {
+      const selConv = shownConvs.find((x) => x.session_id === state.selectedConversationId) || shownConvs[0] || null;
+      renderConversationDetailPanel(selConv);
+    } else {
+      renderTaskSettingsPanel();
+    }
   }
 }
 
@@ -1192,14 +1200,14 @@ function renderTaskSettingsPanel() {
   const isArch = item.lifecycle === "archived";
   const isStanding = item.task_mode === "standing";
   const allDomIds = (state.domOverview || []).map((d) => d.domain_id).filter((id) => id && id !== item.domain);
-  const availSrcDoms = allDomIds.length ? allDomIds : ["GewuResearch", "GewuProduct", "GewuAudit", "GewuForge", "GewuTicket"].filter((id) => id !== item.domain);
+  const availSrcDoms = allDomIds.length ? allDomIds : ["GewuResearch", "GewuProduct", "GewuCompile", "GewuAudit", "GewuForge", "GewuTicket"].filter((id) => id !== item.domain);
   const selTypes = new Set(tt.allowed_types || ["PROC", "DLV", "MSG"]);
   const selSrcs = new Set(tt.allowed_source_domains || []);
 
   panel.innerHTML = `
     <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px">
       <div style="min-width:0">
-        <div style="font-weight:700;font-size:14px">${domainIcon(item.domain)} ${escapeHtml(item.title || item.scope)}</div>
+        <div style="font-weight:700;font-size:14px;display:flex;align-items:center;gap:6px">${ctx.domainIconHtml ? ctx.domainIconHtml(item.domain, 17) : domainIcon(item.domain)}<span>${escapeHtml(item.title || item.scope)}</span></div>
         <div class="muted-sm mono" style="margin-top:2px">${escapeHtml(item.domain)} / ${escapeHtml(item.scope)}</div>
       </div>
       <button id="btn-tcfg-open-ws" type="button" class="btn btn-xs">进入工作台 →</button>
@@ -1266,7 +1274,7 @@ function renderTaskSettingsPanel() {
         </div>
       </div>
       ${sch.next_run_at && !isArch ? `<div class="muted-sm mono">下次预计：${escapeHtml(sch.next_run_at)}</div>` : ""}
-      ${sch.last_error ? `<div class="muted-sm" style="color:#b91c1c">${escapeHtml(sch.last_error)}</div>` : ""}
+      ${sch.last_error ? `<div class="muted-sm" style="color:var(--danger-text)">${escapeHtml(sch.last_error)}</div>` : ""}
     </div>
 
     <div class="task-cfg-section">

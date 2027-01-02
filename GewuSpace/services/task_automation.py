@@ -867,6 +867,7 @@ class TaskAutomationManager:
         domain_context: Optional[Mapping[str, Any]] = None,
         trigger_source: str = "manual",
         trigger_ref: str = "",
+        preserve_primary_session: bool = False,
         on_finish: Optional[Callable[[Dict[str, Any]], None]] = None,
     ) -> Tuple[Optional[Dict[str, Any]], Optional["queue.Queue[Optional[Dict[str, Any]]]"]]:
         """Launch `harness.stream_turn` on a managed worker thread and return (run_rec, sub_queue)."""
@@ -894,9 +895,10 @@ class TaskAutomationManager:
             else:
                 prev_lc = str((prev_cfg or {}).get("lifecycle") or "active")
                 patch_run: Dict[str, Any] = {
-                    "primary_session_id": sid,
                     "last_activity_at": now_s,
                 }
+                if not preserve_primary_session:
+                    patch_run["primary_session_id"] = sid
                 if trigger_source == "manual" and prev_lc in ("draft", "completed", "archived"):
                     patch_run["lifecycle"] = "active"
                     patch_run["archived_at"] = ""
@@ -1292,6 +1294,7 @@ class TaskAutomationManager:
             scope=sc,
             trigger_source=trigger_source,
             trigger_ref=trigger_ref,
+            preserve_primary_session=bool(force_new_session),
             on_finish=_on_done,
         )
         return {"ok": run_rec is not None, "task_key": tkey, "session_id": sid, "run_id": (run_rec or {}).get("run_id", "")}
@@ -1681,6 +1684,8 @@ class TaskAutomationManager:
                         "status": st,
                         "title": str(meta.get("title") or ""),
                         "created_by": str(meta.get("created_by") or ""),
+                        "updated_by": str(meta.get("updated_by") or ""),
+                        "picked_by": str(meta.get("picked_by") or ""),
                         "to_agent": str(meta.get("to_agent") or ""),
                         "pre_review_status": str(meta.get("pre_review_status") or ""),
                         "source_domain": str(meta.get("source_domain") or ""),
@@ -1706,7 +1711,7 @@ class TaskAutomationManager:
         }
         if to_l in exact_targets:
             return True
-        if sc_l not in ("default", "0000-default") and sc_l in to_l:
+        if sc_l not in ("default", "0000-default") and re.search(rf"(?:^|[/:\s,]){re.escape(sc_l)}(?:$|[/:\s,])", to_l):
             return True
         return False
 
@@ -1746,7 +1751,10 @@ class TaskAutomationManager:
                     continue
 
                 cby = str(tk.get("created_by") or "").strip()
-                is_human = (cby.lower() in ("user", "human")) or (str(tk.get("pre_review_status") or "").lower() == "approved")
+                uby = str(tk.get("updated_by") or "").strip().lower()
+                pby = str(tk.get("picked_by") or "").strip()
+                cby_authentic_human = (cby.lower() in ("user", "human")) and (not uby or uby in ("user", "human", "admin", "superadmin") or bool(pby))
+                is_human = cby_authentic_human or (str(tk.get("pre_review_status") or "").lower() == "approved")
                 src_dom = str(tk.get("source_domain") or "").strip()
                 if not src_dom:
                     m_sd = _SRC_DOM_TAG_RE.search(tk["body"]) or _VOL_DOM_RE.search(tk["body"])
